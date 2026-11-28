@@ -121,7 +121,6 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self.mon_info = []
         self.topo_inactive = []           # 拓扑模式下断开的物理屏（GUI 灰显行）
         self._row_action = False          # 本次动作来自行内逐台按钮（不改勾选）
-        self._screen_states = {}          # 逐台亮灭（只有 DDC 模式需要，决定行内按钮）
         # 走查 E2-03：models 键被 _load_model_cache 统一 str() 存盘，但一个
         # 手工编辑/旧版残留的非数字键会让 int(k) 抛 ValueError，windowed 下
         # stderr=None → 用户只看到"程序打不开"。跳过坏键，不拖垮 GUI。

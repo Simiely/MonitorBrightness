@@ -135,16 +135,14 @@ class MonitorPanel:
               size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
 
     def _row_is_off(self, index):
-        """这一行现在是不是"灭着"——决定放「熄灭」还是「显示」。
+        """活动行的动作按钮只给「熄灭」。
 
-        只看**上一次探测**的结论，不按模式猜：
-          - 拓扑模式下，能进 `self.monitors` 说明它还在拓扑里，但面板仍可能被
-            DDC 待机（主屏走"点了给选择"那条路时就是这样）—— 那时必须给出
-            「显示」，否则用户没法把它唤回来。
-          - DDC 模式下屏幕被枚举到同样不代表面板亮着。
-        探测不到（unknown）就按"亮着"处理，给「熄灭」。
+        v2.04 起熄灭/点亮只走拓扑：能进 `self.monitors` 说明它本来就在
+        桌面拓扑里，不存在“软件把它接回”的动作；面板若被外部待机，
+        软件侧没有可靠的 DDC 唤醒路径，不能再用「显示」按钮假装能唤醒。
+        真正断开的屏在 `topo_inactive` 里单独一行，那行才给「显示」。
         """
-        return getattr(self.app, "_screen_states", {}).get(index) == "off"
+        return False
 
     def refresh_buttons(self):
         """探测结果变了就重画（只在"亮/灭"结论真的变了时重画，避免闪烁）。"""

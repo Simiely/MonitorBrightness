@@ -445,8 +445,6 @@ class _LayoutActions:
             self.status_var.set("检测失败：%s" % result)
             return
         states, bright = result
-        self._screen_states = {s["index"]: s["state"] for s in states
-                               if isinstance(s, dict) and "index" in s and "state" in s}
         # 启动早期可能还没建面板；建了才让它按最新亮灭重画行内按钮
         panel = getattr(self, "mon_panel", None)
         if panel is not None:

@@ -139,6 +139,15 @@ class CliExitCodeTest(TempConfigCase):
         self.assertEqual(done.exception.code, 0)
         self.assertIn("定时已关闭", out.call_args[0][0])
 
+    def test_cli_screen_noop_is_success(self):
+        """拓扑本来就没有可断开的屏：不应打印失败，也不应非零退出。"""
+        with mock.patch.object(cli_mod, "load_config", return_value={}), \
+             mock.patch.object(cli_mod, "resolve_monitors", return_value=[0]), \
+             mock.patch.object(cli_mod, "screen_off_cfg", return_value=([], [])), \
+             mock.patch.object(cli_mod, "_out") as out:
+            cli_mod.cli_screen("off")       # 正常返回 = 进程退出码 0
+        self.assertIn("已熄灭显示器", out.call_args_list[0][0][0])
+
     def test_selftest_is_hardware_free(self):
         cfg = {"slots": [{"time": "08:30", "level": 80, "screen": "", "days": []},
                          {"time": "21:00", "level": 0, "screen": "", "days": []}]}

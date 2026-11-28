@@ -699,6 +699,31 @@ class TopologyScheduleTest(_TopoFixture):
         self.assertEqual((level, screen, ok, errs), (0, "off", [1], []))
         bright.assert_not_called()
 
+    def test_screen_on_noop_still_writes_brightness(self):
+        """拓扑已全亮（noop）时也必须写亮度：定时 on 档位靠这里。"""
+        cfg = self._cfg(monitor_anchors=["A1", "A2"])
+
+        def _idx(anchors):
+            return [i for i, a in enumerate(("A1", "A2")) if a in (anchors or [])]
+
+        with patch_any("topology_wanted_anchors", return_value=["A1", "A2"]), \
+                patch_any("topology_on", return_value=([], [], [])), \
+                patch_any("topology_indices_for_anchors", side_effect=_idx), \
+                patch_any("set_brightness_many", return_value=([0, 1], [])) as bright:
+            ok, errs = mb.screen_on_cfg(cfg, [])
+        self.assertEqual((ok, errs), ([0, 1], []))
+        self.assertEqual(bright.call_args[0][0], [0, 1])
+
+    def test_screen_on_without_monitors_reports_error(self):
+        cfg = self._cfg()
+        with patch_any("topology_wanted_anchors", return_value=[]), \
+                patch_any("topology_on", return_value=([], [], [])), \
+                patch_any("topology_indices_for_anchors", return_value=[]), \
+                patch_any("ccd_probe_topology", return_value=[]):
+            ok, errs = mb.screen_on_cfg(cfg, [])
+        self.assertEqual(ok, [])
+        self.assertIn("没有可点亮的显示器", errs[0][1])
+
     def test_schedule_on_defers_brightness_to_screen_on_cfg(self):
         """D3：档位层不能在接回拓扑之前写亮度；写亮度归 screen_on_cfg。"""
         cfg = self._cfg()

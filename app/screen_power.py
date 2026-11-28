@@ -106,7 +106,7 @@ class _ScreenPowerActions:
     def _finish_screen_off(self, result):
         row_action, self._row_action = getattr(self, "_row_action", False), False
         ok, errs = _as_ok_errs(result)
-        if ok:
+        if ok or not errs:
             # 行内逐台操作不碰"勾选"：用户点的是这一行，不是改选择
             if not row_action:
                 self._remember_selection()

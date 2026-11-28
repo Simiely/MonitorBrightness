@@ -298,11 +298,11 @@ class TopologyGuiTest(TempConfigCase):
             root.destroy()
 
 
-    def test_primary_row_has_one_enabled_off_button_in_topology_mode(self):
-        """拓扑模式移不走主屏，但「熄灭」**可点**：点了会解释并给替代方案。
+    def test_active_rows_always_offer_off_button(self):
+        """活动行只给「熄灭」；外部待机的 DDC 状态不再伪造「显示」按钮。
 
-        用户反馈：灰按钮"感觉不符合直觉"。按钮应该表达"现在能做的那一件事"，
-        不能做的时候不该摆一个灰的在那儿。
+        拓扑模式移不走主屏，但「熄灭」可点：点了会解释并给交接方案。
+        v2.04 已删 DDC 唤醒，`_screen_states` 不能再影响按钮。
         """
         try:
             import tkinter as tk
@@ -318,7 +318,8 @@ class TopologyGuiTest(TempConfigCase):
                           {"index": 1, "dev": "DISPLAY2"}],
                 mon_info=[("DISPLAY1", 2560, 1440, True),
                           ("DISPLAY2", 2560, 1440, False)], mon_models={},
-                topo_inactive=[], refresh_monitors=lambda silent=False: None,
+                topo_inactive=[], _screen_states={1: "off"},
+                refresh_monitors=lambda silent=False: None,
                 read_current=lambda: None, on_monitor_toggle=lambda: None,
                 select_none=lambda: None, select_all=lambda: None,
                 monitor_off=lambda i: None, monitor_on=lambda i: None,

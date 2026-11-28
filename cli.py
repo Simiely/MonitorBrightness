@@ -294,10 +294,10 @@ def cli_screen(action):
     targets = resolve_monitors(cfg)
     if action == "off":
         ok, errs = screen_off_cfg(cfg, targets)
-        _out("已熄灭显示器" if ok else "熄灭失败")
+        _out("已熄灭显示器" if ok or not errs else "熄灭失败")
     else:
         ok, errs = screen_on_cfg(cfg, targets)
-        _out("已点亮显示器" if ok else "点亮失败")
+        _out("已点亮显示器" if ok or not errs else "点亮失败")
     for i, e in errs:
         _out("显示器 %d：%s" % (i, e))
     if errs and not ok:

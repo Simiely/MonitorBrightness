@@ -63,11 +63,20 @@ def screen_on_cfg(cfg, indices, anchors=None):
         return ok, errs
     # 断开的屏在接回后才回到 EnumDisplayMonitors；用「接回后」的下标写亮度，
     # 否则副屏接回来了却拿不到亮度（D3）。
-    write_to = sorted(set(normalize_indices(indices))
-                      | set(topology_indices_for_anchors(restored)))
+    write_to = set(normalize_indices(indices)) | set(
+        topology_indices_for_anchors(restored))
     if not write_to:
-        return ok, errs
-    bok, berrs = set_brightness_many(write_to, current_level(cfg))
+        # 拓扑 noop（目标屏已经在桌面里）也必须落到亮度：定时 "on" 档位
+        # 把亮度写在这里，不能因为"已经亮着"就跳过。
+        write_to |= set(topology_indices_for_anchors(want))
+    if not write_to:
+        # 没有保存锚点且全部已 ACTIVE：按当前拓扑取活动物理屏，排除 VDD。
+        active = [r["anchor"] for r in ccd_probe_topology()
+                  if r.get("active") and not r.get("vdd")]
+        write_to = set(topology_indices_for_anchors(active))
+    if not write_to:
+        return [], [(-1, "没有可点亮的显示器")]
+    bok, berrs = set_brightness_many(sorted(write_to), current_level(cfg))
     return ok + bok, errs + berrs
 
 def current_level(cfg=None, now=None):

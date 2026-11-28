@@ -1,0 +1,53 @@
+# 15 条链路走查报告（v2.04）
+
+> 方法：`scenario-walkthrough` v3（能力清单 → 素材剧本 → 分级走查 → 报告 → 修复闭环）  
+> 基线：HEAD `f512d54` + 本轮走查修复  
+> 范围：15 条素材（10 深度 + 5 快速），覆盖拓扑熄灭/点亮、主屏交接、定时、CLI、配置迁移、托盘、单实例、自动复亮。
+
+## 总体结论
+
+**10 条深度链中 9 条通顺，发现 3 个问题，已全部修复。** 没有素材与程序不符，没有权限/离线类适用项。
+
+- 🔴 W-01（已修复）：拓扑已全亮时，定时/全局“点亮”跳过亮度，且 CLI 退出码为 1。
+- 🟡 W-02（已修复）：行内「显示」按钮仍由 DDC `0xD6` 状态触发，但 v2.04 已删除 DDC 唤醒。
+- 🟡 W-03（已修复）：全局「熄灭」在“本来就没有可断开的屏”时，CLI 可能报失败/界面可能停在“正在熄灭”。
+
+## 问题清单
+
+| 编号 | 级别 | 问题 | 位置 | 受影响链路 | 风险分(L×I) | 影响 |
+|---|---|---|---|---|---|---|
+| W-01 | 🔴 真缺陷（已修复） | `topology_on` 在目标已 ACTIVE 时返回 noop `([],[],[])`；`screen_on_cfg` 因此不写亮度。定时 `on` 档位把亮度写在这里，导致“08:30 该亮到 80%”实际不生效；`cli_apply_schedule` 见 `ok=[]` 退出 1，任务被标失败；GUI 也会停在“正在点亮显示器…” | `hw/topology.py:536-537`、`service.py:57-79`、`schedule.py:58-65`、`cli.py:98-103`、`app/screen_power.py:161-171` | S-04/S-11/S-01 | 4×4=16 | 亮度不生效 + 任务假失败 + 界面假进行中 |
+| W-02 | 🟡 UX/能力不一致（已修复） | `_row_is_off` 仍按 `_screen_states`（DDC `0xD6`）决定显示「熄灭」还是「显示」；v2.04 已删 DDC 唤醒，`monitor_on` 只写亮度。面板被外部待机时，点「显示」可能“报成功但屏不亮” | `ui/panels.py:137-147`、`app/screen_power.py:49-60`、`service.py:34-55` | S-01/S-02 | 3×3=9 | 用户看到「已点亮」但面板仍黑 |
+| W-03 | 🟡 UX（已修复） | `topology_off` 的 noop 返回 `normalize_indices(indices)`；全选时 `indices=[]` 返回空，`screen_off_cfg` 得到 `ok=[]`，CLI 打印“熄灭失败”、GUI 可能不更新状态 | `hw/topology.py:376-377`、`service.py:34-41`、`app/screen_power.py:108-134` | S-08/S-01 | 2×3=6 | 本来无事可做，却被当成失败 |
+
+## 覆盖矩阵结论
+
+- 行覆盖：亮度、列表、熄灭/点亮、主屏交接、定时、CLI、配置、托盘、诊断均有素材。
+- 列覆盖：L4（S-04/S-11）、L5（S-05）、L8（S-08/S-11/S-12）、L9（S-09/S-14）均非空；L6/L7 因单机无云端/无角色，已在素材中写明不适用。
+- 无整行/整列空白；没有素材写了清单外功能。
+
+## 走查验证的良好点
+
+- **单一归属**：熄灭/点亮只经 `service.screen_off_cfg` / `screen_on_cfg`，没有第二套 DDC/system 分支。
+- **先交接再断主屏**：`monitor_off` 对主屏先走 `_ask_heir`，无候选直接拒绝，不会黑屏。
+- **忙时排队**：`_queue_screen_action` + `_poll_read_queue_inner` 只补执行最后一次请求，避免 `_busy` 静默丢点击。
+- **失败不谎报**：`topology_on` 在回读未确认 ACTIVE 时返回错误，且不写亮度。
+- **配置迁移**：v7 旧键丢弃、不回写；有测试锁。
+- **自动复亮可取消**：手动点亮会取消旧 timer，避免“无缘无故再亮”。
+
+## 结论三问
+
+1. **链路逻辑通顺吗？** 总体通顺；W-01 修复后，定时 on 的亮度与退出码一致；W-02/W-03 修复后，按钮语义与 noop 提示也一致。
+2. **是补丁叠补丁吗？** 不是。v2.04 已把 DDC/system 分支整体删除，拓扑路径是单点归属；三次修复都在既有入口收紧语义，没有新增第二套实现。
+3. **会无法操作/出 bug 吗？** 修复后无已知链路断裂；外部深度待机仍无软件唤醒路径，这是 v2.04 明确的能力边界，不是隐藏 bug。
+
+## 修复闭环
+
+- **W-01**：`service.screen_on_cfg` 在 `topology_on` noop 时用 `topology_indices_for_anchors(want)` 解析目标；仍为空则取当前 ACTIVE 物理屏（排除 VDD）；再写亮度；完全没有屏才报错。回归：`test_screen_on_noop_still_writes_brightness`、`test_screen_on_without_monitors_reports_error`。
+- **W-02**：`ui/panels.py::_row_is_off` 固定返回 False（活动行只给「熄灭」），删除 `_screen_states` 对按钮的影响；回归：`test_active_rows_always_offer_off_button`。
+- **W-03**：`app/screen_power._finish_screen_off` 与 `cli.cli_screen` 把 `no errs` 也视为成功；回归：`test_cli_screen_noop_is_success`。
+- 复验：**257 条测试全绿**，覆盖率 65%。
+
+## 建议处理
+
+三项均已完成，无待决代码项。唯一需要产品层面确认的是：外部深度待机时软件不提供唤醒，是否接受“物理按键/系统电源管理恢复”的边界（当前文档已写明）。
