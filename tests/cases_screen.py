@@ -119,7 +119,7 @@ class TopologyVerdictTest(unittest.TestCase):
         """拓扑 ACTIVE=1 是系统事实：不管配置里残留什么，结论都只能是它。"""
         row = self._row("LUID/0001/0002/1", True)
         with patch_any("ccd_probe_topology", return_value=[row]):
-            v = mb.screen_verdict(self._cfg(anchors=[row["anchor"]]), probes=[])
+            v = mb.screen_verdict(self._cfg(anchors=[row["anchor"]]))
         self.assertEqual(v["state"], "on")
         self.assertIn("拓扑", v["text"])
         # 结论里不许出现"记账/上次操作"这类旧依据
@@ -128,21 +128,21 @@ class TopologyVerdictTest(unittest.TestCase):
     def test_topology_inactive_wins_over_bookkeeping(self):
         row = self._row("LUID/0001/0002/1", False)
         with patch_any("ccd_probe_topology", return_value=[row]):
-            v = mb.screen_verdict(self._cfg(anchors=[row["anchor"]]), probes=[])
+            v = mb.screen_verdict(self._cfg(anchors=[row["anchor"]]))
         self.assertEqual(v["state"], "off")
         self.assertIn("已断开", v["text"])
 
     def test_vdd_never_counts_as_selected_display(self):
         row = self._row("VDD/ANCHOR", True, vdd=True)
         with patch_any("ccd_probe_topology", return_value=[row]):
-            v = mb.screen_verdict(self._cfg(), probes=[])
+            v = mb.screen_verdict(self._cfg())
         self.assertEqual(v["state"], "unknown")
 
 
     def test_topology_verdict_carries_evidence(self):
         row = self._row("LUID/0001/0002/1", True)
         with patch_any("ccd_probe_topology", return_value=[row]):
-            v = mb.screen_verdict(self._cfg(anchors=[row["anchor"]]), probes=[])
+            v = mb.screen_verdict(self._cfg(anchors=[row["anchor"]]))
         self.assertEqual(v["state"], "on")
         self.assertTrue(v["evidence"])
 

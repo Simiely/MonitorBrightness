@@ -1,5 +1,7 @@
 # 场景走查 · 能力清单（步骤 1）
 
+> ⚠️ 历史文档：基线 v2.00.1，含已被 v2.04 删除的 ddc/system 熄灭能力。请仅作为当时走查记录阅读。
+
 > 方法来源：`workbuddy-skills/skills/scenario-walkthrough/SKILL.md` v3。
 > 生成日期：2026-11-27。基线：v2.00.1（main，本地领先 origin 10 提交）。
 > 铁律：素材里出现本清单外的功能 = 素材错误。

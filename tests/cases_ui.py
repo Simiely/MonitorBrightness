@@ -97,7 +97,7 @@ class UiSmokeTest(unittest.TestCase):
             cls.root = tk.Tk()
             cls.root.withdraw()
         except Exception as e:                        # pragma: no cover
-            raise unittest.SkipTest("无可用显示：%s" % e)
+            raise unittest.SkipTest("无可用显示：%s" % e) from e
 
     @classmethod
     def tearDownClass(cls):

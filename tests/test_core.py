@@ -3,14 +3,79 @@
 
 保留本文件是为了 `py -m unittest tests.test_core` 仍然可用；
 不要把 cases 文件命名成 test_*.py，否则 discover 会重复收集。
+显式导入各用例类，不用星号导入（check_missing_names 无法检查星号导入）。
 """
 
-from tests.cases_config import *  # noqa: F401,F403
-from tests.cases_schedule import *  # noqa: F401,F403
-from tests.cases_screen import *  # noqa: F401,F403
-from tests.cases_ui import *  # noqa: F401,F403
-from tests.cases_topology import *  # noqa: F401,F403
-from tests.cases_regression import *  # noqa: F401,F403
-from tests.cases_coverage_cli import *  # noqa: F401,F403
-from tests.cases_coverage_app import *  # noqa: F401,F403
-from tests.cases_coverage_hw_base import *  # noqa: F401,F403
+from tests.cases_config import (  # noqa: F401
+    ConfigTest,
+    TimeTest,
+    StartupCheckTest,
+    DiagLogTest,
+    DiagExportTest,
+    SessionEventsTest,
+)
+
+from tests.cases_schedule import (  # noqa: F401
+    TaskTest,
+    AddButtonRegression,
+    RebuildNoticeRegression,
+    RegisterScriptTest,
+    ScheduleSubprocessTest,
+    WeekdayScheduleTest,
+    MainDispatchTest,
+    CliSmokeTest,
+)
+
+from tests.cases_screen import (  # noqa: F401
+    BusyQueueTest,
+    TopologyVerdictTest,
+    MonitorIdentityTest,
+    TopologyGuiTest,
+    SelectionAnchorsTest,
+    WindowFollowTest,
+    RestoreSelectionTest,
+    VddNameTest,
+    DefaultLayoutTest,
+)
+
+from tests.cases_ui import (  # noqa: F401
+    UiDecisionTest,
+    UiSmokeTest,
+    WheelRouterTest,
+    TooltipTest,
+    RememberLayoutTest,
+    AppMethodTest,
+    ApplyCallbackTest,
+    SingleInstanceStateTest,
+)
+
+from tests.cases_topology import (  # noqa: F401
+    TopologyActionTest,
+    TopologySubmitShapeTest,
+    TopologySourceModeSynthesisTest,
+    TopologySnapshotShapeTest,
+    TopologyPositionTest,
+    TopologyScheduleTest,
+    TopologyPlanOnTest,
+)
+
+from tests.cases_regression import (  # noqa: F401
+    WalkthroughRound2Test,
+    WalkthroughFixTest,
+)
+
+from tests.cases_coverage_cli import (  # noqa: F401
+    CliParserTest,
+    CliDiagLinesTest,
+    CliExitCodeTest,
+)
+
+from tests.cases_coverage_app import (  # noqa: F401
+    TopologyActionsTest,
+    BrightnessActionsTest,
+)
+
+from tests.cases_coverage_hw_base import (  # noqa: F401
+    DdcParsingTest,
+    BasePureFunctionTest,
+)

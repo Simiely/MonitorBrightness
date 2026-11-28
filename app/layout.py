@@ -456,7 +456,7 @@ class _LayoutActions:
             if bright and self._last_verdict:
                 self._update_hint_brightness(bright)
             return
-        v = screen_verdict(self.cfg, states)
+        v = screen_verdict(self.cfg)
         # v2.01.0：这里以前会在"被键鼠唤醒"时把状态回写落盘。程序不再记账，
         # 结论就是当次探测的结果，不需要也不应该往配置里写运行态。
         if v["state"] != "off":

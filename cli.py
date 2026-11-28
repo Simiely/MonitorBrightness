@@ -130,7 +130,7 @@ def cli_probe():
     except Exception as e:
         _err(e)
         sys.exit(1)
-    v = screen_verdict(cfg, states)
+    v = screen_verdict(cfg)
     _out(v["text"])
     for s in states:
         _out("  显示器 %d（%s）：回读 %s — %s"

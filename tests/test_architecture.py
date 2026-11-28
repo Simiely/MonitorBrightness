@@ -29,15 +29,14 @@ _FORBIDDEN = {
     "entry": set(),
 }
 
-# >60 行登记例外：状态机/唤醒阶梯/UI 复合控件，拆开反而破坏可读性。
+# >60 行登记例外：只保留确有状态机理由的 topology 时序壳。
+# v2.04 移除已删除的 _wake_one 与已缩短的 screen_verdict 条目。
 # 新增条目必须写理由；能用 helper 拆掉的不要往这里塞。
 _FUNC_EXCEPTIONS = {
     "hw/topology.py::topology_off": "topology 状态机时序壳（P4 已拆 helper）",
     "hw/topology.py::topology_plan_off": "topology 状态机时序壳（P4 已拆 helper）",
     "hw/topology.py::topology_on": "topology 状态机时序壳（P4 已拆 helper）",
     "hw/topology.py::topology_plan_on": "topology 状态机时序壳（P4 已拆 helper）",
-    "hw/ccd.py::screen_verdict": "亮灭判定多分支状态机",
-    "hw/power.py::_wake_one": "四级唤醒阶梯，顺序即契约",
 }
 
 
@@ -133,7 +132,8 @@ class ArchitectureContractTest(unittest.TestCase):
                     warn.append("%s: %d 行" % (key, length))
         self.assertEqual(over, [], "函数超过 60 行且未登记例外：\n" + "\n".join(over))
         if warn:
-            warnings.warn("函数进入 41–60 行警戒区（不失败）：\n" + "\n".join(warn))
+            warnings.warn("函数进入 41–60 行警戒区（不失败）：\n" + "\n".join(warn),
+                          stacklevel=2)
 
 
 if __name__ == "__main__":

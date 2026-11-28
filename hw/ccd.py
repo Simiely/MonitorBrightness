@@ -168,11 +168,11 @@ def topology_state_for(cfg, rows=None):
         detail = "拓扑 inactive=%d/%d，设备仍连接" % (len(rows), len(rows))
     return {"state": state, "detail": detail, "rows": rows}
 
-def screen_verdict(cfg, probes=None):
+def screen_verdict(cfg):
     """给出亮灭结论：v2.04 起只依据 CCD 拓扑的 ACTIVE flag。
 
-    `probes` 参数保留是为了兼容旧调用方，已被忽略——程序不再用 0xD6 回读
-    判断亮灭（它在面板已黑时仍可能报 1）。读不到就说"不知道"。
+    程序不再用 0xD6 回读判断亮灭（它在面板已黑时仍可能报 1）。
+    读不到就说"不知道"。
     """
     try:
         topo = topology_state_for(cfg)
