@@ -148,6 +148,17 @@ class CliExitCodeTest(TempConfigCase):
             cli_mod.cli_screen("off")       # 正常返回 = 进程退出码 0
         self.assertIn("已熄灭显示器", out.call_args_list[0][0][0])
 
+    def test_apply_schedule_noop_is_success(self):
+        """档位目标态已经是当前态：无错误即成功，不能把任务标失败。"""
+        with mock.patch.object(cli_mod, "load_config", return_value={"enabled": True}), \
+             mock.patch.object(cli_mod, "apply_schedule",
+                               return_value=(0, "off", [], [])), \
+             mock.patch.object(cli_mod, "_out"), \
+             mock.patch.object(cli_mod.sys, "exit", side_effect=_exit):
+            with self.assertRaises(SystemExit) as done:
+                cli_mod.cli_apply_schedule()
+        self.assertEqual(done.exception.code, 0)
+
     def test_selftest_is_hardware_free(self):
         cfg = {"slots": [{"time": "08:30", "level": 80, "screen": "", "days": []},
                          {"time": "21:00", "level": 0, "screen": "", "days": []}]}

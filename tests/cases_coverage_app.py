@@ -74,7 +74,7 @@ class TopologyActionsTest(unittest.TestCase):
         fake = self._fake()
         fake._busy = True
         ta_mod._TopologyActions.topology_enable(fake, "a2")
-        fake._queue_screen_action.assert_called_once_with("on")
+        fake._queue_screen_action.assert_called_once_with("on", "a2")
         fake.run_bg.assert_not_called()
 
     def test_topology_enable_starts_job(self):

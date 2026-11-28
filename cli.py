@@ -100,7 +100,8 @@ def cli_apply_schedule():
             _err("显示器 %s: %s" % (i, e))
         if screen:
             _out("屏幕动作: %s" % screen)
-        sys.exit(0 if ok else 1)
+        # 拓扑 noop（本来就已经是目标状态）不算失败；有错误才非零退出。
+        sys.exit(0 if ok or not errs else 1)
     except Exception as e:
         _err(e)
         sys.exit(1)

@@ -85,6 +85,30 @@ class BusyQueueTest(TempConfigCase):
         self.assertIsNone(fake._busy_action)
         self.assertIsNone(fake._pending_screen)
 
+    def test_queued_enable_keeps_anchor(self):
+        """断开行的「显示」在忙时排队，必须记住是哪一块屏。"""
+        fake = type("F", (), {})()
+        fake._queue_screen_action = types.MethodType(mb.App._queue_screen_action, fake)
+        fake.status_var = self._Var()
+        fake._busy = True
+        fake._busy_action = "off"
+        fake._pending_screen = None
+        fake._pending_anchor = None
+        mb.App.topology_enable(fake, "A9")
+        self.assertEqual(fake._pending_screen, "on")
+        self.assertEqual(fake._pending_anchor, "A9")
+
+    def test_pending_enable_replays_anchor(self):
+        calls = []
+        fake = type("F", (), {})()
+        fake._busy = False
+        fake._pending_screen = "on"
+        fake._pending_anchor = "A9"
+        fake.topology_enable = lambda a: calls.append(a)
+        self.assertTrue(mb.App._dispatch_pending_screen(fake))
+        self.assertEqual(calls, ["A9"])
+        self.assertIsNone(fake._pending_anchor)
+
     def test_idle_click_sets_busy_action_and_runs(self):
         seen = []
         fake = type("F", (), {})()

@@ -135,6 +135,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._busy = False
         self._busy_action = None      # 当前忙任务对应的屏幕动作（"on"/"off"/None）
         self._pending_screen = None   # 忙时最后一次点击，结束后补执行一次
+        self._pending_anchor = None   # 「显示」按钮排队时保留具体锚点
         self._task_querying = False
         self._relight_pending = False
         self._relight_timer = None       # 走查 E1-05：自动复亮 timer 句柄（可取消）

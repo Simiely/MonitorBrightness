@@ -57,14 +57,18 @@ class _ScreenPowerActions:
         self.run_bg(lambda: screen_on_row(self.cfg, index),
                     self._finish_screen_on, busy=True)
 
-    def _queue_screen_action(self, action):
+    def _queue_screen_action(self, action, anchor=None):
         """忙时点击：给可见反馈，并记下最后一次请求，结束后补执行一次。
 
         v1.9.5：之前 `_busy` 窗口内直接静默 return，用户看到的是
         「点了没反应」。这里只做排队记账，**不启动任何屏幕动作**，因此不改变
         熄灭/点亮调用链，也不改变 `_busy` 窗口长度。
+
+        v2.04：断开行「显示」按钮排队时必须保留 anchor，否则补执行会退化成
+        `screen_on()`（按当前勾选点亮），可能点亮了错误的屏。
         """
         self._pending_screen = action
+        self._pending_anchor = anchor
         label = "点亮" if action == "on" else "熄灭"
         if self._busy_action == "on":
             head = "正在唤醒中…"
@@ -82,8 +86,11 @@ class _ScreenPowerActions:
         if self._busy or not self._pending_screen:
             return False
         action, self._pending_screen = self._pending_screen, None
+        anchor, self._pending_anchor = getattr(self, "_pending_anchor", None), None
         _write_event_log("补执行忙时排队的%s请求" % ("点亮" if action == "on" else "熄灭"))
-        if action == "on":
+        if action == "on" and anchor:
+            self.topology_enable(anchor)
+        elif action == "on":
             self.screen_on()
         else:
             self.screen_off()

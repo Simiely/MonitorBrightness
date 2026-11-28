@@ -52,7 +52,7 @@ class _TopologyActions:
         """GUI「显示」按钮（断开的屏那一行）：后台接回指定锚点的屏（不碰 Tk）。"""
         dlog("app.action", what="topology_enable", anchor=anchor)
         if self._busy:
-            self._queue_screen_action("on")
+            self._queue_screen_action("on", anchor)
             return
         self._busy_action = "on"
         self.status_var.set("正在启用显示器…")
@@ -64,7 +64,7 @@ class _TopologyActions:
 
     def _finish_topology_enable(self, result):
         ok, errs = _as_ok_errs(result)
-        if ok:
+        if ok or not errs:
             save_config(self.cfg)
             self.status_var.set("显示器已启用")
             self.status_card.render(self._status_payload("on", "亮度与定时均正常"))
