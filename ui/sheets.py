@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from core.config import APP_VERSION, get_autostart
+from core.paths import CONFIG_DIR
 from core.util import _safe_int
 
 from domain.screen_actions import (
@@ -573,9 +574,14 @@ class SettingsSheet(Sheet):
 
     def _build_about(self, app, cfg):
         about = self.section("关于")
-        # v2.01.14：5 行压成 3 行 —— 版本/路径并一行，两个诊断动作并排
-        self.row(about, "版本 / 配置位置", "",
-                 right_text="v%s · %%APPDATA%%\\MonitorBrightness" % APP_VERSION)
+        self.row(about, "版本", "", right_text="v%s" % APP_VERSION)
+
+        def _config_path(p):
+            Label(p, CONFIG_DIR, size=8, color=UI["text3"],
+                  bg=p.cget("bg"), wraplength=300,
+                  justify="right").pack(anchor="e")
+
+        self.row(about, "配置目录", tip=CONFIG_DIR, builder=_config_path)
 
         def _diag_controls(p):
             box = tk.Frame(p, bg=p.cget("bg"))

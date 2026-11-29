@@ -20,7 +20,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.04.0"     # 单一拓扑熄灭/点亮；移除 DDC 待机、系统级熄灭与唤醒阶梯
+APP_VERSION = "2.04.1"     # 设置页显示真实配置目录（不再写死 APPDATA）
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
