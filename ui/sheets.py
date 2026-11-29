@@ -479,6 +479,7 @@ class SettingsSheet(Sheet):
         self._build_window(app, cfg)
         self._build_startup(app)
         self._build_off(app, cfg)
+        self._build_vdd(app)
         self._build_presets(app, cfg)
         self._build_about(app, cfg)
         self.show()
@@ -551,6 +552,21 @@ class SettingsSheet(Sheet):
                  tip="点「恢复双屏」后等几秒再执行；0 = 立即恢复",
                  builder=_restore_delay)
 
+
+    def _build_vdd(self, app):
+        sec = self.section("虚拟显示器")
+        getter = getattr(app, "vdd_status", None)
+        st = getter() if getter else None
+        label = (app.vdd_status_text(st)
+                 if st is not None and hasattr(app, "vdd_status_text")
+                 else "未检测")
+        manage = getattr(app, "manage_vdd", lambda: None)
+        self.row(
+            sec, "MTT 虚拟显示器",
+            tip="断开全部物理屏时，需要一块虚拟屏接任；已安装会跳过重复安装",
+            right_text=label,
+            builder=lambda p: Button(p, "管理", manage, kind="link",
+                                     height=22, font_size=8).pack())
 
     def _build_presets(self, app, cfg):
         pre = self.section("亮度预设")

@@ -9,7 +9,7 @@ import sys
 
 from cli import (
     cli_apply_schedule, cli_diag, cli_ensure_schedule, cli_list, cli_probe,
-    cli_screen, cli_selftest, cli_set, parse_screen_action,
+    cli_screen, cli_selftest, cli_set, cli_vdd_status, parse_screen_action,
 )
 from core.config import load_config
 from core.logging import _diag_file, diag_dump, diag_export
@@ -25,6 +25,7 @@ _SIMPLE_COMMANDS = {
     "--diag": "cli_diag",
     "--selftest": "cli_selftest",
     "--ensure-schedule": "cli_ensure_schedule",
+    "--vdd-status": "cli_vdd_status",
 }
 
 

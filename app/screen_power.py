@@ -122,8 +122,9 @@ class _ScreenPowerActions:
             self.status_card.render(self._status_payload(
                 "off", "键鼠输入不会点亮它；点「点亮屏幕」恢复"))
         if errs:
-            self.msg.showwarning("熄灭失败", "\n".join(
-                ("显示器 %d：%s" % (i, e)) if i >= 0 else e for i, e in errs))
+            if not self.offer_vdd_after_blackout(errs):
+                self.msg.showwarning("熄灭失败", "\n".join(
+                    ("显示器 %d：%s" % (i, e)) if i >= 0 else e for i, e in errs))
         mins = self._auto_relight_minutes()
         if ok and mins > 0:
             self._relight_pending = True

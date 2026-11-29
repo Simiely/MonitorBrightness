@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### 2026-11-29 · v2.04.1：虚拟显示器检测与断网离线安装
+
+没有虚拟显示器（VDD）的单屏电脑无法把最后一块屏从拓扑移除。本版增加检测、引导和离线安装。
+
+- 新增 `hw/vdd.py`：以注册表 `Enum\ROOT\DISPLAY` 的 `{Root\MttVDD}` 为真源，结合 `vdd_settings.xml`（BOM/分辨率）与 CCD 状态，输出 `--vdd-status` JSON。
+- 新增 `--vdd-status`；`--diag` 增加“虚拟显示器”段。
+- 设置页增加“虚拟显示器”状态与“管理”入口；断开全部物理屏被拒时引导安装，已安装则跳过。
+- 新增 `tools/vdd/vdd-install.ps1`：离线校验 `VDD.Control.25.7.23.zip`（大小/SHA256）、`devcon install Root\MttVDD`、物理屏恢复、无 BOM 配置写入；幂等，重复运行不产生第二个设备实例。
+- 新增 `tools/vdd/make_offline_zip.py`：产出含 exe + VDD 包 + helper 的断网 zip，排除本机 config/diag。
+- 安装需要管理员权限；主程序仍不提权，通过 UAC 启动 helper。
+
 ### 2026-11-28 · v2.04.0：单一拓扑熄灭/点亮（破坏性变更）
 
 用户决定只保留拓扑路径：**移除 DDC 单屏待机、系统级整组熄灭、`0x60` 快速点亮与整条唤醒阶梯**。
