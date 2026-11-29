@@ -11,7 +11,7 @@
     "license": "MIT"
   },
   "install": {
-    "command": "devcon install <arch>\\VDD\\MttVDD.inf Root\\MttVDD",
+    "command": "devcon install SignedDrivers\\<arch>\\VDD\\MttVDD.inf Root\\MttVDD",
     "requires_admin": true,
     "offline": true
   }

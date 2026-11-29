@@ -72,9 +72,14 @@ function Get-VddInstances {
             $p = Get-ItemProperty $key.PSPath -ErrorAction Stop
             $hw = @($p.HardwareID)
             if ($hw -match "MttVDD") {
+                $flags = [int]($p.ConfigFlags)
+                $status = if ($flags -eq 0) { "OK" }
+                          elseif ($flags -band 0x8) { "Removed" }
+                          else { "ConfigFlags=$flags" }
                 $out += [pscustomobject]@{
                     InstanceId = "ROOT\DISPLAY\" + $key.PSChildName
-                    ConfigFlags = [int]($p.ConfigFlags)
+                    ConfigFlags = $flags
+                    Status = $status
                 }
             }
         } catch {}
@@ -209,8 +214,9 @@ try {
     }
 
     $instances = @(Get-VddInstances)
+    $okInstances = @($instances | Where-Object { $_.Status -eq "OK" })
     $script:Result.device_instances = @($instances | ForEach-Object { $_.InstanceId })
-    if ($instances.Count -gt 0 -and -not $Force) {
+    if ($okInstances.Count -gt 0 -and -not $Force -and -not $configChanged) {
         $script:Result.installed = $true
         $script:Result.skipped = $true
         Write-Result $true "已检测到 MTT VDD，跳过安装" 0
@@ -250,12 +256,15 @@ try {
         Write-Result $false "VDD 包里缺少 devcon.exe" 2
     }
 
-    # 多实例：保留最小 InstanceId，其余删掉，避免出现第二块 800x600
-    $keep = $instances | Sort-Object InstanceId | Select-Object -First 1
+    # 多实例/禁用实例：能修则修。只有"有 OK 实例且配置没改"才在上面跳过；
+    # 到这里要么没有 OK 实例、要么 Force、要么配置变过，需要重建。
+    $keep = $null
+    if (-not $Force -and -not $configChanged -and $okInstances.Count -gt 0) {
+        $keep = $okInstances | Sort-Object InstanceId | Select-Object -First 1
+    }
     foreach ($inst in $instances) {
-        if ($keep -and $inst.InstanceId -ne $keep.InstanceId) {
-            & pnputil.exe /remove-device $inst.InstanceId 2>&1 | Out-Null
-        }
+        if ($keep -and $inst.InstanceId -eq $keep.InstanceId) { continue }
+        & pnputil.exe /remove-device $inst.InstanceId 2>&1 | Out-Null
     }
 
     $output = & $devcon.FullName install $inf "Root\MttVDD" 2>&1
