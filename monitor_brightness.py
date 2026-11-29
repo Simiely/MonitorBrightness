@@ -58,7 +58,6 @@ from schedule import TASK_CATCHUP, TASK_SCHEDULE, TASK_SHORT, _LEGACY_TASKS, _NO
 from cli import parse_level_arg, parse_index_arg, cli_set, cli_apply_schedule, cli_list, cli_probe, cli_diag, cli_ensure_schedule, cli_selftest, parse_screen_action, cli_screen, INPUT_LABEL
 from domain.slots import _minutes, _slot_minutes, active_slot, active_slot_dict
 from hw.winfollow import _WinRect, _user32, _window_rect, iter_app_windows, win_snapshot, win_follow, _SWP_NOSIZE, _SWP_NOZORDER, _SWP_NOACTIVATE, _GWL_EXSTYLE, _WS_EX_TOOLWINDOW, _WS_EX_NOACTIVATE
-from hw.vdd import detect_vdd, read_vdd_config, read_vdd_instances, find_package, find_helper
 from ui.theme import PIL_OK, UI, DARK, FONT_UI, _ui_font, apply_dark_theme, apply_tk_scaling, install_dark_tickbox, _aa_rounded, _aa_circle, _hex_rgba, _aa_sync_epoch, _tickbox_image, _AA_CACHE, _AA_REFS, _AA_EPOCH, _TICKBOX_IMAGES, apply_dark_titlebar
 from domain.screen_actions import SCREEN_ACTIONS, SCREEN_LABEL_BY_VALUE, SCREEN_VALUE_BY_LABEL
 from ui.widgets import Button, Card, Label, ScrollArea, SectionTitle, Segmented, Slider, Switch, TimeField, Tooltip, WeekdayPicker, _SlotRow

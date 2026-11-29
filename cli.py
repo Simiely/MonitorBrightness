@@ -3,7 +3,6 @@
 
 供任务计划静默调用与排障使用；GUI 入口 main() 仍留在主文件。
 """
-import json
 import sys
 
 from core.config import APP_VERSION, load_config
@@ -12,7 +11,6 @@ from core.paths import APP_DIR, CONFIG_FILE, LOG_DIR
 from core.util import _err, _out
 from domain.slots import _minutes, _slot_minutes, active_slot
 from hw.ccd import ccd_probe_topology, screen_verdict, topology_state_for
-from hw.vdd import detect_vdd
 from hw.ddc import (
     NO_MONITOR_MSG, VCP_BRIGHTNESS, VCP_INPUT_SOURCE, VCP_POWER_MODE,
     _capabilities, _caps_inputs, _caps_model, _caps_power, _read_vcp,
@@ -125,13 +123,6 @@ def cli_list():
         release_targets(targets)
     sys.exit(0)
 
-def cli_vdd_status():
-    """输出 MTT VDD 检测 JSON；0=已安装，3=未安装，供另一个项目/脚本消费。"""
-    st = detect_vdd()
-    _out(json.dumps(st, ensure_ascii=False, indent=2))
-    sys.exit(0 if st.get("installed") else 3)
-
-
 def cli_probe():
     """打印"亮还是灭"的结论 + 每台的回读证据（只读 DDC，不写任何寄存器）。"""
     cfg = load_config()
@@ -238,36 +229,15 @@ def _diag_schedule_lines(cfg):
     return lines
 
 
-def _diag_vdd_lines():
-    st = detect_vdd()
-    return [
-        "",
-        "六、虚拟显示器（MTT VDD）",
-        "  安装=%s · 版本=%s · 实例=%s"
-        % ("是" if st["installed"] else "否",
-           st.get("driver_version") or "未读到",
-           "、".join(st.get("device_instances") or []) or "无"),
-        "  配置=%s · BOM=%s · 分辨率=%d 个"
-        % (st.get("config_path") or "",
-           "是" if st.get("config_bom") else "否",
-           len(st.get("resolutions") or [])),
-        "  桌面=%s · 输出=%s"
-        % ("已接入" if st.get("attached") else "未接入",
-           st.get("output") or "无"),
-        "  问题=%s" % ("、".join(st.get("issues") or []) or "无"),
-    ]
-
-
 def _diag_collect():
     cfg, lines = _diag_header_lines()
     targets = enumerate_targets()
     if not targets:
-        return lines + _diag_vdd_lines() + ["", NO_MONITOR_MSG], 1
+        return lines + ["", NO_MONITOR_MSG], 1
     try:
         lines += _diag_target_lines(targets)
         lines += _diag_selection_lines(cfg)
         lines += _diag_schedule_lines(cfg)
-        lines += _diag_vdd_lines()
     finally:
         release_targets(targets)
     return lines, 0

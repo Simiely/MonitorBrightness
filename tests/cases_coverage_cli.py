@@ -159,16 +159,6 @@ class CliExitCodeTest(TempConfigCase):
                 cli_mod.cli_apply_schedule()
         self.assertEqual(done.exception.code, 0)
 
-    def test_vdd_status_exit_code(self):
-        with mock.patch.object(cli_mod, "detect_vdd",
-                               return_value={"installed": True, "issues": []}), \
-             mock.patch.object(cli_mod, "_out") as out, \
-             mock.patch.object(cli_mod.sys, "exit", side_effect=_exit):
-            with self.assertRaises(SystemExit) as done:
-                cli_mod.cli_vdd_status()
-        self.assertEqual(done.exception.code, 0)
-        self.assertIn('"installed": true', out.call_args[0][0])
-
     def test_selftest_is_hardware_free(self):
         cfg = {"slots": [{"time": "08:30", "level": 80, "screen": "", "days": []},
                          {"time": "21:00", "level": 0, "screen": "", "days": []}]}

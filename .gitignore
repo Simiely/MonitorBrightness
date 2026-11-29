@@ -38,3 +38,7 @@ MonitorBrightness_诊断包_*.zip
 config.json
 config.json.bad-*.json
 default_layout.json
+
+# 可选 VDD 安装包（71MB 驱动不入库；只提交脚本/清单）
+vdd-installer/VDD.Control.*.zip
+vdd-installer/VDD-Setup-*.zip

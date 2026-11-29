@@ -79,7 +79,3 @@ from tests.cases_coverage_hw_base import (  # noqa: F401
     DdcParsingTest,
     BasePureFunctionTest,
 )
-
-from tests.cases_vdd import (  # noqa: F401
-    VddDetectTest,
-)

@@ -29,11 +29,8 @@ class _TopologyActions:
             self.msg.showwarning(
                 "没有屏可以接任主显示器",
                 "断开 %d 之后桌面上一块屏都不剩，Windows 不允许这样做（会黑屏）。\n\n"
-                "安装 MTT 虚拟显示器后，就可以把物理屏全部断开；远程/串流仍有画面。"
+                "先把另一块显示器的线接上，或让虚拟显示器（串流）先用起来，再试。"
                 % index)
-            st = self.vdd_status() if hasattr(self, "vdd_status") else {}
-            if st and (not st.get("installed") or st.get("issues")):
-                self.root.after(80, self.manage_vdd)
             return
         name = "显示器 %d" % index
         if index < len(self.mon_models) and self.mon_models.get(index):

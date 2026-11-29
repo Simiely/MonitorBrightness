@@ -22,7 +22,6 @@
 - ⏰ **定时调节（多时间段）**：数量不限，点「+ 添加时间段」随时增加；时间可**直接键入**
 - ♻️ **自愈 + 启动自检**：每次启动校验任务是否仍指向当前 exe；**只检查配置，不会主动熄屏**
 - 🔌 **拓扑熄灭/点亮**：把选中的屏从 Windows 桌面拓扑断开，点亮时按当前拓扑接回再写亮度；不写面板电源命令
-- 🖥️ **虚拟显示器（VDD）**：单屏机器要断开最后一块屏时，检测并引导安装 MTT VDD；安装包随离线 zip 提供，全程不联网
 - 🔌 **硬件级调光**：DDC/CI（VCP `0x10`），不偏色、不降对比
 - 📦 **单文件 exe**：免安装，双击即用（tkinter 打包，约 15 MB）
 - 🧩 **零常驻**：定时由系统调度，程序关掉也照常执行
@@ -41,8 +40,8 @@
 
 ### 方式 A：下载 exe（推荐）
 
-到 [Releases](https://github.com/Simiely/MonitorBrightness/releases) 下载 `MonitorBrightness-v*-offline.zip`
-（内含 exe + VDD 安装包，断网可用）→ 解压双击运行。
+到 [Releases](https://github.com/Simiely/MonitorBrightness/releases) 下载 `MonitorBrightness-v*.zip`
+（内含单文件 exe）→ 解压双击运行。
 
 1. **前提**：先在显示器物理菜单（OSD）里把 **DDC/CI** 设为「开」；
 2. 打开程序 → **勾选**要调的显示器（一个都不勾 = 全部）→ 拖滑块**松手即生效**（或点预设）；
@@ -51,6 +50,10 @@
    想按当前配置强制重建时点状态行右侧的「应用」。
 
 > 首次运行若被 SmartScreen 拦截，点「更多信息 → 仍要运行」即可（本机自打包程序）。
+
+> **可选附录**：单屏电脑要隐藏所有物理屏、只留虚拟屏时，Windows 需要一块 MTT 虚拟显示器。
+> 它不随主程序分发；需要时单独下载/运行 [`vdd-installer`](vdd-installer/README.md)，
+> 主程序保持精简。
 
 ### 方式 B：从源码运行
 
@@ -96,10 +99,6 @@ pyinstaller --onefile --windowed --name MonitorBrightness monitor_brightness.py
 `0xD6=2`、兼容性差；后者是整组广播、键鼠会点亮，也不适合串流。现在统一用拓扑断开，
 不会黑掉远程画面。
 
-**单屏电脑怎么熄灭最后一块屏？** Windows 不允许把桌面最后一块屏移除，需要一块虚拟屏
-接任。v2.04.1 会检测 MTT VDD；未安装时在设置页「虚拟显示器 → 管理」或熄灭失败提示里
-引导安装。离线 zip 已带 `VDD.Control.25.7.23.zip`，安装全程不联网，需要 UAC 管理员权限。
-
 **界面点了没反应？** v1.9.1 起所有 Tk 回调异常都会写程序目录的 `error.log`（不可写时
 回退 `%APPDATA%\MonitorBrightness`），并在状态栏显示「界面异常：…」。把该日志发回即可定位。
 
@@ -108,7 +107,7 @@ pyinstaller --onefile --windowed --name MonitorBrightness monitor_brightness.py
 
 ## 测试
 
-不碰硬件的回归测试（当前 **268 条全绿、覆盖率 64%**；配置原子写、坏配置备份、时间解析、
+不碰硬件的回归测试（当前 **260 条全绿、覆盖率 66%**；配置原子写、坏配置备份、时间解析、
 启动自检只检查不执行、任务参数拼装、「添加时间段」点击回归）：
 
 ```bash
