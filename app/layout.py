@@ -188,9 +188,11 @@ def restore_all_monitors_default():
     if not os.path.isfile(exe):
         return "找不到 DisplaySwitch.exe，无法执行默认恢复"
     try:
-        subprocess.run([exe, "/extend"], timeout=15,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       creationflags=0x08000000)
+        proc = subprocess.run([exe, "/extend"], timeout=15,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              creationflags=0x08000000)
+        if getattr(proc, "returncode", 0) not in (0, None):
+            return "默认恢复失败：DisplaySwitch rc=%s" % proc.returncode
     except Exception as e:
         return "默认恢复失败：%s" % e
     for _ in range(8):
@@ -198,7 +200,12 @@ def restore_all_monitors_default():
             rows = ccd_probe_topology()
         except Exception:
             rows = []
-        if any(r.get("active") for r in rows):
+        phys = [r for r in rows
+                if r.get("connected") and not r.get("vdd")]
+        if any(r.get("active") for r in phys):
+            return None
+        # 没有物理屏时（纯 VDD 环境）只要有任何活动输出即可
+        if not phys and any(r.get("active") for r in rows):
             return None
         time.sleep(0.25)
     return "已执行默认扩展，但 2 秒内没读到活动显示器"
@@ -223,11 +230,8 @@ def _verify_restored_layout(snap):
     return ok
 
 
-def restore_default_layout(validate_only=False, snap=None):
+def restore_default_layout(snap=None):
     """把默认双屏布局整份写回；预检失败时走“全部显示器默认扩展”兜底。
-
-    `validate_only=True` 现在只做形状检查，给按钮决定要不要进入倒计时，
-    不再因为 SDC_VALIDATE 与当前硬件不一致而提前拦截。
 
     返回错误文案或 None；兜底成功也返回 None。
     """
@@ -242,8 +246,6 @@ def restore_default_layout(validate_only=False, snap=None):
     if err:
         dlog("app.restore_default.fail", stage="shape", err=err)
         return restore_all_monitors_default()
-    if validate_only:
-        return None
     u32 = _ccd_api()
     if u32 is None:
         return restore_all_monitors_default()
@@ -331,18 +333,16 @@ class _LayoutActions:
 
     # ---- 恢复双屏（倒计时） ------------------------------------------------
     def ask_restore_default(self):
-        """点「恢复双屏」：只确认快照文件可读，然后启动倒计时。
+        """点「恢复双屏」：只确认快照文件存在，然后启动倒计时。
 
-        真正的 SDC_VALIDATE 放到倒计时结束；失败不再拦用户，而是走
+        预检/写回失败不再拦用户，倒计时结束统一走
         “所有显示器默认扩展”的兜底。
         """
         if getattr(self, "_restore_after", None) is not None:
             return
-        err = restore_default_layout(validate_only=True)
-        if err:
-            dlog("app.action", what="restore_default", stage="precheck", err=err)
-            self.status_var.set(err)
-            self.msg.showwarning("恢复双屏不可用", err)
+        if not os.path.isfile(DEFAULT_LAYOUT_FILE):
+            self.status_var.set("还没记住默认布局")
+            self.msg.showwarning("恢复双屏不可用", "还没记住默认布局")
             return
         secs = max(0, min(120, int(self.cfg.get("restore_delay", 10))))
         dlog("app.action", what="restore_default", stage="countdown", seconds=secs)
@@ -388,7 +388,7 @@ class _LayoutActions:
                 self.msg.showerror("恢复双屏失败", err)
             else:
                 dlog("app.action", what="restore_default", stage="done")
-                self.status_var.set("已恢复默认双屏布局")
+                self.status_var.set("已恢复显示器布局（记录或默认扩展）")
                 self.refresh_monitors()
         self.run_bg(job, done, busy=True)
 

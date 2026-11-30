@@ -589,8 +589,8 @@ class DefaultLayoutTest(TempConfigCase):
                  "friendly": "P1", "vdd": False, "pathIndex": 0}]
         return paths, modes, 1, 1, rows
 
-    def test_bad_shape_is_rejected_before_apply(self):
-        """快照长度对不上时，一个 SetDisplayConfig 都不该发。"""
+    def test_bad_shape_falls_back_without_apply(self):
+        """快照长度对不上时，不发 SetDisplayConfig，直接走默认恢复。"""
         bad = {"pathCount": 99, "modeCount": 1,
                "pathsHex": "00", "modesHex": "00", "targetAnchors": []}
         with patch_any("_ccd_api", side_effect=AssertionError("不该取 API")), \
@@ -653,7 +653,8 @@ class DefaultLayoutTest(TempConfigCase):
         fallback.assert_called_once()
 
     def test_fallback_extend_all_success(self):
-        with mock.patch.object(app_layout_mod.subprocess, "run") as run, \
+        with mock.patch.object(app_layout_mod.subprocess, "run",
+                              return_value=mock.Mock(returncode=0)) as run, \
                 mock.patch.object(app_layout_mod, "ccd_probe_topology",
                                   return_value=[{"active": True}]):
             err = app_layout_mod.restore_all_monitors_default()

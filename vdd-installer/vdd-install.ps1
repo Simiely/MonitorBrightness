@@ -99,7 +99,11 @@ function Find-Package {
     ) | Where-Object { $_ -and (Test-Path $_) }
     foreach ($dir in $candidates) {
         $hit = Get-ChildItem -LiteralPath $dir -Filter "VDD.Control.*.zip" -File |
-            Sort-Object Name -Descending | Select-Object -First 1
+            Sort-Object {
+                if ($_.Name -match "VDD\.Control\.(\d+(?:\.\d+)*)\.zip") {
+                    [version]$Matches[1]
+                } else { [version]"0.0" }
+            } -Descending | Select-Object -First 1
         if ($hit) { return $hit.FullName }
     }
     return ""

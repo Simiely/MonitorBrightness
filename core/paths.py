@@ -13,10 +13,14 @@ import sys
 
 
 def _app_dir():
-    """程序所在目录：打包态 = exe 所在目录；源码运行 = 脚本所在目录。"""
+    """程序所在目录：打包态 = exe 所在目录；源码运行 = 仓库根目录。
+
+    ⚠️ 不能取 `core/paths.py` 自身所在目录：那会把源码运行的 config/log
+    落到 `core/`，和打包态的“exe 同目录”语义不一致，设置页也会显示 core。
+    """
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.abspath(__file__))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _dir_writable(path):
