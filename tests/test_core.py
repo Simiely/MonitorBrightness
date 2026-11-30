@@ -29,6 +29,7 @@ from tests.cases_schedule import (  # noqa: F401
     SnapshotTaskStatusTest,
     SnapshotStatusGlueTest,
     SnapshotAutoReconcileTest,
+    SnapshotStartupNoWipeTest,
     WeekdayScheduleTest,
     MainDispatchTest,
     CliSmokeTest,

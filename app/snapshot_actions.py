@@ -11,7 +11,8 @@ import uuid
 from core.config import save_config
 from core.logging import _write_event_log, dlog
 from snapshot_schedule import (
-    describe_status, ensure_snapshot_tasks, query_task_status_map, task_status_text,
+    describe_status, ensure_snapshot_tasks, query_task_status_map, sync_snapshot_tasks,
+    task_status_text,
 )
 from snapshots import (
     apply_snapshot_task, capture_snapshot, save_schedule, save_template,
@@ -371,13 +372,20 @@ class _SnapshotActions:
         self.refresh_task_status()
 
     def _start_snapshot_auto_checks(self):
-        """启动对齐：注销旧任务，并重建计划任务。"""
+        """启动对齐：只补不缺，**绝不注销**（v2.08.1）。
+
+        以前这里也走 `ensure_snapshot_tasks`，而它的规则是"未启用/没计划 → 注销
+        全部"。后果：同一台机器上任意一份空配置的便携拷贝一启动，就把别的安装
+        注册的任务全删了（用户实测：exe 单独复制到 `D:\\Tool\\` 双击后，任务
+        计划程序里 5 条计划全没了，配置却完好）。启动不是意图表达，没计划就
+        什么都不做；注销只走显式动作。
+        """
         if getattr(self, "_snapshot_checked", False):
             return
         self._snapshot_checked = True
 
         def job():
-            return ensure_snapshot_tasks(self.cfg)
+            return sync_snapshot_tasks(self.cfg)
 
         self.run_bg(job, self._finish_snapshot_autocheck)
 

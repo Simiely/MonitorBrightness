@@ -56,6 +56,7 @@ GUI(tkinter) ──run_bg(后台线程)──► 亮度/唤醒层：enumerate_ta
 | 13 | 定时任务到点不生效（路径类） | task_target · 启动自愈 | [task-path-invalid](docs/问题记录/task-path-invalid.md) |
 | 14 | CCD 不能直接断开主屏（rc=87） | PATH_ACTIVE · 主屏护栏 | [topology-primary-rc87](docs/问题记录/topology-primary-rc87.md) |
 | 15 | 非 UTF-8 代码页下 CLI 中文输出整行消失 | UnicodeEncodeError · 兜底吞异常 | [cli-output-swallowed-nonutf8](docs/问题记录/cli-output-swallowed-nonutf8.md) |
+| 16 | 启动自检把别的安装的计划任务全删了 | 前缀通配注销 · 启动复用了破坏性路径 | [startup-selfcheck-wipes-other-install](docs/问题记录/startup-selfcheck-wipes-other-install.md) |
 
 ## 拓扑后端设计定稿（阶段 D，2026-11-27）
 

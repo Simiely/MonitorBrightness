@@ -833,3 +833,63 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
         fake = self._fake(cfg, calls, checked=False)
         snap_actions._SnapshotActions._maybe_reconcile(fake, {})      # 缺 aa 也不动
         self.assertEqual(calls, [])
+
+
+class SnapshotStartupNoWipeTest(unittest.TestCase):
+    """v2.08.1：启动自检绝不能注销任务。
+
+    实测事故：exe 单独复制到 `D://Tool//` 双击（旁边没有 config.json，程序就地建了
+    一份空配置），900ms 后的启动自检按"未启用 → 注销全部"的规则，把另一份安装
+    注册的 5 条计划任务连同对账任务一起删了 —— 用户在任务计划程序里只看到空白，
+    而配置其实一条没丢。
+    """
+
+    def _patch(self):
+        return (unittest.mock.patch.object(snap_mod, "unregister_snapshot_tasks"),
+                unittest.mock.patch.object(snap_mod, "register_snapshot_tasks"))
+
+    def test_disabled_config_deletes_nothing(self):
+        with self._patch()[0] as un, self._patch()[1] as reg:
+            ok, msg = snap_mod.sync_snapshot_tasks(
+                {"enabled": False, "snapshot_schedules": [{"id": "aa"}]})
+        self.assertTrue(ok)
+        un.assert_not_called()
+        reg.assert_not_called()
+        self.assertIn("不做任何改动", msg)
+
+    def test_no_plans_deletes_nothing(self):
+        with self._patch()[0] as un, self._patch()[1] as reg:
+            ok, _msg = snap_mod.sync_snapshot_tasks(
+                {"enabled": True, "snapshot_schedules": []})
+        self.assertTrue(ok)
+        un.assert_not_called()
+        reg.assert_not_called()
+
+    def test_enabled_config_registers(self):
+        with self._patch()[0] as un, self._patch()[1] as reg:
+            reg.return_value = (True, "REGISTER_OK")
+            ok, out = snap_mod.sync_snapshot_tasks(
+                {"enabled": True, "snapshot_schedules": [{"id": "aa"}]})
+        self.assertTrue(ok)
+        self.assertEqual(out, "REGISTER_OK")
+        reg.assert_called_once()
+        un.assert_not_called()
+
+    def test_startup_check_goes_through_sync(self):
+        """接线防呆：启动自检走的是 sync，不是能注销的 ensure。"""
+        calls = []
+        fake = types.SimpleNamespace(
+            cfg={"enabled": False, "snapshot_schedules": []},
+            _snapshot_checked=False,
+            status_var=types.SimpleNamespace(set=lambda t: calls.append(t)),
+            sch_panel=types.SimpleNamespace(set_task_status=lambda t: None),
+            refresh_task_status=lambda: calls.append("refresh"),
+            _finish_snapshot_autocheck=lambda r: calls.append("done"),
+            run_bg=lambda job, done, busy=False: done(job()))
+        with unittest.mock.patch.object(
+                snap_actions, "sync_snapshot_tasks", return_value=(True, "ok")) as syn, \
+                unittest.mock.patch.object(
+                    snap_actions, "ensure_snapshot_tasks") as ens:
+            snap_actions._SnapshotActions._start_snapshot_auto_checks(fake)
+        syn.assert_called_once()
+        ens.assert_not_called()

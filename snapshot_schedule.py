@@ -166,12 +166,35 @@ def unregister_snapshot_tasks():
 
 
 def ensure_snapshot_tasks(cfg):
-    """对齐：未启用/没有计划 → 全部注销；否则按当前配置逐条注册。"""
+    """对齐：未启用/没有计划 → 全部注销；否则按当前配置逐条注册。
+
+    ⚠️ **破坏性**：注销按前缀 `MonitorBrightness*` 匹配，会连别的安装注册的任务
+    一起清掉。只允许在"用户明确表达了意图"的路径上调用（关开关、删计划、
+    保存配置）；**启动自检必须用 `sync_snapshot_tasks`**，见 v2.08.1。
+    """
     tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
     if not cfg.get("enabled") or not tasks:
         ok, out = unregister_snapshot_tasks()
         return ok, ("快照任务未启用，已清理旧任务" if ok else
                     "清理任务失败：%s" % (out or "")[-200:])
+    return register_snapshot_tasks(cfg)
+
+
+def sync_snapshot_tasks(cfg):
+    """启动对齐：**只补不缺，绝不注销**（v2.08.1）。
+
+    以前启动自检也走 `ensure_snapshot_tasks`，规则是"未启用/没有计划 → 注销全部"。
+    于是同一台机器上任何一份**空配置的便携拷贝**（例如把 exe 单独复制到
+    `D:\\Tool\\` 下双击），一启动就把另一份安装注册的计划任务连根删掉，
+    用户在任务计划程序里只会看到"什么都没有了"，而配置其实完好。
+
+    启动不是用户意图的表达：没计划就什么都不做。注销只能由显式动作触发
+    （关开关 / 删计划 / 清空），走 `ensure_snapshot_tasks`。
+    见 `docs/问题记录/startup-selfcheck-wipes-other-install.md`。
+    """
+    tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
+    if not cfg.get("enabled") or not tasks:
+        return True, "未启用或没有计划，启动不做任何改动"
     return register_snapshot_tasks(cfg)
 
 

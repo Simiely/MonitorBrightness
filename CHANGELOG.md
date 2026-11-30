@@ -5,6 +5,28 @@
 
 ## [Unreleased]
 
+### 2026-11-30 · v2.08.1：启动不再删任务（一次真实的数据损失事故）
+
+把 exe 单独复制到别的目录双击（旁边没有 config.json），程序会就地生成一份**空配置**；
+而启动自检复用了 `ensure_snapshot_tasks`，它的规则是「未启用 / 没有计划 → 按前缀注销
+全部」。结果：一启动就把**另一份安装**注册的 5 条计划任务连同对账任务全删了。
+用户在任务计划程序里只看到空白，配置却一条没丢 —— 删除还是**静默**的，`events.log`
+里连一行都没有。
+
+- 新增 `snapshot_schedule.sync_snapshot_tasks()`：**启动专用，只注册、绝不注销**。
+  未启用或没有计划时返回「启动不做任何改动」，一个写操作都不做。
+- `_start_snapshot_auto_checks` 改走 `sync_snapshot_tasks`；`ensure_snapshot_tasks`
+  保留给**用户显式动作**（关开关 / 删计划 / 保存配置），docstring 里写明它按前缀
+  通配注销、会波及其它安装。
+- 根因不只是"调错了函数"：任务名 `MonitorBrightness_Snapshot_<id>` **不含安装路径**，
+  同机多份安装共享一个命名空间，谁都可能清掉别人的。「补齐」（幂等、可随时做）和
+  「回收」（破坏性、需要明确意图）被同一个函数名 `ensure` 糊在了一起。
+- 新增 4 条测试：未启用 / 零计划 → `unregister_snapshot_tasks` 一次都不许调；启用且
+  有计划 → 走注册；接线防呆 —— 启动必须调 `sync`，且 `ensure` 不许被调用。
+- 事故现场已按正式安装的 config 重建（`TASKS=5 / REGISTER_OK`），5 条计划与对账任务
+  恢复，`NextRunTime` 正确。
+- 问题记录：[docs/问题记录/startup-selfcheck-wipes-other-install.md](docs/问题记录/startup-selfcheck-wipes-other-install.md)
+
 ### 2026-11-30 · v2.08.0：有图标了（exe / 窗口 / 托盘同一份）
 
 以前这程序**一个图标都没有**：资源管理器里是 Windows 默认的空程序图标，任务栏和
