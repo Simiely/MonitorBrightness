@@ -641,12 +641,15 @@ class SnapshotScheduleTest(TempConfigCase):
         script = snap_mod.build_register_script(self._cfg())
         self.assertIn("$keep", script)
         self.assertIn("-like 'MonitorBrightness_Snapshot_*'", script)
-        self.assertIn("$keep -notcontains $_.TaskName", script)
+        self.assertIn("Is-Mine", script)
 
     def test_unregister_script_matches_prefix(self):
         script = snap_mod.build_unregister_script()
-        self.assertIn("-like 'MonitorBrightness_Snapshot*'", script)
+        self.assertIn("Is-Mine", script)
         self.assertIn("UNREGISTER_OK", script)
+        # v2.08.2：通配注销已删除 —— 它会连对账任务、档位任务、别的安装的任务一起删
+        self.assertNotIn("-like 'MonitorBrightness*'", script)
+        self.assertNotIn("-like 'MonitorBrightness_Snapshot*'", script)
 
     def test_status_text_respects_days(self):
         cfg = {"enabled": True,
@@ -801,12 +804,31 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
         self.assertEqual(missing, {"aa"})
         self.assertEqual(orphans, {"cc"})
 
-    def test_gap_disabled_means_all_orphans(self):
+    def test_gap_disabled_means_no_reconcile(self):
+        """关闭状态不维护也不清理：以前这里返回"全部都是多余"，一次刷新就删空。"""
         cfg = {"enabled": False, "snapshot_schedules": [{"id": "aa"}]}
         fake = self._fake(cfg, [])
         self.assertEqual(
             snap_actions._SnapshotActions._reconcile_gap(fake, {"aa": {}}),
-            (set(), {"aa"}))
+            (set(), set()))
+
+    def test_disabled_never_writes(self):
+        cfg = {"enabled": False, "snapshot_schedules": [{"id": "aa"}]}
+        calls = []
+        fake = self._fake(cfg, calls)
+        snap_actions._SnapshotActions._maybe_reconcile(fake, {"aa": {}, "bb": {}})
+        self.assertEqual(calls, [])
+
+    def test_orphans_are_reported_not_deleted(self):
+        """系统里多出来的任务只报告：刷新一下不替用户做删除决定。"""
+        cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
+        calls = []
+        fake = self._fake(cfg, calls)
+        with unittest.mock.patch.object(snap_actions, "_write_event_log") as log:
+            snap_actions._SnapshotActions._maybe_reconcile(fake, {"aa": {}, "zz": {}})
+        self.assertEqual(calls.count("bg"), 0, "只有多余项时不许写系统")
+        self.assertTrue(any("未删除" in c for c in calls), calls)
+        self.assertIn("未删除", log.call_args[0][0])
 
     def test_no_write_when_aligned(self):
         cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
@@ -876,7 +898,7 @@ class SnapshotStartupNoWipeTest(unittest.TestCase):
         un.assert_not_called()
 
     def test_startup_check_goes_through_sync(self):
-        """接线防呆：启动自检走的是 sync，不是能注销的 ensure。"""
+        """接线防呆：启动自检走的是 sync（只补），不是能回收的 apply。"""
         calls = []
         fake = types.SimpleNamespace(
             cfg={"enabled": False, "snapshot_schedules": []},
@@ -889,7 +911,143 @@ class SnapshotStartupNoWipeTest(unittest.TestCase):
         with unittest.mock.patch.object(
                 snap_actions, "sync_snapshot_tasks", return_value=(True, "ok")) as syn, \
                 unittest.mock.patch.object(
-                    snap_actions, "ensure_snapshot_tasks") as ens:
+                    snap_actions, "apply_snapshot_tasks") as ens:
             snap_actions._SnapshotActions._start_snapshot_auto_checks(fake)
         syn.assert_called_once()
         ens.assert_not_called()
+
+
+class SnapshotOwnershipTest(TempConfigCase):
+    """v2.08.2：删除必须先证明归属 —— 只删本安装建的任务。
+
+    事故现场：一份空配置的便携拷贝启动，按名字前缀把另一份安装的 5 条任务删干净。
+    修法不是"少删"，而是"删之前先读任务 action 里的 exe 路径"：
+    Windows 早就替我们存了属主指针，以前我们没用，反而去猜名字。
+    """
+
+    CFG = {"enabled": True,
+           "snapshot_templates": [{"id": "t1", "name": "串流", "screens": []}],
+           "snapshot_schedules": [{"id": "ab12cd34", "template": "t1",
+                                   "time": "22:00", "days": []}]}
+
+    def _scripts(self):
+        return {
+            "register": snap_mod.build_register_script(self.CFG),
+            "register_only": snap_mod.build_register_script(self.CFG, prune=False),
+            "unregister": snap_mod.build_unregister_script(),
+        }
+
+    def test_every_unregister_is_behind_ownership_check(self):
+        """反向断言：任何 Unregister 前面都必须先过 Is-Mine，不许只凭名字删。"""
+        for name in ("register", "unregister"):
+            script = self._scripts()[name]
+            pos = 0
+            seen = 0
+            while True:
+                i = script.find("Unregister-ScheduledTask", pos)
+                if i < 0:
+                    break
+                seen += 1
+                check = script.rfind("if (-not (Is-Mine $t)) { continue }", 0, i)
+                loop = script.rfind("foreach ($t in", 0, i)
+                self.assertGreater(check, loop,
+                                   "%s 脚本里这条 Unregister 没经过归属校验" % name)
+                pos = i + 1
+            self.assertEqual(seen, 1, "%s 脚本里应当只有一处删除" % name)
+
+    def test_ownership_check_carries_exe_and_script_path(self):
+        exe, script_path = snap_mod.owner_signature()
+        self.assertEqual(exe, snap_mod._action_for("")[0])
+        text = self._scripts()["register"]
+        self.assertIn("function Is-Mine", text)
+        self.assertIn(snap_mod._ps_quote(exe), text)
+        if not getattr(sys, "frozen", False):
+            # 源码态 Execute 是 pythonw.exe，多个检出完全一样 —— 必须再比脚本路径
+            self.assertTrue(script_path.endswith("monitor_brightness.py"))
+            self.assertIn(snap_mod._ps_quote(script_path), text)
+
+    def test_other_install_task_would_be_skipped(self):
+        """语义复刻：Execute 指向别人 → 判定为不属于本安装 → 不删。"""
+        exe, script_path = snap_mod.owner_signature()
+
+        def mine(task):
+            act = (task.get("Actions") or [None])[0]
+            if not act:
+                return False
+            got = str(act.get("Execute") or "").replace('"', "").strip().lower()
+            if got != exe.lower():
+                return False
+            if script_path:
+                return script_path.lower() in str(act.get("Arguments") or "").lower()
+            return True
+
+        self.assertTrue(mine({
+            "TaskName": "MonitorBrightness_Snapshot_ab12cd34",
+            "Actions": [{"Execute": '"%s"' % exe,
+                         "Arguments": '"%s" --apply-snapshot-schedule ab12cd34'
+                                      % script_path}]}))
+        self.assertFalse(mine({
+            "TaskName": "MonitorBrightness_Snapshot_deadbeef",
+            "Actions": [{"Execute": r"D:\other\Light.exe",
+                         "Arguments": "--apply-snapshot-schedule deadbeef"}]}))
+        self.assertFalse(mine({"TaskName": "x", "Actions": []}))
+
+    def test_driver_family_is_never_touched(self):
+        """档位族是另一套功能，快照不归它管 —— 任何脚本里都不许出现。"""
+        for name, script in self._scripts().items():
+            self.assertNotIn("MonitorBrightness_Schedule", script, name)
+            self.assertNotIn("MonitorBrightness_CatchUp", script, name)
+
+    def test_sync_script_has_no_delete(self):
+        self.assertNotIn("Unregister", self._scripts()["register_only"])
+
+    def test_parse_pruned(self):
+        out = "\n".join(["REGISTER_OK",
+                         "PRUNED=MonitorBrightness_Snapshot_aa",
+                         "PRUNED=MonitorBrightness_Snapshot_aa",
+                         "PRUNED=MonitorBrightness_Snapshot_bb",
+                         "TASKS=2"])
+        self.assertEqual(snap_mod.parse_pruned(out),
+                         ["MonitorBrightness_Snapshot_aa",
+                          "MonitorBrightness_Snapshot_bb"])
+        self.assertEqual(snap_mod.parse_pruned(""), [])
+        self.assertEqual(snap_mod.parse_pruned(None), [])
+
+    def test_prune_is_written_to_event_log(self):
+        """删了哪几条必须留痕 —— 事故当天就是查不到这一行。"""
+        fake = types.SimpleNamespace()
+        n = snap_actions._SnapshotActions._log_pruned(
+            fake, "PRUNED=MonitorBrightness_Snapshot_aa\nPRUNED=MonitorBrightness_Snapshot_bb")
+        self.assertEqual(n, 2)
+        with open(mb.EVENTS_FILE, "r", encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("回收 2 条", text)
+        self.assertIn("MonitorBrightness_Snapshot_aa", text)
+
+    def test_apply_without_disable_intent_deletes_nothing(self):
+        """保存/删计划这类路径：未启用时什么都不做，不替用户删任务。"""
+        with unittest.mock.patch.object(
+                snap_mod, "unregister_snapshot_tasks") as un, \
+                unittest.mock.patch.object(snap_mod, "register_snapshot_tasks") as reg:
+            ok, msg = snap_mod.apply_snapshot_tasks(
+                {"enabled": False, "snapshot_schedules": [{"id": "aa"}]},
+                allow_disable=False)
+        self.assertTrue(ok)
+        un.assert_not_called()
+        reg.assert_not_called()
+        self.assertIn("不做任何改动", msg)
+
+    def test_apply_with_disable_intent_clears(self):
+        with unittest.mock.patch.object(
+                snap_mod, "unregister_snapshot_tasks",
+                return_value=(True, "UNREGISTER_OK")) as un:
+            ok, msg = snap_mod.apply_snapshot_tasks(
+                {"enabled": False, "snapshot_schedules": []})
+        self.assertTrue(ok)
+        un.assert_called_once()
+        self.assertIn("已清理", msg)
+
+    def test_nothing_pruned_writes_nothing(self):
+        fake = types.SimpleNamespace()
+        self.assertEqual(
+            snap_actions._SnapshotActions._log_pruned(fake, "REGISTER_OK"), 0)

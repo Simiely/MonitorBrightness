@@ -11,6 +11,11 @@ action 参数带 `--apply-snapshot-schedule <id>`。这样做是为了消掉两�
 带 id 之后，"哪条任务该跑"由 Windows 自己指定，不再需要猜。
 
 旧单任务 `MonitorBrightness_Snapshot`（v2.05.0 及更早）在每次注册时清掉。
+
+**归属（v2.08.2）**：本文件所有删除动作都带归属校验 —— 只删 `Actions[0].Execute`
+指向本安装 exe 的任务。任务名前缀只用来**缩小查询范围**，不用来证明归属。
+以前是"按前缀查到什么删什么"，一份空配置的便携拷贝启动就能把另一份安装的任务
+全部删掉（见 `docs/问题记录/startup-selfcheck-wipes-other-install.md`）。
 """
 import os
 import sys
@@ -19,12 +24,16 @@ from datetime import datetime, timedelta
 from domain.timeutil import parse_hhmm
 from core.util import _short_dt
 from schedule import (
-    TASK_CATCHUP, TASK_SCHEDULE, _LEGACY_TASKS, _ps, _ps_quote, _ps_script,
-    _ps_trigger_expr,
+    _LEGACY_TASKS, _ps, _ps_quote, _ps_script, _ps_trigger_expr,
 )
 
 TASK_PREFIX = "MonitorBrightness_Snapshot"
 TASK_SNAPSHOT = TASK_PREFIX          # v2.05.0 的单任务名：只用于清理，不再创建
+
+# 历史名：只可能由本安装的旧版本建过，属于"该清"的范围。
+# ⚠️ 档位族（`MonitorBrightness_Schedule` / `_CatchUp`）**不在**这里 —— 它们由
+#    `schedule.py` 自己管，快照无权删（v2.08.2 之前会把它们一起删掉，见 D5/D9）。
+LEGACY_NAMES = (TASK_SNAPSHOT,) + tuple(_LEGACY_TASKS)
 
 # v2.07.0：每日对账任务。到点由它自己跑一次 `--ensure-snapshot-schedule`，
 # 把「配置」和「Windows 里真实存在的任务」重新对齐。程序不常驻，只能靠系统拉起。
@@ -76,23 +85,106 @@ def _settings_line():
             "-ExecutionTimeLimit (New-TimeSpan -Minutes 10)")
 
 
-def build_register_script(cfg):
+def owner_signature():
+    """(可执行文件, 源码态脚本路径)。冻结态第二个是空串。
+
+    Windows 已经替我们存了"属主指针"：任务的 action 里写着是谁建的。
+    归属只认这个，不认任务名前缀 —— 前缀只能说明"名字长得像"。
+    """
+    exe, _arg = _action_for("")
+    if getattr(sys, "frozen", False):
+        return exe, ""
+    return exe, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "monitor_brightness.py")
+
+
+def _ownership_lines():
+    """PowerShell 归属判据：`Is-Mine <task>` 为真 = 这条任务由本安装创建。
+
+    冻结态比 `Execute`；源码态 `Execute` 是 pythonw.exe（同一台机器上多个检出
+    会完全一样），必须再比 `Arguments` 里的脚本路径。`Execute` 读回来是注册时
+    写入的原样字符串（可能带引号），所以先去引号再比。
+    """
+    exe, script = owner_signature()
+    return [
+        "$me = %s" % _ps_quote(exe),
+        "$meScript = %s" % _ps_quote(script),
+        "$meL = $me.ToLower()",
+        "$scL = $meScript.ToLower()",
+        "function Is-Mine($t) {",
+        "  if (-not $t) { return $false }",
+        "  $a = @($t.Actions)[0]",
+        "  if (-not $a) { return $false }",
+        "  $ex = ([string]$a.Execute) -replace '\"', ''",
+        "  if ($ex.Trim().ToLower() -ne $meL) { return $false }",
+        "  if ($scL -and -not ([string]$a.Arguments).ToLower().Contains($scL)) "
+        "{ return $false }",
+        "  return $true",
+        "}",
+    ]
+
+
+def _prune_lines(keep, include_selfcheck=False):
+    """归属受限回收的 PowerShell 行：删「本安装建的、且不在 keep 里」的任务。
+
+    三段过滤缺一不可：
+      1. 名字（`MonitorBrightness_Snapshot_*` + 历史名）—— 只用来缩小查询范围；
+      2. `Is-Mine` —— 归属校验，别的安装建的任务在这一步被放过，物理上删不到；
+      3. `$keep` —— 本次配置仍然需要的任务不删。
+
+    以前只有 1 和 3，所以"另一份安装的空配置"会把这里全部删光。
+    """
+    watched = list(LEGACY_NAMES)
+    if include_selfcheck:
+        watched.append(SELF_CHECK)
+    return [
+        "$keep = @(%s)" % ", ".join(_ps_quote(x) for x in keep),
+        "$watched = @(%s)" % ", ".join(_ps_quote(x) for x in watched),
+        "foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {",
+        "  $n = [string]$t.TaskName",
+        "  if (-not ($n -like '%s_*' -or $watched -contains $n)) { continue }"
+        % TASK_PREFIX,
+        "  if (-not (Is-Mine $t)) { continue }",
+        "  if ($keep -contains $n) { continue }",
+        "  Unregister-ScheduledTask -TaskName $n -Confirm:$false "
+        "-ErrorAction SilentlyContinue",
+        "  Write-Output ('PRUNED=' + $n)",
+        "}",
+    ]
+
+
+def parse_pruned(text):
+    """脚本输出的 `PRUNED=<任务名>` → 名单（保序去重）。用来写 events.log。"""
+    names = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line.startswith("PRUNED="):
+            continue
+        name = line[len("PRUNED="):].strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
+def build_register_script(cfg, prune=True):
+    """注册/更新本配置需要的任务。
+
+    `prune=True`（默认）：顺手做一次**归属受限回收**，清掉本安装建过、但配置里
+    已经没有的快照任务（删计划 / 改 id / 清空之后留下的那些）。
+    `prune=False`：只补不缺，**脚本里一行 `Unregister` 都没有**。启动自检和
+    "刷新即对账"走这条 —— 启动不是用户意图的表达。
+    """
     tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
     exe, _arg = _action_arg()
     keep = [task_name(s) for s in tasks]
     lines = [
         "$ErrorActionPreference = 'Stop'",
         _settings_line(),
-        # 1) 清历史：v2.05.0 的单任务 + 旧档位任务 + 已删除/改 id 的快照子任务
-        "foreach ($n in @(%s)) { Unregister-ScheduledTask -TaskName $n "
-        "-Confirm:$false -ErrorAction SilentlyContinue }"
-        % ", ".join(_ps_quote(x) for x in
-                    (TASK_SNAPSHOT, TASK_SCHEDULE, TASK_CATCHUP) + tuple(_LEGACY_TASKS)),
-        "$keep = @(%s)" % ", ".join(_ps_quote(x) for x in keep),
-        "Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { "
-        "$_.TaskName -like '%s_*' -and $keep -notcontains $_.TaskName } | "
-        "Unregister-ScheduledTask -Confirm:$false -ErrorAction SilentlyContinue"
-        % TASK_PREFIX,
+        # 1) 归属受限回收（不是"按前缀清空"，见 _prune_lines）
+    ]
+    if prune:
+        lines += _ownership_lines() + _prune_lines(keep)
+    lines += [
         # 2) 逐条注册/原地更新（Set 保留上次运行记录）
     ]
     for i, t in enumerate(tasks):
@@ -142,21 +234,20 @@ def build_register_script(cfg):
 
 
 def build_unregister_script():
-    return _ps_script([
-        "$ErrorActionPreference = 'SilentlyContinue'",
-        "foreach ($n in @(%s)) { Unregister-ScheduledTask -TaskName $n "
-        "-Confirm:$false -ErrorAction SilentlyContinue }"
-        % ", ".join(_ps_quote(x) for x in
-                    tuple(_LEGACY_TASKS) + (TASK_SCHEDULE, TASK_CATCHUP, SELF_CHECK)),
-        "Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { "
-        "$_.TaskName -like '%s*' } | Unregister-ScheduledTask "
-        "-Confirm:$false -ErrorAction SilentlyContinue" % TASK_PREFIX,
-        "Write-Output 'UNREGISTER_OK'",
-    ])
+    """关开关：归属受限地清空本安装建的所有快照任务 + 对账任务。
+
+    不再有 `MonitorBrightness*` 通配 —— 那个通配会顺手删掉对账任务、档位任务，
+    甚至别的安装的全部任务。现在名字只用来缩小范围，删不删看 `Is-Mine`。
+    """
+    return _ps_script(
+        ["$ErrorActionPreference = 'SilentlyContinue'"]
+        + _ownership_lines()
+        + _prune_lines([], include_selfcheck=True)
+        + ["Write-Output 'UNREGISTER_OK'"])
 
 
-def register_snapshot_tasks(cfg):
-    ok, out = _ps(build_register_script(cfg))
+def register_snapshot_tasks(cfg, prune=True):
+    ok, out = _ps(build_register_script(cfg, prune=prune))
     return ok == 0 and "REGISTER_OK" in out, out
 
 
@@ -165,37 +256,41 @@ def unregister_snapshot_tasks():
     return ok == 0 and "UNREGISTER_OK" in out, out
 
 
-def ensure_snapshot_tasks(cfg):
-    """对齐：未启用/没有计划 → 全部注销；否则按当前配置逐条注册。
+def apply_snapshot_tasks(cfg, allow_disable=True):
+    """把系统对齐到配置：启用且有计划 → 补齐 + 归属受限回收；否则清空本安装的任务。
 
-    ⚠️ **破坏性**：注销按前缀 `MonitorBrightness*` 匹配，会连别的安装注册的任务
-    一起清掉。只允许在"用户明确表达了意图"的路径上调用（关开关、删计划、
-    保存配置）；**启动自检必须用 `sync_snapshot_tasks`**，见 v2.08.1。
+    `allow_disable=False`（保存模板/计划这类路径用）：未启用时**什么都不做**。
+    因为"改一个模板"不表达"把任务全删掉"这个意思 —— 删不删是开关的事，
+    不是保存动作的副作用。
+
+    启动自检和状态刷新对账不能用这个函数，它们只配调 `sync_snapshot_tasks`。
     """
     tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
-    if not cfg.get("enabled") or not tasks:
-        ok, out = unregister_snapshot_tasks()
-        return ok, ("快照任务未启用，已清理旧任务" if ok else
-                    "清理任务失败：%s" % (out or "")[-200:])
-    return register_snapshot_tasks(cfg)
+    if cfg.get("enabled") and tasks:
+        return register_snapshot_tasks(cfg)
+    if not allow_disable:
+        return True, "快照任务未启用，不做任何改动"
+    ok, out = unregister_snapshot_tasks()
+    return ok, ("快照任务未启用，已清理本安装的任务" if ok else
+                "清理任务失败：%s" % (out or "")[-200:])
 
 
 def sync_snapshot_tasks(cfg):
-    """启动对齐：**只补不缺，绝不注销**（v2.08.1）。
+    """启动对齐：**只补不缺，绝不注销**。
 
-    以前启动自检也走 `ensure_snapshot_tasks`，规则是"未启用/没有计划 → 注销全部"。
-    于是同一台机器上任何一份**空配置的便携拷贝**（例如把 exe 单独复制到
-    `D:\\Tool\\` 下双击），一启动就把另一份安装注册的计划任务连根删掉，
-    用户在任务计划程序里只会看到"什么都没有了"，而配置其实完好。
+    以前启动自检走的是"未启用/没有计划 → 注销全部"的规则。于是同一台机器上
+    任何一份**空配置的便携拷贝**（例如把 exe 单独复制到 `D:\\Tool\\` 下双击），
+    一启动就把另一份安装注册的计划任务连根删掉，用户在任务计划程序里只会看到
+    "什么都没有了"，而配置其实完好。
 
     启动不是用户意图的表达：没计划就什么都不做。注销只能由显式动作触发
-    （关开关 / 删计划 / 清空），走 `ensure_snapshot_tasks`。
+    （关开关 / 删计划 / 每日对账），走 `apply_snapshot_tasks`。
     见 `docs/问题记录/startup-selfcheck-wipes-other-install.md`。
     """
     tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
     if not cfg.get("enabled") or not tasks:
         return True, "未启用或没有计划，启动不做任何改动"
-    return register_snapshot_tasks(cfg)
+    return register_snapshot_tasks(cfg, prune=False)
 
 
 def _next_trigger(tasks, now=None):

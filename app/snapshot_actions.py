@@ -11,8 +11,8 @@ import uuid
 from core.config import save_config
 from core.logging import _write_event_log, dlog
 from snapshot_schedule import (
-    describe_status, ensure_snapshot_tasks, query_task_status_map, sync_snapshot_tasks,
-    task_status_text,
+    apply_snapshot_tasks, describe_status, parse_pruned, query_task_status_map,
+    sync_snapshot_tasks, task_status_text,
 )
 from snapshots import (
     apply_snapshot_task, capture_snapshot, save_schedule, save_template,
@@ -232,11 +232,13 @@ class _SnapshotActions:
             self.sch_panel.set_enabled_flag(prev)
             return
         # 只有"开"失败才回滚；"关"失败说明只是旧任务没清掉，意图仍然是关。
-        self._register_snapshot_async(revert_to=prev if on else None)
+        # allow_disable：只有用户真的动了开关，才允许走"清空本安装任务"这一支。
+        self._register_snapshot_async(revert_to=prev if on else None,
+                                      allow_disable=not on)
 
-    def _register_snapshot_async(self, revert_to=None):
+    def _register_snapshot_async(self, revert_to=None, allow_disable=False):
         self.status_var.set("正在写入计划任务…")
-        self.run_bg(lambda: ensure_snapshot_tasks(self.cfg),
+        self.run_bg(lambda: apply_snapshot_tasks(self.cfg, allow_disable=allow_disable),
                     lambda r: self._finish_snapshot_register(r, revert_to), busy=True)
 
     def _finish_snapshot_register(self, result, revert_to=None):
@@ -259,7 +261,19 @@ class _SnapshotActions:
         self.sch_panel.set_task_status(task_status_text(self.cfg))
         self.status_var.set("计划任务已更新")
         _write_event_log("计划任务已更新：%s" % task_status_text(self.cfg))
+        # v2.08.2：删了哪些任务必须留痕。以前只记一句"已更新"，事故后翻日志
+        # 根本看不出"是谁把 5 条任务删掉的"。
+        self._log_pruned(out)
         self.refresh_task_status()
+
+    def _log_pruned(self, out):
+        """把脚本回传的 `PRUNED=<任务名>` 写进 events.log；返回被删条数。"""
+        pruned = parse_pruned(out)
+        if not pruned:
+            return 0
+        _write_event_log("计划任务已回收 %d 条（本安装创建、配置里已无）：%s"
+                         % (len(pruned), "、".join(pruned)))
+        return len(pruned)
 
     def refresh_task_status(self, allow_reconcile=True):
         """后台读每条计划的真实状态（谁的 LastRunTime/结果码/下次时间）。
@@ -307,34 +321,47 @@ class _SnapshotActions:
         """配置期望的任务 id 集合 vs 系统里真实存在的集合。
 
         返回 (缺失, 多余)；两者都空 = 已对齐，不需要动系统。
-        未启用时期望为空集 —— 此时系统里任何 Snapshot 任务都算"多余"。
+        未启用时返回空集对：关闭状态本来就不维护快照任务，"系统里有"不等于
+        "该删"——以前这里返回"全部都是多余"，一次刷新就能把任务删空（D2）。
         """
-        actual = set(status_map or {})
         if not self.cfg.get("enabled"):
-            return set(), actual
+            return set(), set()
+        actual = set(status_map or {})
         expected = {s.get("id") for s in self._schedules() if s.get("id")}
         return expected - actual, actual - expected
 
     def _maybe_reconcile(self, status_map):
-        """刷新即对账：只在发现差异时写一次系统（v2.07.1）。"""
+        """刷新即对账：**只补不缺，多余的只报告不删**（v2.08.2）。
+
+        以前这里调 `ensure_snapshot_tasks`，它在"未启用 / 没有计划"时的规则是
+        "系统里全部算多余 → 注销"，于是启动自检和一次状态刷新都能删空任务。
+        现在写操作只走 `sync_snapshot_tasks`（只注册）；多余的留给显式路径
+        （删计划 / 关开关 / 每日对账）去做归属受限回收。
+        """
         if getattr(self, "_reconcile_busy", False):
             return
         # 启动自检（`_start_snapshot_auto_checks`）本来就会全量对齐；它还没跑之前
         # 这里不要动，否则两路会同时对同一批任务做 Set，出现无谓的并发写入。
         if not getattr(self, "_snapshot_checked", False):
             return
+        if not self.cfg.get("enabled"):
+            return                       # 关闭状态不维护、也不清理（清理是显式动作）
         missing, orphans = self._reconcile_gap(status_map)
         if not missing and not orphans:
             return                       # 已对齐：一个写操作都不做
-        self._reconcile_busy = True
-        bits = []
-        if missing:
-            bits.append("缺 %d 条" % len(missing))
         if orphans:
-            bits.append("多 %d 条" % len(orphans))
-        self.status_var.set("计划任务与配置不一致（%s），正在自动对齐…"
-                            % "，".join(bits))
-        self.run_bg(lambda: ensure_snapshot_tasks(self.cfg),
+            # 只报告。这里删等于"刷新一下就替用户做了决定"，正是事故的成因。
+            names = "、".join(sorted(orphans))
+            _write_event_log("计划任务与配置不一致：多出 %d 条（未删除）：%s"
+                             % (len(orphans), names))
+            self.status_var.set("检测到 %d 条配置里没有的任务（未删除）"
+                                % len(orphans))
+        if not missing:
+            return
+        self._reconcile_busy = True
+        self.status_var.set("计划任务与配置不一致（缺 %d 条），正在自动对齐…"
+                            % len(missing))
+        self.run_bg(lambda: sync_snapshot_tasks(self.cfg),
                     self._finish_auto_reconcile)
 
     def _finish_auto_reconcile(self, result):
@@ -410,4 +437,7 @@ class _SnapshotActions:
         text = task_status_text(self.cfg)
         self.sch_panel.set_task_status(text)
         self.status_var.set(text)
+        # v2.08.2：成功也留一行。事故当天要回答的第一个问题是"启动时到底动了
+        # 什么"，没有成功日志就只能靠猜（当时确实查不出来）。
+        _write_event_log("启动自检：%s" % text)
         self.refresh_task_status()

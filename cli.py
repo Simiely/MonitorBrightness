@@ -23,7 +23,7 @@ from schedule import (
 )
 from service import resolve_monitors, screen_off_cfg, screen_on_cfg
 from snapshots import apply_due_snapshot
-from snapshot_schedule import ensure_snapshot_tasks
+from snapshot_schedule import apply_snapshot_tasks, parse_pruned
 
 # 0x60 输入源取值（只列常见项，其余照原样显示数字）
 INPUT_LABEL = {1: "模拟1", 2: "模拟2", 3: "DVI-1", 4: "DVI-2", 5: "复合1",
@@ -109,10 +109,20 @@ def cli_apply_schedule():
         sys.exit(1)
 
 def cli_ensure_snapshot_schedule():
-    """手动对齐快照任务：按当前配置逐条重建，并清掉不存在的旧任务。"""
+    """每日对账（也可手动跑）：补齐本配置的任务，回收本安装建过的多余任务。
+
+    只动本安装建的任务 —— 归属由任务 action 里的 exe 路径判定，
+    不是按名字前缀（v2.08.2）。
+    """
     try:
-        ok, out = ensure_snapshot_tasks(load_config())
+        ok, out = apply_snapshot_tasks(load_config())
         _out(out)
+        # 每日对账也会删任务（本安装建的、配置里已经没有的）：删了什么必须留痕，
+        # 否则第二天"任务少了几条"又变成无从追查的事。
+        pruned = parse_pruned(out)
+        if pruned:
+            _write_event_log("计划任务已回收 %d 条（自动对账）：%s"
+                             % (len(pruned), "、".join(pruned)))
         if not ok:
             # 每日对账任务也走这条路：失败必须留痕，否则第二天什么都没发生也没人知道
             _write_event_log("计划任务对齐失败：%s" % str(out or "").strip()[-120:])

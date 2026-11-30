@@ -16,15 +16,34 @@
 - **为什么是设计问题，不是误操作**：
   - 启动不是用户意图的表达。空配置只说明"这份拷贝还没配过"，绝不等于"请把系统里所有相关任务删掉"。
   - 便携程序本来就鼓励"复制 exe 到任意目录试一下"，这个动作不该有破坏性副作用。
-- **解决**（v2.08.1）：
+- **解决**（v2.08.1，只堵住了启动这一条路径）：
   1. `snapshot_schedule.sync_snapshot_tasks(cfg)`：启动专用，**只注册、绝不注销**；未启用或没有计划时返回 `(True, "未启用或没有计划，启动不做任何改动")`，一个写操作都不做。
-  2. `_start_snapshot_auto_checks` 改用 `sync_snapshot_tasks`；`ensure_snapshot_tasks` 保留，但只允许在**用户显式动作**路径上调用（关开关 / 删计划 / 保存配置），并在 docstring 里写明它按前缀注销、会波及其它安装。
+  2. `_start_snapshot_auto_checks` 改用 `sync_snapshot_tasks`。
   3. 事故当时已按正式安装的 config 重建任务（`--ensure-snapshot-schedule` → `TASKS=5 / REGISTER_OK`），5 条计划 + 对账任务恢复，`NextRunTime` 正确。
+
+- **真正的修法**（v2.08.2）：v2.08.1 只是让**启动**不再删，同一批删除逻辑还活在
+  另外三处（注册脚本第 1 步的固定名单、`$keep -notcontains` 前缀管道、"未启用 = 全部
+  算多余"的对账规则）—— 保存一次配置或一次状态刷新照样能删光。
+  现在删除前先读**属主指针**：`Actions[0].Execute`（源码态再比 `Arguments` 里的脚本
+  路径）等于本安装 exe 才删。名字只用来缩小查询范围，不再能决定"删不删"。
+  详见 `docs/计划任务生命周期设计.md` 第五章 P0 与第八章复核附录。
+
 - **预防**：
   - `tests/cases_schedule.py::SnapshotStartupNoWipeTest`（4 条）：
     - 未启用 → `unregister_snapshot_tasks` **一次都不许调**；
     - 启用但零计划 → 同样不许调；
     - 启用且有计划 → 走 `register_snapshot_tasks`；
-    - 接线防呆：`_start_snapshot_auto_checks` 必须调 `sync_snapshot_tasks`，且 `ensure_snapshot_tasks` 不许被调用。
+    - 接线防呆：`_start_snapshot_auto_checks` 必须调 `sync_snapshot_tasks`，且 `apply_snapshot_tasks` 不许被调用。
+  - `tests/cases_schedule.py::SnapshotOwnershipTest`（10 条，v2.08.2）：
+    - 反向断言：任何 `Unregister-ScheduledTask` 之前都必须先过 `Is-Mine`；
+    - 归属判据同时带 exe 与脚本路径（源码态 `pythonw.exe` 会撞车）；
+    - 档位族 `_Schedule` / `_CatchUp` 不许出现在任何脚本里；
+    - 只补模式（`prune=False`）的脚本里一个 `Unregister` 都没有；
+    - `PRUNED=` 解析与 `events.log` 留痕。
   - 教训：**"对齐"这种词会把两件不同的事混在一起** —— 补齐（安全、幂等、可随时做）和回收（破坏性、需要明确意图）必须分开命名、分开调用点。启动路径只配做前者。
-  - 同类隐患还在：`_maybe_reconcile`（刷新即对账）也会在发现孤儿任务时走 `ensure_snapshot_tasks`，但它有 `cfg["enabled"]` 前置判断，未启用时直接返回 —— 也就是说它只会对"已启用安装"的命名空间动手，风险可接受；若将来要支持同机多份安装并存，需要给任务名加安装路径标识。
+  - 教训二：**名字不是身份**。任务名前缀只说明"长得像"，能证明归属的是任务里存的
+    exe 路径。凡是"按模式匹配出一批对象然后批量处置"的代码，都要问一句"我凭什么
+    确定这批对象归我管"。
+  - 仍存在的限制：两份安装若**计划 id 相同**（复制 config 得到），会抢同一个任务名，
+    后写者用 `Set-ScheduledTask` 覆盖且不报错 —— 归属判断救不了这一条，只有给任务名
+    或 TaskPath 加安装标识（设计文档 P2）才能解。

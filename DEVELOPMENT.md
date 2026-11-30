@@ -35,7 +35,7 @@ GUI(tkinter) ──run_bg(后台线程)──► 亮度/唤醒层：enumerate_ta
 2. **后台线程不碰 Tk** —— 一律 `run_bg(job, on_done, busy)`，由主线程 `after` 轮询取结果。
 3. **不用真机屏幕做破坏性测试** —— 熄灭类验证一律 monkeypatch 命令下发。
 
-## 问题索引（一坑一篇，共 15 篇）
+## 问题索引（一坑一篇，共 16 篇）
 
 模板与 knowledge-base 完全一致：**TL;DR → 现象/问题 → 根因 → 解决 → 预防**，可直接提炼。
 

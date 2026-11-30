@@ -847,12 +847,33 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
 
     def test_toggle_rolls_back_when_register_fails(self):
         fake = self._fake()
-        with mock.patch.object(snap_actions_mod, "ensure_snapshot_tasks",
-                               return_value=(False, "拒绝访问")):
+        with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
+                               return_value=(False, "拒绝访问")) as app:
             snap_actions_mod._SnapshotActions.toggle_snapshot_tasks(fake, True)
         self.assertFalse(fake.cfg["enabled"], "注册失败必须回滚开关")
         self.assertEqual(fake.flags[-1], False, "界面开关也要跟着回滚")
         self.assertEqual(len(fake.msg.errors), 1)
+        # v2.08.2：开会注册但绝不允许走"清空任务"那一支
+        self.assertFalse(app.call_args.kwargs.get("allow_disable"))
+
+    def test_toggle_off_is_the_only_path_allowed_to_clear(self):
+        """关开关是唯一表达"把任务删掉"的动作，它必须把 allow_disable 传下去。"""
+        fake = self._fake()
+        fake.cfg["enabled"] = True
+        fake.refresh_task_status = lambda: None      # 成功分支会顺手刷状态，别真查
+        with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
+                               return_value=(True, "UNREGISTER_OK")) as app:
+            snap_actions_mod._SnapshotActions.toggle_snapshot_tasks(fake, False)
+        self.assertTrue(app.call_args.kwargs.get("allow_disable"))
+
+    def test_save_path_never_clears_when_disabled(self):
+        """保存模板/计划不是删除意图：未启用时一个任务都不许删。"""
+        fake = self._fake()
+        fake.refresh_task_status = lambda: None
+        with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
+                               return_value=(True, "ok")) as app:
+            snap_actions_mod._SnapshotActions._register_snapshot_async(fake)
+        self.assertFalse(app.call_args.kwargs.get("allow_disable"))
 
 
 class SnapshotVirtualScreenTest(TempConfigCase):

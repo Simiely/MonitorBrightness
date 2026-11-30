@@ -30,6 +30,7 @@ from tests.cases_schedule import (  # noqa: F401
     SnapshotStatusGlueTest,
     SnapshotAutoReconcileTest,
     SnapshotStartupNoWipeTest,
+    SnapshotOwnershipTest,
     WeekdayScheduleTest,
     MainDispatchTest,
     CliSmokeTest,
