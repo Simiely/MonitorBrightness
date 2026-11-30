@@ -19,12 +19,14 @@ from service import current_level
 from ui.theme import PIL_OK, UI, apply_dark_theme, apply_tk_scaling, apply_dark_titlebar
 from ui.widgets import Button, ScrollArea
 from ui.sheets import DarkBox, HelpSheet, SettingsSheet
-from ui.panels import BrightnessPanel, MonitorPanel, SchedulePanel, StatusCard
+from ui.panels import BrightnessPanel, MonitorPanel, StatusCard
+from ui.snapshot_panel import SnapshotPanel
 from app.diag import _DiagActions
 from app.settings import _SettingsActions
 from app.brightness import _BrightnessActions
 from app.screen_power import _ScreenPowerActions
 from app.schedule import _ScheduleActions
+from app.snapshot_actions import _SnapshotActions
 from app.layout import _LayoutActions
 from app.cli_entry import _run_cli
 from app.runtime_state import RUNTIME_STATE
@@ -90,7 +92,7 @@ def install_wheel_router(root):
 
 
 class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
-          _LayoutActions, _TopologyActions,
+          _SnapshotActions, _LayoutActions, _TopologyActions,
           _SettingsActions, _DiagActions):
     """协调者：服务调用、异步编排、弹窗；界面细节都在上面的控件里。"""
 
@@ -158,6 +160,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._restore_after = None       # 恢复双屏倒计时 timer 句柄（可取消）
         self._restore_deadline = 0.0
         self._auto_checked = False
+        self._snapshot_checked = False
 
 
     def _build_ui(self):
@@ -180,7 +183,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self.status_card.pack(fill="x", padx=14, pady=(8, 0))
         self.bri_panel = BrightnessPanel(self, current_level(self.cfg),
                                          self.cfg.get("presets"))
-        self.sch_panel = SchedulePanel(self, self.cfg)
+        self.sch_panel = SnapshotPanel(self, self.cfg)
         # 底部留白：最后一张卡（定时）的下缘不贴窗口下边（用户要求 10px）
         tk.Frame(self.body, bg=UI["bg"], height=10).pack(fill="x")
 
@@ -201,7 +204,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         `refresh_task_status` 本来就走后台，保持在前面不占首屏。
         """
         self.root.after(50, self._start_probe)
-        self.refresh_task_status()
+        self.refresh_snapshot_status()
         if self.cfg.get("tray_enabled", True):
             self._create_tray()
         if start_minimized and self.tray is not None:
@@ -212,7 +215,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
 
         # 启动后台自检：只校验任务定义与当前进程是否一致（不一致则原地重建）。
         # 不补执行、不改亮度、不熄屏；900ms 是给首屏探测让路，全程后台线程。
-        self.root.after(900, self._start_auto_checks)
+        self.root.after(900, self._start_snapshot_auto_checks)
 
         # v2.01.20：发现旧 APPDATA 配置时提示一句（不自动迁移）。
         # 延迟到首屏探测之后，避免被启动期的其它状态文案盖掉。

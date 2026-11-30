@@ -380,6 +380,108 @@ class SlotEditor(Sheet):
         self.close()
 
 
+class SnapshotEditor(Sheet):
+    """快照任务编辑：时间/重复 + 每块屏的亮灭、亮度、主屏、左右/上下。"""
+
+    def __init__(self, app, task, on_save):
+        super().__init__(app, "编辑快照任务",
+                         "先抓取当前状态，再改哪些屏亮、亮度与相对位置。", width=500)
+        self.task = dict(task)
+        self._on_save = on_save
+        box = tk.Frame(self.body, bg=UI["card"])
+        box.pack(fill="x", pady=(4, 0))
+
+        Label(box, "名称", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
+        self.name_var = tk.StringVar(value=task.get("name", "快照任务"))
+        tk.Entry(box, textvariable=self.name_var, bg=UI["fill"], fg=UI["text"],
+                 insertbackground=UI["text"], relief="flat").pack(
+                     fill="x", pady=(4, 10), ipady=4)
+
+        Label(box, "时间", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
+        self.time_field = TimeField(box, task.get("time", "22:00"),
+                                    bg=UI["card"])
+        self.time_field.pack(anchor="w", pady=(4, 10))
+
+        Label(box, "重复", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
+        self.days_picker = WeekdayPicker(box, task.get("days"))
+        self.days_picker.pack(anchor="w", pady=(4, 10))
+
+        Label(box, "显示器状态", size=9, color=UI["text2"],
+              bg=UI["card"]).pack(anchor="w")
+        Label(box, "主屏固定在 (0,0)；其它屏选左/右和上/下对齐。",
+              size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=(2, 4))
+        self.primary_var = tk.StringVar(
+            value=next((s.get("anchor") for s in task.get("screens", [])
+                        if s.get("primary")), ""))
+        self.screen_rows = []
+        for s in task.get("screens", []):
+            self._build_screen_row(box, s)
+
+        if not task.get("screens"):
+            Label(box, "当前任务没有显示器（请重新抓取）。", size=8,
+                  color=UI["text3"], bg=UI["card"]).pack(anchor="w")
+
+        self.ok_btn.set_text("保存快照")
+        self.ok_btn._command = self._do_save
+        self.show()
+
+    def _build_screen_row(self, parent, s):
+        row = tk.Frame(parent, bg=UI["card"])
+        row.pack(fill="x", pady=3)
+        active = tk.BooleanVar(value=bool(s.get("active", True)))
+        ttk.Checkbutton(row, variable=active, text="").pack(side="left")
+        Label(row, s.get("label") or s.get("anchor") or "显示器",
+              size=9, bg=UI["card"]).pack(side="left", padx=(4, 8))
+        ttk.Radiobutton(row, variable=self.primary_var,
+                        value=s.get("anchor"), text="主屏").pack(side="left")
+        lv = ttk.Spinbox(row, from_=0, to=100, width=5, justify="center")
+        lv.set(s.get("level", 50))
+        lv.pack(side="right")
+        Label(row, "%", size=8, color=UI["text3"],
+              bg=UI["card"]).pack(side="right", padx=(0, 2))
+        Label(row, "亮度", size=8, color=UI["text3"],
+              bg=UI["card"]).pack(side="right", padx=(0, 3))
+
+        rel = tk.Frame(parent, bg=UI["card"])
+        rel.pack(fill="x", pady=(0, 3), padx=(24, 0))
+        side = Segmented(rel, ["左", "右"],
+                         index=0 if s.get("side") == "left" else 1)
+        side.pack(side="left")
+        align = Segmented(rel, ["上对齐", "下对齐"],
+                          index=0 if s.get("align", "top") == "top" else 1)
+        align.pack(side="left", padx=(8, 0))
+        self.screen_rows.append({"screen": s, "active": active, "level": lv,
+                                 "side": side, "align": align})
+
+    def _do_save(self):
+        t = self.time_field.get_time()
+        if not t:
+            self.app.msg.showerror("格式不对", "时间需要写成 HH:MM，例如 22:00。")
+            return
+        screens = []
+        for item in self.screen_rows:
+            s = dict(item["screen"])
+            try:
+                s["level"] = max(0, min(100, int(float(item["level"].get()))))
+            except Exception:
+                s["level"] = 50
+            s["active"] = bool(item["active"].get())
+            s["side"] = "left" if item["side"].get() == 0 else "right"
+            s["align"] = "top" if item["align"].get() == 0 else "bottom"
+            s["primary"] = s.get("anchor") == self.primary_var.get()
+            screens.append(s)
+        active = [s for s in screens if s["active"]]
+        if not active:
+            self.app.msg.showerror("至少点亮一块屏", "快照里至少要有一块启用的显示器。")
+            return
+        if not any(s["primary"] for s in active):
+            active[0]["primary"] = True
+        self._on_save({"name": self.name_var.get().strip() or "快照任务",
+                       "time": t, "days": self.days_picker.get(),
+                       "screens": screens})
+        self.close()
+
+
 class HeirSheet(Sheet):
     """断开主屏前，选一块屏接班当主显示器。
 
@@ -445,14 +547,15 @@ class HelpSheet(Sheet):
             "全部物理屏都断开时，主屏交给虚拟显示器（串流形态）。",
             "接回 = 按当前拓扑现算后写亮度；不再做切源/系统广播兜底。",
         ])
-        block("定时为什么这次准了", [
-            "每次启动都会校验计划任务是否仍指向当前程序；换了目录/文件名会自动重建。",
-            "启动自检只检查任务配置，不会主动熄屏，也不会补执行今天错过的档位。",
-            "任务状态行会显示下次运行、上次运行与上次结果；下面还会列出重建记录。",
+        block("快照任务", [
+            "每个任务记录哪些屏点亮/熄灭、每屏亮度、主屏，以及左右/上下位置关系。",
+            "先点「抓取当前为新任务」，再编辑时间、星期和每块屏的状态。",
+            "主屏固定在桌面原点；其它屏选左侧/右侧、上对齐/下对齐。",
+            "启用后写成一个 Windows 计划任务；启动时会自动注销旧版定时任务的残留。",
         ])
         block("排查命令", [
             "--probe 打印每台屏的亮灭结论；--diag 打印枚举、能力串、寄存器回读与任务状态。",
-            "--ensure-schedule 按当前配置/当前程序重建计划任务；--selftest 打印档位判定表。",
+            "--apply-snapshot-schedule 执行快照；--ensure-snapshot-schedule 对齐/清理计划任务。",
         ])
         self.show()
 
@@ -487,7 +590,7 @@ class SettingsSheet(Sheet):
     def _build_window(self, app, cfg):
         win = self.section("窗口")
         self.row(win, "系统托盘图标",
-                 tip="在右下角常驻，右键可熄/亮屏、切换定时",
+                 tip="在右下角常驻，右键可熄/亮屏、切换快照任务",
                  builder=lambda p: Switch(p, bool(cfg.get("tray_enabled", True)),
                                           lambda v: app.apply_setting("tray_enabled", v)).pack())
         self.row(win, "关闭窗口时最小化到托盘",

@@ -15,30 +15,22 @@ except Exception:
 
 from core.config import APP_TITLE, coerce_setting, save_config, set_autostart
 from core.logging import dlog, diag_set_enabled
-from domain.timeutil import parse_hhmm
-from schedule import (
-    _days_by_min_from_fp, _next_run_text, _slot_trigger_fingerprint, task_target,
-)
+from schedule import task_target
 from app.schedule import _finish_enable_register
 
 
 def tray_tooltip_text(cfg, last_verdict, title):
-    """托盘悬停文案：定时摘要 + 下次运行 + 屏幕状态（最多 120 字）。"""
+    """托盘悬停文案：快照任务摘要 + 屏幕状态（最多 120 字）。"""
     if not cfg.get("enabled"):
-        return "%s\n定时未启用" % title
-    slots = cfg.get("slots", [])
-    brief = "  ".join("%s→%d%%%s" % (x.get("time"), x.get("level", 0),
-                                      "熄" if x.get("screen") == "off" else
-                                      "亮" if x.get("screen") == "on" else "")
-                       for x in slots)
-    nxt = _next_run_text([parse_hhmm(x.get("time")) for x in slots],
-                         days_by_min=_days_by_min_from_fp(
-                             _slot_trigger_fingerprint(slots)))
-    # v2.01.0：用**上次实际探测**的结果，不再读配置里的记账；
-    # 没探测过就老实说"未检测"，不猜。
+        return "%s\n快照任务未启用" % title
+    tasks = cfg.get("snapshot_tasks") or []
+    if not tasks:
+        return "%s\n快照任务：还没有任务" % title
+    brief = "  ".join("%s %s" % (t.get("time"), t.get("name", "快照"))
+                      for t in tasks[:3])
     st = {"on": "亮着", "off": "已熄灭"}.get(
         (last_verdict or {}).get("state"), "未检测")
-    return ("%s\n定时: %s\n下次 %s\n屏幕: %s" % (title, brief, nxt, st))[:120]
+    return ("%s\n快照: %s\n屏幕: %s" % (title, brief, st))[:120]
 
 
 class _SettingsActions:
@@ -132,7 +124,7 @@ class _SettingsActions:
                       default=True),
             _TrayItem("熄灭显示器", lambda *_: self.root.after(0, self.screen_off)),
             _TrayItem("点亮显示器", lambda *_: self.root.after(0, self.screen_on)),
-            _TrayItem("启用定时", lambda *_: self.root.after(0, self._tray_toggle_schedule),
+            _TrayItem("启用快照任务", lambda *_: self.root.after(0, self._tray_toggle_schedule),
                       checked=lambda _item: bool(self.cfg.get("enabled"))),
             _TrayItem("退出", lambda *_: self.root.after(0, self._tray_quit)),
         )

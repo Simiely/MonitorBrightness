@@ -22,6 +22,8 @@ from schedule import (
     query_task_status, task_match_reason,
 )
 from service import resolve_monitors, screen_off_cfg, screen_on_cfg
+from snapshots import apply_due_snapshot
+from snapshot_schedule import ensure_snapshot_tasks
 
 # 0x60 输入源取值（只列常见项，其余照原样显示数字）
 INPUT_LABEL = {1: "模拟1", 2: "模拟2", 3: "DVI-1", 4: "DVI-2", 5: "复合1",
@@ -105,6 +107,36 @@ def cli_apply_schedule():
     except Exception as e:
         _err(e)
         sys.exit(1)
+
+def cli_ensure_snapshot_schedule():
+    """手动对齐快照任务：重建当前定义并清理旧任务。"""
+    try:
+        ok, out = ensure_snapshot_tasks(load_config(), force=True)
+        _out(out)
+        sys.exit(0 if ok else 1)
+    except Exception as e:
+        _err(e)
+        sys.exit(1)
+
+
+def cli_apply_snapshot_schedule():
+    """计划任务入口：找到当前分钟匹配的快照并执行。"""
+    try:
+        cfg = load_config()
+        if not cfg.get("enabled"):
+            _out("快照任务已关闭（enabled=false），本次不执行")
+            sys.exit(0)
+        ok, errs = apply_due_snapshot(cfg)
+        if ok is None:
+            _out(errs)
+            sys.exit(0)
+        for i, e in errs:
+            _err("显示器 %s: %s" % (i, e))
+        sys.exit(0 if not errs else 1)
+    except Exception as e:
+        _err(e)
+        sys.exit(1)
+
 
 def cli_list():
     """列出显示器（含设备名 / 分辨率 / 主副屏 / 当前输入源）。"""

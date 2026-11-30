@@ -36,6 +36,7 @@ from tests.cases_screen import (  # noqa: F401
     RestoreSelectionTest,
     VddNameTest,
     DefaultLayoutTest,
+    SnapshotTaskTest,
 )
 
 from tests.cases_ui import (  # noqa: F401

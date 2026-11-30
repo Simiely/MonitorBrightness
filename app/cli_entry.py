@@ -8,7 +8,8 @@
 import sys
 
 from cli import (
-    cli_apply_schedule, cli_diag, cli_ensure_schedule, cli_list, cli_probe,
+    cli_apply_schedule, cli_apply_snapshot_schedule, cli_diag, cli_ensure_schedule,
+    cli_ensure_snapshot_schedule, cli_list, cli_probe,
     cli_screen, cli_selftest, cli_set, parse_screen_action,
 )
 from core.config import load_config
@@ -20,11 +21,13 @@ from hw.ccd import screen_verdict
 # 运行时再取全局名才能命中 mock（函数对象会被 import 时提前绑定）。
 _SIMPLE_COMMANDS = {
     "--apply-schedule": "cli_apply_schedule",
+    "--apply-snapshot-schedule": "cli_apply_snapshot_schedule",
     "--list": "cli_list",
     "--probe": "cli_probe",
     "--diag": "cli_diag",
     "--selftest": "cli_selftest",
     "--ensure-schedule": "cli_ensure_schedule",
+    "--ensure-snapshot-schedule": "cli_ensure_snapshot_schedule",
 }
 
 

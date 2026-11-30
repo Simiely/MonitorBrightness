@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """P1-8 拆分出的测试用例；由 tests/test_core.py 聚合运行。"""
 import ctypes
+from datetime import datetime
 from unittest import mock
 
+import snapshots
+from core.config import _coerce_snapshot_tasks
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
     TempConfigCase, app_layout_mod, json, mb, os, patch_any, restore_any,
@@ -691,3 +694,36 @@ class DefaultLayoutTest(TempConfigCase):
             err = mb.restore_default_layout(snap=snap)
         self.assertIsNone(err)
         self.assertEqual(waited["anchors"], ["A1"])     # VDD 被排除
+
+
+class SnapshotTaskTest(unittest.TestCase):
+    def test_relative_layout(self):
+        task = {"screens": [
+            {"anchor": "P", "active": True, "primary": True,
+             "side": "right", "align": "top", "w": 2560, "h": 1440},
+            {"anchor": "L", "active": True, "primary": False,
+             "side": "left", "align": "bottom", "w": 1920, "h": 1080},
+            {"anchor": "R", "active": True, "primary": False,
+             "side": "right", "align": "top", "w": 1280, "h": 1024},
+        ]}
+        got = snapshots.layout_positions(task)
+        self.assertEqual(got["P"], (0, 0, 2560, 1440))
+        self.assertEqual(got["L"], (-1920, 1440 - 1080, 1920, 1080))
+        self.assertEqual(got["R"], (2560, 0, 1280, 1024))
+
+    def test_task_coercion_keeps_one_primary(self):
+        tasks = _coerce_snapshot_tasks([{
+            "name": "x", "time": "22:00", "days": [],
+            "screens": [
+                {"anchor": "a", "primary": True, "active": True},
+                {"anchor": "b", "primary": True, "active": True},
+            ]}])
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(sum(s["primary"] for s in tasks[0]["screens"]), 1)
+
+    def test_find_due_task_by_weekday_and_minute(self):
+        tasks = [{"time": "22:00", "days": [1]},
+                 {"time": "22:00", "days": [2]}]
+        self.assertIs(snapshots.find_due_task(tasks, datetime(2026, 11, 30, 22, 0)),
+                      tasks[0])
+        self.assertIsNone(snapshots.find_due_task(tasks, datetime(2026, 12, 1, 22, 1)))

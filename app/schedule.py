@@ -43,14 +43,8 @@ class _ScheduleActions:
     """
 
     def _tray_toggle_schedule(self):
-        if self.sch_panel.schedule_enabled():
-            self.cancel_schedule()
-        else:
-            if not self._set_schedule_enabled(True, persist=True):
-                return
-            self.status_var.set("正在写入任务计划…")
-            self.run_bg(lambda: register_tasks(self.cfg),
-                        self._finish_tray_register, busy=True)
+        """托盘入口：切换快照任务总开关（旧每日定时已停用）。"""
+        self.toggle_snapshot_tasks(not self.cfg.get("enabled"))
 
     def _refresh_events(self):
         try:

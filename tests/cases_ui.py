@@ -44,10 +44,11 @@ class UiDecisionTest(unittest.TestCase):
     def test_tray_tooltip_text(self):
         cfg = mb.default_config()
         cfg["enabled"] = False
-        self.assertIn("定时未启用", mb.tray_tooltip_text(cfg, None, "MB"))
+        self.assertIn("快照任务未启用", mb.tray_tooltip_text(cfg, None, "MB"))
         cfg["enabled"] = True
-        cfg["slots"] = mb._coerce_slots([{"time": "08:30", "level": 80,
-                                          "screen": "off"}])
+        cfg["snapshot_tasks"] = [{
+            "name": "串流", "time": "08:30", "days": [],
+            "screens": [{"anchor": "a", "active": True}]}]
         txt = mb.tray_tooltip_text(cfg, {"state": "off"}, "MB")
         self.assertIn("08:30", txt)
         self.assertIn("已熄灭", txt)

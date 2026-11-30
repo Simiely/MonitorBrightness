@@ -20,7 +20,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.04.6"     # UI：逐屏亮度大字、显示器N、恢复双屏上移
+APP_VERSION = "2.05.0"     # 快照任务：抓取/编辑状态 + 每日每周定时
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
@@ -45,6 +45,9 @@ SETTINGS = (
     # 快捷预设：三个按钮的亮度值，用户可改（0/75/100 是出厂默认）
     {"key": "presets", "kind": "levels", "default": [0, 75, 100]},
     {"key": "slots", "kind": "slots", "default": DEFAULT_SLOTS},
+    # v2.05：快照任务。每个任务记录一组显示器状态 + 每日/每周触发时间；
+    # 旧 slots 保留只用于兼容读取，界面和任务注册不再使用。
+    {"key": "snapshot_tasks", "kind": "snapshot_tasks", "default": []},
     {"key": "enabled", "kind": "flag", "default": False},
     {"key": "catch_up_on_logon", "kind": "flag", "default": True},
     {"key": "screen_auto_relight_min", "kind": "level", "default": 0},    # 熄灭后 N 分钟自动点亮（0=关）
@@ -74,7 +77,7 @@ SETTINGS = (
     {"key": "window_follow", "kind": "flag", "default": True},
 )
 SETTING_BY_KEY = {s["key"]: s for s in SETTINGS}
-CONFIG_VERSION = 7
+CONFIG_VERSION = 8
 
 
 def coerce_setting(key, value):
@@ -94,6 +97,8 @@ def coerce_setting(key, value):
         return bool(value)
     if kind == "slots":
         return _coerce_slots(value)
+    if kind == "snapshot_tasks":
+        return _coerce_snapshot_tasks(value)
     if kind == "levels":
         return _coerce_levels(value, spec["default"])
     if kind == "ids":
@@ -254,6 +259,59 @@ def _coerce_slots(value):
     if not out:                      # 至少一档，否则调度无从判定
         out = [dict(d) for d in DEFAULT_SLOTS]
     return sorted(out, key=lambda x: parse_hhmm(x["time"], (0, 0)))
+
+
+def _coerce_snapshot_tasks(value):
+    """快照任务：校验到界面能安全使用的形状；坏项丢弃，不毁整份配置。"""
+    if not isinstance(value, (list, tuple)):
+        return []
+    out = []
+    for item in value[:64]:
+        if not isinstance(item, dict):
+            continue
+        t = normalize_time_input(item.get("time")) or ""
+        if not t:
+            continue
+        screens = []
+        for s in (item.get("screens") or [])[:32]:
+            if not isinstance(s, dict):
+                continue
+            anchor = str(s.get("anchor") or "").strip()
+            if not anchor:
+                continue
+            try:
+                lv = max(0, min(100, int(float(s.get("level", 50)))))
+            except Exception:
+                lv = 50
+            side = str(s.get("side") or "right").lower()
+            align = str(s.get("align") or "top").lower()
+            screens.append({
+                "anchor": anchor,
+                "label": str(s.get("label") or "")[:80],
+                "active": bool(s.get("active", True)),
+                "level": lv,
+                "primary": bool(s.get("primary")),
+                "side": side if side in ("left", "right") else "right",
+                "align": align if align in ("top", "bottom") else "top",
+                "w": max(0, int(s.get("w") or 0)),
+                "h": max(0, int(s.get("h") or 0)),
+            })
+        if not screens:
+            continue
+        # 主屏最多一块；没选就把第一块设为主屏
+        prim = [s for s in screens if s["primary"] and s["active"]]
+        if len(prim) > 1:
+            for s in prim[1:]:
+                s["primary"] = False
+        elif not prim:
+            first = next((s for s in screens if s["active"]), None)
+            if first is not None:
+                first["primary"] = True
+        out.append({"name": str(item.get("name") or "快照任务")[:40],
+                    "time": t, "days": normalize_days(item.get("days")),
+                    "screens": screens})
+    out.sort(key=lambda x: parse_hhmm(x["time"], (0, 0)))
+    return out
 
 
 def default_config():
