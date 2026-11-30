@@ -566,11 +566,12 @@ class CliSmokeTest(unittest.TestCase):
         cls.script = os.path.join(os.path.dirname(os.path.dirname(
             os.path.abspath(__file__))), "monitor_brightness.py")
 
-    def _run(self, *args):
+    def _run(self, *args, env=None):
         import subprocess
         return subprocess.run([self.py, self.script, *args],
                               capture_output=True, text=True, timeout=60,
-                              encoding="utf-8", errors="replace")
+                              encoding="utf-8", errors="replace",
+                              env=env)
 
     def test_selftest_runs(self):
         r = self._run("--selftest")
@@ -579,6 +580,20 @@ class CliSmokeTest(unittest.TestCase):
         self.assertIn("当前档：", r.stdout)
         # 判定表至少有时刻行
         self.assertRegex(r.stdout, r"\d{2}:\d{2} -> \d+%")
+
+    def test_selftest_survives_non_utf8_code_page(self):
+        """v2.06.1：输出被重定向时子进程继承系统代码页（CI runner 是 cp1252）。
+
+        以前 `_out` 里 `except Exception: pass` 把 UnicodeEncodeError 吞掉，
+        含中文的行**整行消失**：`--selftest` 只剩纯 ASCII 的档位表，
+        `--diag` 只剩几行英文。GitHub Actions 的 repo-check 从 v2.04.6
+        起一直红在这里。现在入口把 stdio 固定成 UTF-8，中文行必须还在。
+        """
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        r = self._run("--selftest", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("配置：", r.stdout)
+        self.assertIn("当前档：", r.stdout)
 
     def test_list_runs(self):
         r = self._run("--list")

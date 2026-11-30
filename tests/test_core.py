@@ -76,6 +76,7 @@ from tests.cases_topology import (  # noqa: F401
 from tests.cases_regression import (  # noqa: F401
     WalkthroughRound2Test,
     WalkthroughFixTest,
+    CliOutputEncodingTest,
 )
 
 from tests.cases_coverage_cli import (  # noqa: F401

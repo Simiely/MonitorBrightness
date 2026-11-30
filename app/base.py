@@ -15,6 +15,7 @@ from core.paths import CONFIG_DIR, ERROR_FILE, LOG_DIR
 import core.config as _config
 from core.config import APP_TITLE, APP_VERSION, load_config, old_config_present
 from core.logging import _write_event_log, dlog
+from core.util import _ensure_utf8_stdio
 from service import current_level
 from ui.theme import PIL_OK, UI, apply_dark_theme, apply_tk_scaling, apply_dark_titlebar
 from ui.widgets import Button, ScrollArea
@@ -501,6 +502,9 @@ def _start_gui(args):
 
 def main():
     args = sys.argv[1:]
+    # v2.06.1：先把 stdio 固定成 UTF-8，否则重定向/管道下继承代码页写不了中文，
+    # --selftest / --diag 的中文行会被 _out 的兜底静默吞掉。
+    _ensure_utf8_stdio()
     # v2.01.20：不自动迁移旧配置（用户决策：每台电脑各用各的）。
     # 旧 APPDATA 文件只在界面上提示一句，由用户决定是否手动拷贝。
     _migrate_old_logs()

@@ -35,7 +35,7 @@ GUI(tkinter) ──run_bg(后台线程)──► 亮度/唤醒层：enumerate_ta
 2. **后台线程不碰 Tk** —— 一律 `run_bg(job, on_done, busy)`，由主线程 `after` 轮询取结果。
 3. **不用真机屏幕做破坏性测试** —— 熄灭类验证一律 monkeypatch 命令下发。
 
-## 问题索引（一坑一篇，共 13 篇）
+## 问题索引（一坑一篇，共 15 篇）
 
 模板与 knowledge-base 完全一致：**TL;DR → 现象/问题 → 根因 → 解决 → 预防**，可直接提炼。
 
@@ -55,6 +55,7 @@ GUI(tkinter) ──run_bg(后台线程)──► 亮度/唤醒层：enumerate_ta
 | 12 | DDC/CI 枚举不到显示器 | OSD 开关 · 直连 | [ddc-enumeration-empty](docs/问题记录/ddc-enumeration-empty.md) |
 | 13 | 定时任务到点不生效（路径类） | task_target · 启动自愈 | [task-path-invalid](docs/问题记录/task-path-invalid.md) |
 | 14 | CCD 不能直接断开主屏（rc=87） | PATH_ACTIVE · 主屏护栏 | [topology-primary-rc87](docs/问题记录/topology-primary-rc87.md) |
+| 15 | 非 UTF-8 代码页下 CLI 中文输出整行消失 | UnicodeEncodeError · 兜底吞异常 | [cli-output-swallowed-nonutf8](docs/问题记录/cli-output-swallowed-nonutf8.md) |
 
 ## 拓扑后端设计定稿（阶段 D，2026-11-27）
 

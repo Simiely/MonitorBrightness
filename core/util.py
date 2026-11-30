@@ -8,12 +8,27 @@ import re
 import sys
 
 
+def _write_line(stream, msg):
+    """向 stream 写一行；编码不下时降级为 '?'，**绝不整行消失**。
+
+    v2.06.1：以前 write 抛 UnicodeEncodeError 会被调用方的 except 吞掉，
+    非 UTF-8 代码页下含中文的行（`--selftest` 的「配置：」「当前档：」）
+    整行不见，纯看输出还以为程序没跑。现在降级写出，内容可辨认。
+    """
+    text = str(msg) + "\n"
+    try:
+        stream.write(text)
+    except UnicodeEncodeError:
+        enc = getattr(stream, "encoding", None) or "utf-8"
+        stream.write(text.encode(enc, "replace").decode(enc, "replace"))
+    stream.flush()
+
+
 def _out(msg=""):
     """打印到 stdout。--windowed 打包后若没有控制台，sys.stdout 可能是 None。"""
     try:
         if sys.stdout is not None:
-            sys.stdout.write(str(msg) + "\n")
-            sys.stdout.flush()
+            _write_line(sys.stdout, msg)
     except Exception:
         pass
 
@@ -21,10 +36,25 @@ def _out(msg=""):
 def _err(msg):
     try:
         if sys.stderr is not None:
-            sys.stderr.write(str(msg) + "\n")
-            sys.stderr.flush()
+            _write_line(sys.stderr, msg)
     except Exception:
         pass
+
+
+def _ensure_utf8_stdio():
+    """把 stdout/stderr 统一成 UTF-8（errors='replace'）。
+
+    v2.06.1：输出被重定向到管道/文件时，子进程拿到的是系统代码页（英文版
+    Windows、CI runner 上是 cp1252 之类），写中文直接抛 UnicodeEncodeError。
+    入口处统一切成 UTF-8，捕获方（`--diag > out.txt`、父进程读管道）才能拿到完整内容。
+    `--windowed` 打包没有控制台时 sys.stdout 可能为 None，跳过。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is not None and hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 
 def _safe_int(text, fallback=0):

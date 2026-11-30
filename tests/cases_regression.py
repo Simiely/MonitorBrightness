@@ -270,3 +270,44 @@ class WalkthroughFixTest(TempConfigCase):
     def test_rebuild_name_is_distinct_from_module_apply(self):
         self.assertTrue(callable(mb.App.rebuild_schedule_tasks))
         self.assertFalse(hasattr(mb.App, "apply_schedule"))  # P-05：不再同名
+
+
+class CliOutputEncodingTest(unittest.TestCase):
+    """v2.06.1：输出编码 —— 编不下也不许整行消失。
+
+    GitHub Actions 的 repo-check 从 v2.04.6 起一直红在 `--selftest`/`--diag`：
+    runner 的代码页是 cp1252，`_out` 里 `sys.stdout.write` 抛 UnicodeEncodeError，
+    被 `except Exception: pass` 吞掉，含中文的行**整行不见**，断言找不到「配置：」。
+    """
+
+    def test_out_degrades_instead_of_dropping_line(self):
+        import io
+        import sys as _sys
+        from core.util import _out
+
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+        old = _sys.stdout
+        _sys.stdout = stream
+        try:
+            _out("配置：中文行")
+        finally:
+            _sys.stdout = old
+        text = raw.getvalue().decode("cp1252")
+        # 6 个汉字 → 6 个 '?'，重点是"行还在"，不是内容正确
+        self.assertEqual(text.strip(), "??????")
+
+    def test_ensure_utf8_stdio_switches_encoding(self):
+        import io
+        import sys as _sys
+        from core.util import _ensure_utf8_stdio
+
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+        old = _sys.stdout
+        _sys.stdout = stream
+        try:
+            _ensure_utf8_stdio()
+            self.assertEqual(stream.encoding.lower().replace("-", ""), "utf8")
+        finally:
+            _sys.stdout = old

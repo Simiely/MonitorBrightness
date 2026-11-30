@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+### 2026-11-30 · v2.06.1：修非 UTF-8 代码页下 CLI 中文输出整行消失
+
+- 现象：`--selftest` 只剩档位表、`--diag` 只剩几行英文，含中文的行整行不见；
+  本地正常，换个代码页就复现（英文版 Windows、`chcp 437`、CI runner 的 cp1252）。
+- 根因：输出被重定向/管道捕获时，子进程 `sys.stdout` 用系统代码页，写中文抛
+  `UnicodeEncodeError`，被 `_out` 的 `except Exception: pass` 吞掉 —— 不是降级成 `?`，
+  是整行丢弃。那条兜底本意只保护 `--windowed` 下 `sys.stdout is None` 的情况。
+- 修复：入口 `main()` 先 `_ensure_utf8_stdio()` 把 stdout/stderr 切成 UTF-8（`errors="replace"`）；
+  `_out`/`_err` 改走 `_write_line()`，编码失败时用目标编码 `errors="replace"` 重写，
+  字符降级但行不丢。`--windowed` 无控制台仍安全跳过。
+- `PYTHONIOENCODING=cp1252 py monitor_brightness.py --selftest` 可本地复现/验证。
+- 这同时是 GitHub Actions `repo-check` 自 v2.04.6 起一直红的原因（`CliSmokeTest` 两个用例）。
+- 验证：301 tests 全绿（新增 3 条编码回归）；`--selftest`/`--diag` 在 cp1252 下输出完整。
+  问题记录：[cli-output-swallowed-nonutf8](docs/问题记录/cli-output-swallowed-nonutf8.md)。
+
 ### 2026-11-30 · v2.06.0：布局模板与计划分开（模板可复用）
 
 - 数据模型：`snapshot_tasks` 拆成 `snapshot_templates`（一组屏幕状态）与
