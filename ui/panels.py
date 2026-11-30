@@ -4,6 +4,7 @@
 依赖：widgets + sheets（SlotEditor）+ theme + domain。
 面板持有 `self.app`（鸭子类型），**不 import App** —— 否则与主文件循环。
 """
+import re
 import time
 import tkinter as tk
 from tkinter import ttk
@@ -16,6 +17,13 @@ from ui.widgets import (
     Tooltip, _SlotRow,
 )
 from ui.sheets import SlotEditor
+
+
+def _short_display(text):
+    """`\\.\\DISPLAY1` / `DISPLAY1` -> `显示器1`；其它名字原样保留。"""
+    s = str(text or "").strip()
+    m = re.search(r"(?i)(?:\\\\.\\)?DISPLAY\s*(\d+)", s)
+    return "显示器%d" % int(m.group(1)) if m else s
 
 
 class MonitorPanel:
@@ -37,7 +45,6 @@ class MonitorPanel:
         self.mon_rows = {}
         self.mon_text = {}
         self.mon_bright = {}
-        self.mon_sub_base = {}
         self._suspend = False
         self._empty = Label(self.inner, "（未检测到支持 DDC/CI 的显示器）",
                             size=8, color=UI["text3"])
@@ -79,7 +86,6 @@ class MonitorPanel:
         self.mon_vars, self.mon_rows = {}, {}
         self.mon_text = {}
         self.mon_bright = {}
-        self.mon_sub_base = {}
 
     def _build_monitor_row(self, i, keep):
         """一台活动显示器：勾选 / 动作按钮 / 名称与尺寸。"""
@@ -102,8 +108,8 @@ class MonitorPanel:
         mon = self.app.monitors[i] if i < len(self.app.monitors) else {}
         # v2.01.19：friendly 优先取 CCD 的（"VDD by MTT"），
         # DDC 的 desc 恒为 "Generic PnP Monitor"，只能当兜底。
-        ccd_name = (getattr(self.app, "ccd_friendly", lambda _i: "")(i)
-                    or mon.get("desc") or (info[0] if info else ""))
+        ccd_name = _short_display(getattr(self.app, "ccd_friendly", lambda _i: "")(i)
+                                  or mon.get("desc") or (info[0] if info else ""))
         name_row = {"vdd": bool(getattr(self.app, "is_vdd", lambda _i: False)(i)),
                     "friendly": ccd_name,
                     "index": i}
@@ -112,14 +118,16 @@ class MonitorPanel:
         sub = ""
         if info:
             sub = "%d × %d · %s · %s" % (
-                info[1], info[2], "主显示器" if info[3] else "副显示器", info[0])
-        self.mon_sub_base[i] = sub
+                info[1], info[2], "主显示器" if info[3] else "副显示器",
+                _short_display(info[0]))
+        Label(txt, sub, size=8, color=UI["text3"], bg=UI["card"],
+              justify="left", wraplength=320).pack(anchor="w")
         cur = (getattr(self.app, "bright_values", {}) or {}).get(i)
-        sub += (" · 当前 %d%%" % cur) if cur is not None else " · 当前 —"
-        lbl = Label(txt, sub, size=8, color=UI["text3"], bg=UI["card"],
-                    justify="left", wraplength=320)
-        lbl.pack(anchor="w")
-        self.mon_bright[i] = lbl
+        bl = Label(txt, "", size=11, bold=True, color=UI["accent"],
+                   bg=UI["card"])
+        bl.pack(anchor="w", pady=(2, 0))
+        self.mon_bright[i] = bl
+        self._set_bright_label(bl, cur)
         self.mon_rows[i] = row
 
     def _build_inactive_row(self, extra):
@@ -136,7 +144,7 @@ class MonitorPanel:
                    font_size=8).pack(side="right", padx=(0, 8))
         txt = tk.Frame(row, bg=UI["card"])
         txt.pack(side="left", fill="x", expand=True, padx=(10, 0))
-        Label(txt, extra.get("friendly") or "断开的显示器",
+        Label(txt, _short_display(extra.get("friendly") or "断开的显示器"),
               size=9, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
         Label(txt, ("虚拟显示器 · 由串流软件管理，本程序不启用也不断开"
                     if is_vdd else
@@ -160,15 +168,19 @@ class MonitorPanel:
             return
         self.rebuild(self.app.selected_indices())
 
+    @staticmethod
+    def _set_bright_label(lbl, cur):
+        if cur is None:
+            lbl.config(text="当前亮度 —", fg=UI["text3"])
+        else:
+            lbl.config(text="当前亮度 %d%%" % cur, fg=UI["accent"])
+
     def set_brightness(self, values):
-        """只更新“当前 xx%”这一行，不重画列表（避免闪烁）。"""
+        """只更新亮度大字，不重画列表（避免闪烁）。"""
         values = values or {}
         for i, lbl in getattr(self, "mon_bright", {}).items():
             try:
-                cur = values.get(i)
-                base = getattr(self, "mon_sub_base", {}).get(i, "")
-                lbl.config(text=base + ((" · 当前 %d%%" % cur) if cur is not None
-                                        else " · 当前 —"))
+                self._set_bright_label(lbl, values.get(i))
             except Exception:
                 pass
 
@@ -482,8 +494,21 @@ class StatusCard(Card):
                                                image=self._dot_on)
         self.title_lbl = Label(row, "屏幕亮着", size=13, bold=True, bg=UI["card"])
         self.title_lbl.pack(side="left", padx=(9, 0))
+        # 恢复双屏放在标题行右侧、检测按钮上方；用主按钮配色，避免藏在底部。
+        self.restore_btn = Button(row, "恢复双屏", app.ask_restore_default,
+                                  kind="primary", width=92, height=28,
+                                  pad_bg=UI["card"], font_size=9)
+        self.restore_btn.pack(side="right", padx=(8, 0))
+        self.cancel_lbl_slot = tk.Frame(row, bg=UI["card"])
+        self.cancel_lbl_slot.pack(side="right", padx=(8, 0))
+        self.restore_cancel = Button(self.cancel_lbl_slot, "取消",
+                                     app.cancel_restore_default, kind="link",
+                                     width=36, height=28, pad_bg=UI["card"],
+                                     font_size=8)
+        self.restore_cancel.pack(side="left")
+        self.restore_cancel.pack_forget()
         self.meta_lbl = Label(row, "", size=8, color=UI["text3"], bg=UI["card"])
-        self.meta_lbl.pack(side="right")
+        self.meta_lbl.pack(side="right", padx=(8, 0))
 
         self.hint_lbl = Label(self.inner, "", size=9, color=UI["text2"], bg=UI["card"])
         self.hint_lbl.pack(fill="x", pady=(3, 12))
@@ -500,25 +525,6 @@ class StatusCard(Card):
                                 width=56, height=34, pad_bg=UI["card"])
         self.probe_btn.pack(side="left", padx=(8, 0))
 
-        # 恢复双屏（v2.01.12）：单独一行，不改上面三个按钮的宽度比例。
-        # 倒计时期间按钮变「恢复中 Ns」，右侧出现「取消」；两者都只在这行里。
-        self.restore_row = tk.Frame(self.inner, bg=UI["card"])
-        self.restore_row.pack(fill="x", pady=(8, 0))
-        self.restore_btn = Button(self.restore_row, "恢复双屏",
-                                  app.ask_restore_default, kind="ghost",
-                                  width=76, height=26, pad_bg=UI["card"], font_size=8)
-        self.restore_btn.pack(side="left")
-        self.restore_cancel = Button(self.restore_row, "取消",
-                                     app.cancel_restore_default, kind="link",
-                                     width=36, height=26, pad_bg=UI["card"], font_size=8)
-        self.cancel_lbl_slot = tk.Frame(self.restore_row, bg=UI["card"])
-        self.cancel_lbl_slot.pack(side="left", padx=(8, 0))
-        Label(self.restore_row, "点后倒计时，到时恢复记住的双屏布局",
-              size=8, color=UI["text3"], bg=UI["card"]).pack(side="left", padx=(8, 0))
-        # 「取消」默认藏起来，倒计时开始才 pack 进槽位
-        self.restore_cancel.pack(in_=self.cancel_lbl_slot, side="left")
-        self.restore_cancel.pack_forget()
-
         # 临时反馈（flash）与常驻提示（hint_default）共用提示行：
         # 操作结果闪 3 秒后回到常驻内容，底部状态栏因此不再需要。
         self._hint_default = ""
@@ -532,12 +538,11 @@ class StatusCard(Card):
             self.restore_btn.set_text("恢复双屏")
             self.restore_btn.set_enabled(True)
             self.restore_cancel.pack_forget()
-            self._cancel_lbl_pack = None
             return
         self.restore_btn.set_text("恢复中 %ds" % left)
         self.restore_btn.set_enabled(False)
         if not self.restore_cancel.winfo_ismapped():
-            self.restore_cancel.pack(in_=self.cancel_lbl_slot, side="left")
+            self.restore_cancel.pack(side="left")
 
     def set_hint_default(self, text):
         """常驻提示：检测后写一次；有临时消息在展示时不打断。"""
