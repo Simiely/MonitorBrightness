@@ -109,9 +109,9 @@ def cli_apply_schedule():
         sys.exit(1)
 
 def cli_ensure_snapshot_schedule():
-    """手动对齐快照任务：重建当前定义并清理旧任务。"""
+    """手动对齐快照任务：按当前配置逐条重建，并清掉不存在的旧任务。"""
     try:
-        ok, out = ensure_snapshot_tasks(load_config(), force=True)
+        ok, out = ensure_snapshot_tasks(load_config())
         _out(out)
         sys.exit(0 if ok else 1)
     except Exception as e:
@@ -119,14 +119,14 @@ def cli_ensure_snapshot_schedule():
         sys.exit(1)
 
 
-def cli_apply_snapshot_schedule():
-    """计划任务入口：找到当前分钟匹配的快照并执行。"""
+def cli_apply_snapshot_schedule(task_id=None):
+    """计划任务入口：带 id 就执行那一条；不带则按当前分钟匹配（旧任务/手动）。"""
     try:
         cfg = load_config()
         if not cfg.get("enabled"):
             _out("快照任务已关闭（enabled=false），本次不执行")
             sys.exit(0)
-        ok, errs = apply_due_snapshot(cfg)
+        ok, errs = apply_due_snapshot(cfg, task_id)
         if ok is None:
             _out(errs)
             sys.exit(0)

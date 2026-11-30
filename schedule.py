@@ -142,19 +142,26 @@ def task_signature(cfg):
     times = ",".join(str(s.get("time", "")) for s in cfg.get("slots", []))
     return "%s|%s|%s" % (os.path.normcase(os.path.abspath(exe)), arg, times)
 
-def _ps_trigger_line(slot):
-    """一档 → 一条 PowerShell 触发器语句。
+def _ps_trigger_expr(slot):
+    """一档 → 一条 `New-ScheduledTaskTrigger` 表达式（不带外层括号）。
 
     v2.02.0：`days` 非空且不是全 7 天时用 `-Weekly`（任务计划程序里能直接看到
     "只在周一、三、五"）；空 = 每天，仍用 `-Daily`，与旧版注册结果完全一致。
+    v2.05.1 拆出 expr：快照任务要逐条 `$t0 = <expr>`，旧的 `@( (expr), ... )`
+    写法带括号，不能直接赋值。
     """
     days = normalize_days(slot.get("days"))
     at = _ps_quote(slot["time"])
     if not days:
-        return "  (New-ScheduledTaskTrigger -Daily -At %s)" % at
+        return "New-ScheduledTaskTrigger -Daily -At %s" % at
     names = ",".join(WEEKDAY_NAMES_PS[d - 1] for d in days)
-    return ("  (New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 "
-            "-DaysOfWeek %s -At %s)" % (names, at))
+    return ("New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 "
+            "-DaysOfWeek %s -At %s" % (names, at))
+
+
+def _ps_trigger_line(slot):
+    """一档 → 触发器数组里的一行（带缩进与外层括号，保持旧输出逐字不变）。"""
+    return "  (%s)" % _ps_trigger_expr(slot)
 
 def _register_header_lines(exe, arg, slots):
     """PowerShell 头：执行策略、动作、设置、清遗留任务、触发器数组。"""

@@ -25,6 +25,7 @@ from tests.cases_schedule import (  # noqa: F401
     RegisterScriptTest,
     PowerShellGuardTest,
     ScheduleSubprocessTest,
+    SnapshotScheduleTest,
     WeekdayScheduleTest,
     MainDispatchTest,
     CliSmokeTest,
@@ -41,6 +42,8 @@ from tests.cases_screen import (  # noqa: F401
     VddNameTest,
     DefaultLayoutTest,
     SnapshotTaskTest,
+    SnapshotIdentityTest,
+    SnapshotRegisterCallbackTest,
 )
 
 from tests.cases_ui import (  # noqa: F401

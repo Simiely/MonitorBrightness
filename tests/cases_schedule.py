@@ -2,6 +2,7 @@
 """P1-8 拆分出的测试用例；由 tests/test_core.py 聚合运行。"""
 
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
+import snapshot_schedule as snap_mod
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
     TempConfigCase, app_base_mod, app_cli_entry_mod, datetime, html, mb,
@@ -592,3 +593,53 @@ class CliSmokeTest(unittest.TestCase):
         self.assertIn("诊断报告", r.stdout)
         self.assertIn("Python " + ".".join(str(v) for v in sys.version_info[:3])[:4],
                       r.stdout)
+
+
+class SnapshotScheduleTest(TempConfigCase):
+    """v2.05.1：一条快照一个计划任务，任务名与 action 都带 id（走查 K-01/K-02）。"""
+
+    def _cfg(self):
+        return {"enabled": True, "snapshot_tasks": [
+            {"id": "ab12cd34", "name": "串流", "time": "22:00", "days": [],
+             "screens": [{"anchor": "a", "active": True}]},
+            {"id": "ef56ab78", "name": "工作", "time": "09:00", "days": [1, 2],
+             "screens": [{"anchor": "a", "active": True}]},
+        ]}
+
+    def test_each_task_gets_its_own_windows_task_and_action(self):
+        script = snap_mod.build_register_script(self._cfg())
+        self.assertIn("MonitorBrightness_Snapshot_ab12cd34", script)
+        self.assertIn("MonitorBrightness_Snapshot_ef56ab78", script)
+        self.assertIn("--apply-snapshot-schedule ab12cd34", script)
+        self.assertIn("--apply-snapshot-schedule ef56ab78", script)
+        self.assertIn("REGISTER_OK", script)
+
+    def test_trigger_kind_follows_days(self):
+        script = snap_mod.build_register_script(self._cfg())
+        self.assertIn("-Daily", script)
+        self.assertIn("-Weekly", script)
+
+    def test_register_script_removes_tasks_not_in_config(self):
+        script = snap_mod.build_register_script(self._cfg())
+        self.assertIn("$keep", script)
+        self.assertIn("-like 'MonitorBrightness_Snapshot_*'", script)
+        self.assertIn("$keep -notcontains $_.TaskName", script)
+
+    def test_unregister_script_matches_prefix(self):
+        script = snap_mod.build_unregister_script()
+        self.assertIn("-like 'MonitorBrightness_Snapshot*'", script)
+        self.assertIn("UNREGISTER_OK", script)
+
+    def test_status_text_respects_days(self):
+        cfg = {"enabled": True, "snapshot_tasks": [
+            {"id": "x1", "name": "只在周一", "time": "08:00", "days": [1]}]}
+        now = datetime(2026, 11, 30, 12, 0)          # 周一 12:00，今天 08:00 已过
+        text = snap_mod.task_status_text(cfg, now)
+        self.assertIn("12-07 08:00", text)
+        self.assertIn("只在周一", text)
+
+    def test_status_text_disabled_and_empty(self):
+        self.assertEqual(snap_mod.task_status_text({"enabled": False}), "快照任务未启用")
+        self.assertEqual(snap_mod.task_status_text({"enabled": True,
+                                                    "snapshot_tasks": []}),
+                         "还没有快照任务")

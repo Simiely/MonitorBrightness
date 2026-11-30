@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### 2026-11-30 · v2.05.1：一条快照一个计划任务 + 三处稳定性修复
+
+- **计划任务改为「一条快照一个任务」**：`MonitorBrightness_Snapshot_<id>`，action 带
+  `--apply-snapshot-schedule <id>`。解决两个老问题：同分钟多个快照只跑第一个（K-01）、
+  睡眠后 `StartWhenAvailable` 补跑永远匹配不上（K-02）。配置新增稳定 `id`，schema 8→9。
+- 注册时清掉不在配置里的旧任务（含 v2.05.0 的单任务与旧档位任务），改 id/删任务不留残骸。
+- 修 P-32：启动自检失败不再弹模态框，只写状态栏 + `events.log`。
+- 修 P-34：启用开关在注册失败时回滚配置与界面，不再出现“界面已启用、任务不存在”。
+- 修 P-33：新增 `topology_index_map()`，抓快照亮度按锚点逐一取下标，不再靠两个序列同序。
+- 修 P-36/P-37：删掉 `ensure_snapshot_tasks(force=)` 空参数；状态文案按 `days` 算下次触发。
+- 验证：真机注册两条（Daily / Weekly）+ 删除残留清理 + 全部注销；282 tests OK。
+
 ### 2026-11-30 · v2.05 场景走查（18 条素材）
 
 - 按 `scenario-walkthrough` v3 走完快照任务全链路（抓取 → 编辑 → 注册 → 到点执行）：

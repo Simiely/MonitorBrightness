@@ -6,7 +6,7 @@
 
 ## 总体结论
 
-18 条素材走完：**16 条通顺，2 条不通**（1 个 🔴 真缺陷、1 个 🟡 状态不一致），
+18 条素材走完：**16 条通顺，2 条不通**（1 个 🔴 真缺陷、1 个 🟡 状态不一致；两者已在第 2 轮修复，见文末），
 另有 4 个 🟡/⚪ 隐患与 2 条“已知限制”被代码证实。
 素材与程序**无冲突**（没有出现清单外功能）。
 
@@ -69,8 +69,24 @@
 | 顺序 | 编号 | 动作 | 状态 |
 |---|---|---|---|
 | 1 | P-31 | 读不到亮度记 50，补两条回归（读不到→50 / 读到→原值） | ✅ 本轮已修 |
-| 2 | P-34 | 注册失败时把开关回滚到 `false` 并提示“未生效” | ⏸ 待确认（改交互） |
-| 3 | P-33 | 让 `topology_indices_for_anchors` 提供 `anchor→index` 映射，不再靠顺序 | ⏸ 待确认（改接口） |
-| 4 | P-32 | 启动自检失败只写状态栏，失败详情进 `events.log` | ⏸ 待确认（改交互） |
-| 5 | P-35/P-36/P-37 | 断开屏抓取补真实尺寸 / 删死参数 / 文案按 days 算 | ⏸ 可选 |
-| 6 | K-01/K-02 | 一条快照一个 Windows 任务 + action 带任务标识 | ⏸ 需单独立项 |
+| 2 | P-34 | 注册失败时把开关回滚到 `false` 并提示“未生效” | ✅ v2.05.1 已修 |
+| 3 | P-33 | 新增 `topology_index_map(anchors)`，抓亮度改为逐锚点对应 | ✅ v2.05.1 已修 |
+| 4 | P-32 | 启动自检失败只写状态栏 + `events.log`，不弹窗 | ✅ v2.05.1 已修 |
+| 5 | P-35/P-36/P-37 | 断开屏补真实尺寸（未做）/ 删死参数（已做）/ 文案按 days 算（已做） | ✅ 2/3 |
+| 6 | K-01/K-02 | 一条快照一个 Windows 任务 + action 带任务 id | ✅ v2.05.1 已修 |
+
+
+## 第 2 轮修复（2026-11-30，v2.05.1）
+
+按“修复 bug、程序稳定流畅”的目标，把上表 2~6 项全部落地：
+
+| 项 | 做法 | 验证 |
+|---|---|---|
+| K-01/K-02 | 一条快照一个 Windows 任务 `MonitorBrightness_Snapshot_<id>`，action 带 `--apply-snapshot-schedule <id>`；配置新增稳定 `id`（schema 8→9）；`apply_due_snapshot(cfg, id)` 优先按 id 认领，无 id 才退回按分钟匹配 | 真机注册两条：Daily / Weekly(周一~周三) 触发器正确、参数带对应 id；删到只剩一条后旧任务被自动清理，`TASKS=1`；注销后 `CLEAN` |
+| P-34 | 开关注册失败 → `_revert_enabled()` 回滚配置与界面开关 | `SnapshotRegisterCallbackTest.test_toggle_rolls_back_when_register_fails` |
+| P-32 | 启动自检改走 `_finish_snapshot_autocheck`：只写状态栏 + `events.log`，不弹窗 | `test_startup_check_failure_never_pops_dialog` / `test_startup_check_writes_event_log` |
+| P-33 | 新增 `hw/topology.py:topology_index_map`，抓亮度逐锚点取下标 | `test_capture_keeps_real_brightness`（旧写法会错配） |
+| P-36/P-37 | 删掉 `ensure_snapshot_tasks(force=)` 空参数；状态文案按 `days` 算下次触发 | `test_status_text_respects_days` |
+| P-35 | **未做**：断开屏的真实分辨率要读它的 preferred mode，属新能力；用假尺寸硬猜只会把错误藏得更深 | — |
+
+回归：282 tests 全绿；ruff / 缺失名称检查通过；跑前跑后计划任务快照均为空。

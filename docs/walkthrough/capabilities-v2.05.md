@@ -34,9 +34,9 @@
 | C-23 | 位置写回 CCD | `snapshots.py:_apply_positions` | 按 `modeInfoIdx` 高 16 位取 source mode |
 | C-24 | 快照编辑器 | `ui/sheets.py:SnapshotEditor` | 时间必须 `HH:MM`；至少一块点亮；主屏最多一块 |
 | C-25 | 快照任务面板 | `ui/snapshot_panel.py` | 抓取/编辑/删除/立即执行/启用开关 |
-| C-26 | 快照计划任务注册 | `snapshot_schedule.py` | 单任务 `MonitorBrightness_Snapshot` 挂多触发器；每次先清旧任务名 |
+| C-26 | 快照计划任务注册 | `snapshot_schedule.py` | 一条快照一个 `MonitorBrightness_Snapshot_<id>`，action 带 id；每次清掉不在配置里的旧任务 |
 | C-27 | 启动自检 | `app/base.py:218` → `app/snapshot_actions.py:_start_snapshot_auto_checks` | 无任务/未启用 → 全部注销；有任务 → 强制重建 |
-| C-28 | 到点匹配与分发 | `snapshots.py:find_due_task`、`cli.py:cli_apply_snapshot_schedule` | 按「当前 HH:MM + 星期」匹配，取第一个 |
+| C-28 | 到点分发 | `snapshots.py:apply_due_snapshot`、`cli.py:cli_apply_snapshot_schedule` | 优先按 action 里的 id 认领；无 id 才退回「HH:MM + 星期」 |
 | C-29 | 旧档位定时（兼容） | `schedule.py:apply_schedule`、`cli.py:cli_apply_schedule` | 界面已不用；`enabled` 与快照共用 |
 
 ## 明确不适用

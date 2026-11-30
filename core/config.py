@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import tempfile
+import uuid
 from datetime import datetime
 
 from core import state as _state
@@ -20,7 +21,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.05.0"     # 快照任务：抓取/编辑状态 + 每日每周定时
+APP_VERSION = "2.05.1"     # 一条快照一个计划任务；开关回滚；自检不弹窗
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
@@ -77,7 +78,7 @@ SETTINGS = (
     {"key": "window_follow", "kind": "flag", "default": True},
 )
 SETTING_BY_KEY = {s["key"]: s for s in SETTINGS}
-CONFIG_VERSION = 8
+CONFIG_VERSION = 9
 
 
 def coerce_setting(key, value):
@@ -261,17 +262,38 @@ def _coerce_slots(value):
     return sorted(out, key=lambda x: parse_hhmm(x["time"], (0, 0)))
 
 
+_SNAP_ID_CHARS = frozenset("0123456789abcdef")
+
+
+def _snap_task_id(value):
+    """快照任务身份：8 位小写十六进制；缺失或不合法就新生成。
+
+    它是「配置里的任务」与「Windows 计划任务名 / CLI 参数」之间的唯一桥梁。
+    v2.05.1 起一条快照对应一个计划任务，靠这个 id 认领，不再用 HH:MM 反查
+    （走查 K-01 同分钟多任务、K-02 补跑跨分钟，根因都是反查）。
+    """
+    tid = str(value or "").strip().lower()
+    if len(tid) == 8 and set(tid) <= _SNAP_ID_CHARS:
+        return tid
+    return uuid.uuid4().hex[:8]
+
+
 def _coerce_snapshot_tasks(value):
     """快照任务：校验到界面能安全使用的形状；坏项丢弃，不毁整份配置。"""
     if not isinstance(value, (list, tuple)):
         return []
     out = []
+    seen_ids = set()
     for item in value[:64]:
         if not isinstance(item, dict):
             continue
         t = normalize_time_input(item.get("time")) or ""
         if not t:
             continue
+        tid = _snap_task_id(item.get("id"))
+        while tid in seen_ids:               # 手改配置撞 id 时另发一个，避免任务名打架
+            tid = uuid.uuid4().hex[:8]
+        seen_ids.add(tid)
         screens = []
         for s in (item.get("screens") or [])[:32]:
             if not isinstance(s, dict):
@@ -307,7 +329,8 @@ def _coerce_snapshot_tasks(value):
             first = next((s for s in screens if s["active"]), None)
             if first is not None:
                 first["primary"] = True
-        out.append({"name": str(item.get("name") or "快照任务")[:40],
+        out.append({"id": tid,
+                    "name": str(item.get("name") or "快照任务")[:40],
                     "time": t, "days": normalize_days(item.get("days")),
                     "screens": screens})
     out.sort(key=lambda x: parse_hhmm(x["time"], (0, 0)))

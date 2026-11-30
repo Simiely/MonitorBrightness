@@ -18,7 +18,7 @@ from hw.ccd_structs import _CCD_MODE_IDX_INVALID
 from hw.ddc import get_brightness_many, set_brightness_many
 from hw.geometry import _ccd_layout_by_anchor
 from hw.topology import (
-    topology_indices_for_anchors, topology_off, topology_on,
+    topology_index_map, topology_indices_for_anchors, topology_off, topology_on,
 )
 
 
@@ -29,14 +29,14 @@ def _active_rows(rows=None):
 
 
 def _brightness_for(anchors):
-    idxs = topology_indices_for_anchors(anchors)
-    if not idxs:
+    idx_map = topology_index_map(anchors)
+    if not idx_map:
         return {}
     try:
-        vals, _errs = get_brightness_many(idxs)
+        vals, _errs = get_brightness_many(list(idx_map.values()))
     except Exception:
         return {}
-    return {a: vals.get(i) for a, i in zip(anchors, idxs, strict=False)}
+    return {a: vals.get(i) for a, i in idx_map.items()}
 
 
 def capture_snapshot(name="当前布局"):
@@ -207,7 +207,27 @@ def find_due_task(tasks, now=None):
     return None
 
 
-def apply_due_snapshot(cfg):
+def find_task_by_id(cfg, task_id):
+    """按 id 找快照任务。计划任务 action 里带的就是这个 id（K-01/K-02 的解法）。"""
+    tid = str(task_id or "").strip().lower()
+    if not tid:
+        return None
+    for t in cfg.get("snapshot_tasks") or []:
+        if str(t.get("id") or "").lower() == tid:
+            return t
+    return None
+
+
+def apply_due_snapshot(cfg, task_id=None):
+    """有 id 就按 id 认领（Windows 指定了跑哪条）；没 id 才退回按 HH:MM 匹配。
+
+    没 id 的分支只服务 v2.05.0 遗留任务和手动 `--apply-snapshot-schedule`。
+    """
+    if task_id:
+        task = find_task_by_id(cfg, task_id)
+        if task is None:
+            return None, "快照任务 %s 已不存在（可能被删了），本次不执行" % task_id
+        return apply_snapshot_task(task, cfg)
     task = find_due_task(cfg.get("snapshot_tasks", []))
     if task is None:
         return None, "当前时间没有匹配的快照任务"

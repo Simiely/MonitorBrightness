@@ -4,6 +4,7 @@ import ctypes
 from datetime import datetime
 from unittest import mock
 
+import app.snapshot_actions as snap_actions_mod
 import snapshots
 from core.config import _coerce_snapshot_tasks
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
@@ -739,8 +740,8 @@ class SnapshotTaskTest(unittest.TestCase):
                                   return_value=([], [], 0, 0, rows)), \
                 mock.patch.object(snapshots, "_ccd_layout_by_anchor",
                                   return_value={"A1": (0, 0, 1920, 1080)}), \
-                mock.patch.object(snapshots, "topology_indices_for_anchors",
-                                  return_value=[0]), \
+                mock.patch.object(snapshots, "topology_index_map",
+                                  return_value={"A1": 0}), \
                 mock.patch.object(snapshots, "get_brightness_many",
                                   return_value=(bright, [])):
             return snapshots.capture_snapshot()
@@ -755,3 +756,94 @@ class SnapshotTaskTest(unittest.TestCase):
         task, err = self._capture_with({0: 30})
         self.assertIsNone(err)
         self.assertEqual(task["screens"][0]["level"], 30)
+
+
+class SnapshotIdentityTest(unittest.TestCase):
+    """v2.05.1：快照任务 id —— Windows 任务名与 CLI 参数的唯一桥梁。"""
+
+    def test_coercion_assigns_stable_id(self):
+        tasks = _coerce_snapshot_tasks([{"time": "22:00",
+                                         "screens": [{"anchor": "a"}]}])
+        tid = tasks[0]["id"]
+        self.assertEqual(len(tid), 8)
+        again = _coerce_snapshot_tasks(tasks)
+        self.assertEqual(again[0]["id"], tid, "已有 id 必须原样保留，否则任务名会漂移")
+
+    def test_coercion_replaces_bad_id_and_dedups(self):
+        tasks = _coerce_snapshot_tasks([
+            {"id": "bad!", "time": "22:00", "screens": [{"anchor": "a"}]},
+            {"id": "bad!", "time": "21:00", "screens": [{"anchor": "a"}]}])
+        ids = [t["id"] for t in tasks]
+        self.assertEqual(len(set(ids)), 2, "撞 id 会撞 Windows 任务名")
+        self.assertTrue(all(len(i) == 8 for i in ids))
+
+    def test_apply_due_snapshot_prefers_id_over_clock(self):
+        """带 id 时按 id 认领，不看当前分钟 —— 跨分钟补跑靠它（K-02）。"""
+        cfg = {"enabled": True, "snapshot_tasks": [
+            {"id": "aaaa1111", "name": "A", "time": "22:00", "days": [],
+             "screens": [{"anchor": "x", "active": True}]},
+            {"id": "bbbb2222", "name": "B", "time": "22:00", "days": [],
+             "screens": [{"anchor": "y", "active": True}]}]}
+        got = []
+        with mock.patch.object(snapshots, "apply_snapshot_task",
+                               side_effect=lambda t, c: got.append(t["id"]) or ([], [])):
+            snapshots.apply_due_snapshot(cfg, "bbbb2222")
+        self.assertEqual(got, ["bbbb2222"])
+
+    def test_apply_due_snapshot_unknown_id_does_nothing(self):
+        cfg = {"enabled": True, "snapshot_tasks": []}
+        ok, msg = snapshots.apply_due_snapshot(cfg, "nope")
+        self.assertIsNone(ok)
+        self.assertIn("已不存在", msg)
+
+
+class SnapshotRegisterCallbackTest(TempConfigCase):
+    """走查 P-32/P-34：启动自检不弹窗；开关注册失败要回滚。"""
+
+    class _Msg:
+        def __init__(self):
+            self.errors = []
+
+        def showerror(self, *a, **kw):
+            self.errors.append(a)
+
+    class _Fake(snap_actions_mod._SnapshotActions):
+        """真继承：要测的正是 _register_snapshot_async / _revert_enabled 的协作。"""
+
+    def _fake(self):
+        fake = self._Fake()
+        fake.cfg = mb.default_config()
+        fake.cfg["enabled"] = False          # 从"关"开始，才测得出开启失败的回滚
+        fake.cfg["snapshot_tasks"] = [{"id": "aaaa1111", "name": "n",
+                                       "time": "22:00", "days": [],
+                                       "screens": [{"anchor": "a"}]}]
+        fake.msg = self._Msg()
+        fake.status_var = types.SimpleNamespace(set=lambda v: None)
+        fake.flags = []
+        fake.sch_panel = types.SimpleNamespace(
+            set_task_status=lambda t: None,
+            set_enabled_flag=lambda v: fake.flags.append(v))
+        fake.run_bg = lambda job, done, busy=False: done(job())
+        return fake
+
+    def test_startup_check_failure_never_pops_dialog(self):
+        fake = self._fake()
+        snap_actions_mod._SnapshotActions._finish_snapshot_autocheck(
+            fake, (False, "拒绝访问"))
+        self.assertEqual(fake.msg.errors, [], "开机自检失败不许弹模态框")
+
+    def test_startup_check_writes_event_log(self):
+        fake = self._fake()
+        snap_actions_mod._SnapshotActions._finish_snapshot_autocheck(
+            fake, (False, "拒绝访问"))
+        with open(mb.EVENTS_FILE, "r", encoding="utf-8") as f:
+            self.assertIn("快照任务自检失败", f.read())
+
+    def test_toggle_rolls_back_when_register_fails(self):
+        fake = self._fake()
+        with mock.patch.object(snap_actions_mod, "ensure_snapshot_tasks",
+                               return_value=(False, "拒绝访问")):
+            snap_actions_mod._SnapshotActions.toggle_snapshot_tasks(fake, True)
+        self.assertFalse(fake.cfg["enabled"], "注册失败必须回滚开关")
+        self.assertEqual(fake.flags[-1], False, "界面开关也要跟着回滚")
+        self.assertEqual(len(fake.msg.errors), 1)

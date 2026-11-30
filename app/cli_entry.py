@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """CLI 分流（P1-5，从 app/base.py 逐字搬出）。
 
-只处理 `--set/--list/--probe/--diag/--screen/--selftest/--ensure-schedule`
+只处理 `--set/--list/--probe/--diag/--screen/--selftest/--ensure-schedule/
+--ensure-snapshot-schedule/--apply-snapshot-schedule [id]`
 这些无界面命令；GUI 启动仍在 app/base.py。
 """
 
@@ -21,7 +22,6 @@ from hw.ccd import screen_verdict
 # 运行时再取全局名才能命中 mock（函数对象会被 import 时提前绑定）。
 _SIMPLE_COMMANDS = {
     "--apply-schedule": "cli_apply_schedule",
-    "--apply-snapshot-schedule": "cli_apply_snapshot_schedule",
     "--list": "cli_list",
     "--probe": "cli_probe",
     "--diag": "cli_diag",
@@ -80,6 +80,11 @@ def _run_cli(args):
         if len(args) < 2:
             return False
         _run_screen_cli(args[1])
+        return True
+    if cmd == "--apply-snapshot-schedule":
+        # 计划任务 action 会带任务 id（v2.05.1，一条快照一个任务）；
+        # 手动执行可以不带，退回按当前 HH:MM 匹配。
+        cli_apply_snapshot_schedule(args[1] if len(args) > 1 else None)
         return True
     handler = _SIMPLE_COMMANDS.get(cmd)
     if handler is None:

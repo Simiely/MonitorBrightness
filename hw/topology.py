@@ -442,6 +442,31 @@ def topology_inactive_rows(rows=None):
                     "vdd": bool(r.get("vdd"))})
     return out
 
+def topology_index_map(anchors):
+    """锚点 → 当前显示器下标（判据与 `topology_indices_for_anchors` 完全一致）。
+
+    那个函数返回的是 `sorted(out)`，只够回答"这批屏是几号"；要回答
+    "**这块**屏是几号"，必须用它自己的锚点取，不能拿两个序列按顺序 zip ——
+    两个顺序一旦不一致（重插/换口后常见），就会把 A 屏的亮度写到 B 屏上
+    （走查 P-33）。逐锚点对应是唯一安全的用法。
+    """
+    wanted = set(anchors or [])
+    if not wanted:
+        return {}
+    targets = enumerate_targets()
+    try:
+        by_dev = {_short_dev(t.get("dev")): t.get("index") for t in targets}
+    finally:
+        release_targets(targets)
+    out = {}
+    for r in ccd_probe_topology():
+        if r["anchor"] in wanted and not r["vdd"]:
+            i = by_dev.get(_short_dev(r.get("gdi")))
+            if i is not None and r["anchor"] not in out:
+                out[r["anchor"]] = i
+    return out
+
+
 def topology_indices_for_anchors(anchors):
     """把恢复出来的锚点映射回**当前**显示器下标（只认 ACTIVE source 的 GDI）。
 
