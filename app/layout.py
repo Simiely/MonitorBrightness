@@ -120,7 +120,11 @@ def _layout_snapshot_error(snap):
     """校验快照形状；返回 "" 表示可用。
 
     P0-3：`pathCount/modeCount` 来自本地 JSON，不能直接拿去分配 ctypes 数组。
-    先卡上限（32 paths / 256 modes）和 hex 字节数，畸形文件只报错、不分配。
+    先卡上限和 hex 字节数，畸形文件只报错、不分配。
+
+    ⚠️ 上限不能用 32：QDC_ALL_PATHS 在本机实测 233 条 path（3 块屏），
+    `save_default_layout()` 存的就是这 233 条；旧上限 32 会让“记住”永远
+    过不了“恢复”的快照校验（用户报“恢复总是报错”的直接原因）。
     """
     if not isinstance(snap, dict):
         return "默认布局快照格式不对"
@@ -129,7 +133,7 @@ def _layout_snapshot_error(snap):
         mc = int(snap.get("modeCount"))
     except (TypeError, ValueError):
         return "默认布局快照格式不对"
-    if not (1 <= pc <= 32 and 1 <= mc <= 256):
+    if not (1 <= pc <= 1024 and 1 <= mc <= 1024):
         return "默认布局快照与当前显示器结构不符"
     pb = snap.get("pathsHex")
     mb_ = snap.get("modesHex")
@@ -262,6 +266,10 @@ class _LayoutActions:
             return
         self.status_var.set("已记住 %d 块屏的位置和布局（%s）" % (len(layout), desc))
         self._flash_remember_btn("已记住 ✓")
+        self.msg.shownotice(
+            "布局已记住",
+            "已记录 %d 块屏的位置和完整布局。\n"
+            "「恢复双屏」会按这份记录整份写回。" % len(layout))
 
     def _flash_remember_btn(self, text, err=False):
         """在「记住」按钮上短暂显示结果（v2.01.25）。

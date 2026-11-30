@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """P1-8 拆分出的测试用例；由 tests/test_core.py 聚合运行。"""
+import ctypes
 
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
@@ -597,6 +598,17 @@ class DefaultLayoutTest(TempConfigCase):
                     "_ccd_apply", side_effect=AssertionError("不该 apply")):
             err = mb.restore_default_layout(snap=bad)
         self.assertIn("结构不符", err)
+
+    def test_233_paths_snapshot_is_valid(self):
+        """QDC_ALL_PATHS 本机 233 条 path；旧上限 32 会把“记住”的快照全拒掉。"""
+        pc, mc = 233, 6
+        snap = {
+            "pathCount": pc, "modeCount": mc,
+            "pathsHex": "00" * (pc * ctypes.sizeof(mb._CcdPathInfo)),
+            "modesHex": "00" * (mc * ctypes.sizeof(mb._CcdModeInfo)),
+            "targetAnchors": [],
+        }
+        self.assertEqual(app_layout_mod._layout_snapshot_error(snap), "")
 
     def test_huge_counts_do_not_allocate(self):
         """P0-3：畸形 count 必须在分配 ctypes 数组之前被拒。"""

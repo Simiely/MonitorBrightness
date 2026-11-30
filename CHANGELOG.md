@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+### 2026-11-30 · v2.04.2：修复「恢复双屏」总是报错
+
+- 根因：`save_default_layout()` 记录的是 `QDC_ALL_PATHS` 全量 path（本机 233 条），
+  但 `_layout_snapshot_error()` 的上限写死 32；「记住」能成功，「恢复」预检必然报
+  “默认布局快照与当前显示器结构不符”。
+- 上限放宽到 1024 paths / 1024 modes；仍保留形状与 hex 长度校验，防止畸形 JSON
+  直接分配 ctypes 数组。
+- 「记住当前显示器布局」成功后增加明确提示，不再只靠按钮短暂变字。
+- 用本机真实 `dist\default_layout.json`（233 paths）复验：形状检查为空、`SDC_VALIDATE`
+  预检通过。
+
 ### 2026-11-29 · v2.04.1：设置页显示真实配置目录
 
 - 设置 → 关于里的「配置位置」原来写死 `%APPDATA%\MonitorBrightness`，与实际便携化路径不符。

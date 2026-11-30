@@ -107,7 +107,7 @@ pyinstaller --onefile --windowed --name MonitorBrightness monitor_brightness.py
 
 ## 测试
 
-不碰硬件的回归测试（当前 **260 条全绿、覆盖率 66%**；配置原子写、坏配置备份、时间解析、
+不碰硬件的回归测试（当前 **261 条全绿、覆盖率 66%**；配置原子写、坏配置备份、时间解析、
 启动自检只检查不执行、任务参数拼装、「添加时间段」点击回归）：
 
 ```bash

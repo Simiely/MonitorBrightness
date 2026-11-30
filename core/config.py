@@ -20,7 +20,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.04.1"     # 设置页显示真实配置目录（不再写死 APPDATA）
+APP_VERSION = "2.04.2"     # 修复恢复双屏快照 233 paths 被 32 上限误拒
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
