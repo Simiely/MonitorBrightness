@@ -15,6 +15,7 @@ from hw.ccd import (
     _ccd_wait_state, ccd_probe_topology,
 )
 from hw.ccd_structs import _CCD_MODE_IDX_INVALID
+import hw.display_mode as display_mode
 from hw.ddc import get_brightness_many, set_brightness_many
 from hw.geometry import _ccd_layout_by_anchor
 from hw.topology import (
@@ -46,13 +47,14 @@ def capture_snapshot(name="当前布局"):
     if raw is None:
         return None, "读不到当前显示器拓扑"
     paths, modes, pc, mc, rows = raw
-    active = [r for r in rows
-              if r.get("active") and r.get("connected") and not r.get("vdd")]
+    active = [r for r in rows if r.get("active") and r.get("connected")]
     if not active:
-        return None, "当前没有活动的物理显示器"
+        return None, "当前没有活动的显示器"
     anchors = list(dict.fromkeys(r["anchor"] for r in active))
     layout = _ccd_layout_by_anchor(rows, paths, modes)
-    bright = _brightness_for(anchors)
+    # 虚拟屏没有 DDC，别去读它的亮度（读了只会得到 None，再被当成 0）
+    phys = [a for a in anchors if not _row_vdd(active, a)]
+    bright = _brightness_for(phys)
     prim = next((a for a in anchors if any(
         r["anchor"] == a and r.get("primary") for r in active)), anchors[0])
     pw = layout.get(prim, (0, 0, 1920, 1080))
@@ -67,28 +69,62 @@ def capture_snapshot(name="当前布局"):
                      else "bottom")
         # 读不到亮度（DDC 无响应 / KVM 切走）时记 50 这个中性值，**绝不能记 0**：
         # 到点执行会把这块屏真的写到 0 亮度，用户看到的是"屏幕瞎了"（走查 P-31）。
-        lvl = bright.get(a)
+        row = next((r for r in active if r["anchor"] == a), {})
+        vdd = bool(row.get("vdd"))
+        dev = row.get("gdi") or ""
+        hz = 0
+        if vdd:
+            # 虚拟屏的尺寸由驱动声明：优先用当前模式，读不到就用它枚举出的最大档
+            cur = display_mode.current_mode(dev)
+            if cur:
+                hz = cur[2]
+                if not w or not h:
+                    w, h = cur[0], cur[1]
+            elif not w or not h:
+                modes = display_mode.list_modes(dev)
+                if modes:
+                    w, h, hz = modes[-1]
+        lvl = None if vdd else bright.get(a)
         screens.append({
             "anchor": a, "label": next(
                 (r.get("friendly") or r.get("gdi") or a for r in active
                  if r["anchor"] == a), a),
+            "dev": dev, "vdd": vdd, "hz": int(hz or 0),
             "active": True, "level": 50 if lvl is None else int(lvl),
             "primary": a == prim, "side": side, "align": align,
             "w": int(w), "h": int(h),
         })
-    # 断开但仍在的物理屏也列出来，用户可以在快照里把它设为点亮
+    # 断开但连着的屏也列出来（含虚拟屏）：VDD 的典型形态就是"连着、断开"，
+    # 用户要能在快照里把它点亮并选分辨率。
     for r in rows:
         a = r.get("anchor")
-        if not a or r.get("vdd") or not r.get("connected") or r.get("active"):
+        if not a or not r.get("connected") or r.get("active"):
             continue
         if any(s["anchor"] == a for s in screens):
             continue
-        screens.append({"anchor": a,
+        vdd = bool(r.get("vdd"))
+        dev = r.get("gdi") or ""
+        w = h = 0
+        hz = 0
+        if vdd:
+            cur = display_mode.current_mode(dev)
+            if cur:
+                w, h, hz = cur
+            else:
+                modes = display_mode.list_modes(dev)
+                if modes:
+                    w, h, hz = modes[-1]
+        screens.append({"anchor": a, "dev": dev, "vdd": vdd, "hz": int(hz or 0),
                         "label": r.get("friendly") or r.get("gdi") or a,
-                        "active": False, "level": 50, "primary": False,
-                        "side": "right", "align": "top", "w": 0, "h": 0})
+                        "active": False, "level": 0, "primary": False,
+                        "side": "right", "align": "top",
+                        "w": int(w), "h": int(h)})
     return {"name": name, "time": "22:00", "days": [],
             "screens": screens}, None
+
+
+def _row_vdd(rows, anchor):
+    return any(r.get("anchor") == anchor and r.get("vdd") for r in rows)
 
 
 def _primary(screens):
@@ -155,6 +191,34 @@ def _apply_positions(positions):
     return ""
 
 
+def _apply_modes(screens):
+    """把快照里选的分辨率/刷新率写到虚拟屏上；物理屏不动（保持用户原设置）。
+
+    先比对当前模式，一致就跳过——避免每次执行都触发一次无意义的模式切换闪屏。
+    """
+    errs = []
+    rows = ccd_probe_topology()
+    by_anchor = {r.get("anchor"): r for r in rows}
+    for s in screens:
+        if not s.get("vdd"):
+            continue
+        w, h = int(s.get("w") or 0), int(s.get("h") or 0)
+        if w <= 0 or h <= 0:
+            continue
+        dev = (by_anchor.get(s["anchor"]) or {}).get("gdi") or s.get("dev") or ""
+        hz = int(s.get("hz") or 0)
+        cur = display_mode.current_mode(dev)
+        if cur and cur[0] == w and cur[1] == h and (not hz or cur[2] == hz):
+            continue
+        ok, err = display_mode.set_mode(dev, w, h, hz)
+        if ok:
+            dlog("snapshot.mode", anchor=s["anchor"], w=w, h=h, hz=hz)
+        else:
+            errs.append((-1, "%s 分辨率未写入：%s"
+                         % (s.get("label") or s["anchor"], err)))
+    return errs
+
+
 def apply_snapshot_task(task, cfg):
     """执行快照任务；返回 (ok, errs)。"""
     screens = [s for s in task.get("screens", []) if s.get("anchor")]
@@ -166,22 +230,27 @@ def apply_snapshot_task(task, cfg):
     positions = layout_positions(task)
     wanted = [s["anchor"] for s in active]
     rows = ccd_probe_topology()
+    # v2.05.2：虚拟屏也算"当前在桌上"的一员，否则快照里没有它时摘不掉
     current = {r["anchor"] for r in rows
-               if r.get("active") and r.get("connected") and not r.get("vdd")}
+               if r.get("active") and r.get("connected")}
     extra = sorted(current - set(wanted))
     errs = []
     if extra:
-        idxs = topology_indices_for_anchors(extra)
-        _ok, e = topology_off(idxs, cfg)
+        idxs = topology_indices_for_anchors(extra, allow_vdd=True)
+        _ok, e = topology_off(idxs, cfg, allow_vdd=True)
         errs.extend(e)
     cfg2 = dict(cfg)
     cfg2["monitor_positions"] = {a: list(v) for a, v in positions.items()}
-    _ok, e, _restored = topology_on(wanted, cfg2)
+    _ok, e, _restored = topology_on(wanted, cfg2, allow_vdd=True)
     errs.extend(e)
+    # 分辨率/刷新率必须在接回之后写：没上桌面的屏没有可写的模式
+    errs.extend(_apply_modes(active))
     perr = _apply_positions(positions)
     if perr:
         errs.append((-1, perr))
     for s in active:
+        if s.get("vdd"):
+            continue                       # 虚拟屏没有 DDC 背光，跳过
         idxs = topology_indices_for_anchors([s["anchor"]])
         if not idxs:
             errs.append((-1, "%s 未接回，亮度未写" % s.get("label", s["anchor"])))

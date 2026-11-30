@@ -29,7 +29,8 @@ from hw.geometry import (
     _ccd_preferred_size, _fold_raw_rows,
 )
 
-def topology_plan_off(indices, rows, primary_gdis=None, dev_to_index=None, heir=None):
+def topology_plan_off(indices, rows, primary_gdis=None, dev_to_index=None, heir=None,
+                      allow_vdd=False):
     """纯函数：算出把这些屏从拓扑里摘掉要动哪些 path，**必要时交接主屏**。
 
     Windows 没有"设置主显示器"的 API —— 主屏就是桌面原点 (0,0) 所在的那块屏，
@@ -43,7 +44,8 @@ def topology_plan_off(indices, rows, primary_gdis=None, dev_to_index=None, heir=
       | 接班屏移到 (0,0) + 摘掉原主屏 | 0 |
       | VDD 当主屏 + 物理屏全摘（串流形态） | 0 |
 
-    护栏：VDD 永不作**断开目标**；断开后桌面必须还剩至少一块屏（否则黑屏）。
+    护栏：VDD 默认不作**断开目标**（`allow_vdd=True` 只给快照任务：用户显式把
+    虚拟屏从快照里去掉时才摘）；断开后桌面必须还剩至少一块屏（否则黑屏）。
 
     返回 (plan, errs, noop)，plan =
       {"off": [锚点...],                 # 要摘掉的（可能包含当前主屏）
@@ -59,7 +61,7 @@ def topology_plan_off(indices, rows, primary_gdis=None, dev_to_index=None, heir=
                         if i in idx} if idx else None
     selected = []
     for r in rows:
-        if r.get("vdd") or not r.get("anchor"):
+        if (r.get("vdd") and not allow_vdd) or not r.get("anchor"):
             continue
         if wanted_names is not None:
             # 只认 ACTIVE 的 source：aliases 里两块屏会互相混进 DISPLAYn，
@@ -300,13 +302,13 @@ def _topo_off_detach(paths, raw_rows, anchors):
         p.targetInfo.statusFlags = 0
 
 def _topo_off_apply_and_verify(u32, paths, cur_modes, pc, cur_mc, anchors,
-                               heir_anchor, snap):
+                               heir_anchor, snap, allow_vdd=False):
     """提交拓扑 → 回读验证；任一项不过就按快照回滚一次。返回 (成功?, errs)。"""
     rc = _ccd_apply(u32, paths, cur_modes, pc, cur_mc)
     if rc != 0:
         dlog("topo.off.fail", stage="apply", rc=rc)
         return False, [(-1, "SetDisplayConfig 失败 rc=%d（拓扑未改动）" % rc)]
-    ok_off = _ccd_wait_state(anchors, False)
+    ok_off = _ccd_wait_state(anchors, False, allow_vdd=allow_vdd)
     ok_heir = (not heir_anchor) or _ccd_wait_state([heir_anchor], True, allow_vdd=True)
     if ok_off and ok_heir:
         return True, []
@@ -335,7 +337,7 @@ def _topo_off_report_and_follow(raw_rows, anchors, dev_to_index, indices,
              shift=list(shift), dropped=len(anchors))
     return done or list(normalize_indices(indices))
 
-def topology_off(indices, cfg=None, heir=None):
+def topology_off(indices, cfg=None, heir=None, allow_vdd=False):
     """拓扑断开：先快照，再提交，再回读；失败自动回滚一次（D2/D4/D6）。
 
     如果这次要摘的屏里包含**当前主屏**，会先把主屏角色交接给 `heir`
@@ -369,7 +371,8 @@ def topology_off(indices, cfg=None, heir=None):
     dev_to_index = {t.get("dev"): t.get("index") for t in targets}
     release_targets(targets)
     plan, errs, noop = topology_plan_off(
-        indices, _fold_raw_rows(raw_rows), primary, dev_to_index, heir)
+        indices, _fold_raw_rows(raw_rows), primary, dev_to_index, heir,
+        allow_vdd=allow_vdd)
     dlog("topo.off.plan", plan=plan, errs=errs, noop=noop, primary=primary)
     if errs:
         return [], [(-1, e) for e in errs]
@@ -412,7 +415,8 @@ def topology_off(indices, cfg=None, heir=None):
     _topo_off_detach(paths, raw_rows, anchors)
 
     ok, v_errs = _topo_off_apply_and_verify(
-        u32, paths, cur_modes, pc, cur_mc, anchors, heir_anchor, snap)
+        u32, paths, cur_modes, pc, cur_mc, anchors, heir_anchor, snap,
+        allow_vdd=allow_vdd)
     if not ok:
         return [], v_errs
     return _topo_off_report_and_follow(raw_rows, anchors, dev_to_index, indices,
@@ -442,7 +446,7 @@ def topology_inactive_rows(rows=None):
                     "vdd": bool(r.get("vdd"))})
     return out
 
-def topology_index_map(anchors):
+def topology_index_map(anchors, allow_vdd=False):
     """锚点 → 当前显示器下标（判据与 `topology_indices_for_anchors` 完全一致）。
 
     那个函数返回的是 `sorted(out)`，只够回答"这批屏是几号"；要回答
@@ -460,14 +464,14 @@ def topology_index_map(anchors):
         release_targets(targets)
     out = {}
     for r in ccd_probe_topology():
-        if r["anchor"] in wanted and not r["vdd"]:
+        if r["anchor"] in wanted and (allow_vdd or not r["vdd"]):
             i = by_dev.get(_short_dev(r.get("gdi")))
             if i is not None and r["anchor"] not in out:
                 out[r["anchor"]] = i
     return out
 
 
-def topology_indices_for_anchors(anchors):
+def topology_indices_for_anchors(anchors, allow_vdd=False):
     """把恢复出来的锚点映射回**当前**显示器下标（只认 ACTIVE source 的 GDI）。
 
     不能走 resolve_monitors()：它的 aliases 会把同一块屏的 4 个 DISPLAYn 混在一起，
@@ -483,7 +487,7 @@ def topology_indices_for_anchors(anchors):
         release_targets(targets)
     out = []
     for r in ccd_probe_topology():
-        if r["anchor"] in wanted and not r["vdd"]:
+        if r["anchor"] in wanted and (allow_vdd or not r["vdd"]):
             i = by_dev.get(_short_dev(r.get("gdi")))
             if i is not None and i not in out:
                 out.append(i)
@@ -508,7 +512,7 @@ def _ccd_query_raw_rows():
     raw = _ccd_query_raw()
     return list(raw[4]) if raw else []
 
-def topology_on(anchors, cfg=None):
+def topology_on(anchors, cfg=None, allow_vdd=False):
     """拓扑接回：把 anchors 里的屏加回**当前**拓扑（声明式，无历史快照）。
 
     步骤：现读拓扑 → 现算要动哪几条 path / 哪个 mode → 提交 → 有界回读。
@@ -553,7 +557,8 @@ def topology_on(anchors, cfg=None):
             return [], [(-1, last_err)], []
         paths, modes, pc, mc, raw_rows = raw
         plan, errs, noop = topology_plan_on(anchors, raw_rows,
-                                            _ccd_mode_entries(modes, mc))
+                                            _ccd_mode_entries(modes, mc),
+                                            allow_vdd=allow_vdd)
         dlog("topo.on.plan", tier=mode, pc=pc, mc=mc, plan=plan,
              errs=errs, noop=noop)
         if errs:
@@ -573,7 +578,7 @@ def topology_on(anchors, cfg=None):
         restored = _ccd_apply_plan_on(paths, plan)
         rc = _ccd_apply(u32, paths, cur_modes, pc, cur_mc)
         if rc == 0:
-            if not _ccd_wait_state(restored, True):
+            if not _ccd_wait_state(restored, True, allow_vdd=allow_vdd):
                 dlog("topo.on.fail", tier=mode, stage="verify", restored=restored)
                 return [], [(-1, "接回后 2 秒内回读未确认 ACTIVE；亮度未写")], []
             dlog("topo.on.done", tier=mode, restored=restored, mc=cur_mc)

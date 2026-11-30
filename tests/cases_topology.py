@@ -837,3 +837,28 @@ class TopologyPlanOnTest(unittest.TestCase):
         cfg["monitor_anchors"] = []
         got = mb.topology_wanted_anchors(cfg, rows=self.ROWS)
         self.assertEqual(got, ["A2"])        # 只取 disconnected 的非 VDD 物理屏
+
+
+class TopologyVddTargetTest(unittest.TestCase):
+    """v2.05.2：虚拟屏能否作为断开目标，必须显式允许（快照专用）。"""
+
+    ROWS = [
+        {"anchor": "P", "vdd": False, "active": True, "connected": True,
+         "gdi": "\\\\.\\DISPLAY1", "index": 0},
+        {"anchor": "V", "vdd": True, "active": True, "connected": True,
+         "gdi": "\\\\.\\DISPLAY92", "index": 2},
+    ]
+    DEV = {"DISPLAY1": 0, "DISPLAY92": 2}
+
+    def test_vdd_is_not_off_target_by_default(self):
+        plan, errs, noop = mb.topology_plan_off([2], self.ROWS, None, self.DEV)
+        self.assertEqual(plan["off"], [])
+        self.assertTrue(errs, "默认路径不许把虚拟屏当断开目标")
+        self.assertIn("VDD", errs[0])
+
+    def test_vdd_can_be_off_target_when_allowed(self):
+        plan, errs, noop = mb.topology_plan_off([2], self.ROWS, None, self.DEV,
+                                                allow_vdd=True)
+        self.assertEqual(errs, [])
+        self.assertFalse(noop)
+        self.assertEqual(plan["off"], ["V"])

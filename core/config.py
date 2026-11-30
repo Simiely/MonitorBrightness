@@ -21,7 +21,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.05.1"     # 一条快照一个计划任务；开关回滚；自检不弹窗
+APP_VERSION = "2.05.2"     # 虚拟屏入快照：可设分辨率/刷新率/主屏
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
@@ -78,7 +78,7 @@ SETTINGS = (
     {"key": "window_follow", "kind": "flag", "default": True},
 )
 SETTING_BY_KEY = {s["key"]: s for s in SETTINGS}
-CONFIG_VERSION = 9
+CONFIG_VERSION = 10
 
 
 def coerce_setting(key, value):
@@ -278,6 +278,39 @@ def _snap_task_id(value):
     return uuid.uuid4().hex[:8]
 
 
+def _coerce_snapshot_screen(s):
+    """单块屏的字段规整；不是 dict、或没有锚点 → 丢弃（返回 None）。"""
+    if not isinstance(s, dict):
+        return None
+    anchor = str(s.get("anchor") or "").strip()
+    if not anchor:
+        return None
+    try:
+        lv = max(0, min(100, int(float(s.get("level", 50)))))
+    except Exception:
+        lv = 50
+    try:
+        hz = max(0, min(240, int(float(s.get("hz") or 0))))
+    except Exception:
+        hz = 0
+    side = str(s.get("side") or "right").lower()
+    align = str(s.get("align") or "top").lower()
+    return {
+        "anchor": anchor,
+        "label": str(s.get("label") or "")[:80],
+        "dev": str(s.get("dev") or "")[:64],
+        "vdd": bool(s.get("vdd")),
+        "hz": hz,
+        "active": bool(s.get("active", True)),
+        "level": lv,
+        "primary": bool(s.get("primary")),
+        "side": side if side in ("left", "right") else "right",
+        "align": align if align in ("top", "bottom") else "top",
+        "w": max(0, int(s.get("w") or 0)),
+        "h": max(0, int(s.get("h") or 0)),
+    }
+
+
 def _coerce_snapshot_tasks(value):
     """快照任务：校验到界面能安全使用的形状；坏项丢弃，不毁整份配置。"""
     if not isinstance(value, (list, tuple)):
@@ -296,28 +329,9 @@ def _coerce_snapshot_tasks(value):
         seen_ids.add(tid)
         screens = []
         for s in (item.get("screens") or [])[:32]:
-            if not isinstance(s, dict):
-                continue
-            anchor = str(s.get("anchor") or "").strip()
-            if not anchor:
-                continue
-            try:
-                lv = max(0, min(100, int(float(s.get("level", 50)))))
-            except Exception:
-                lv = 50
-            side = str(s.get("side") or "right").lower()
-            align = str(s.get("align") or "top").lower()
-            screens.append({
-                "anchor": anchor,
-                "label": str(s.get("label") or "")[:80],
-                "active": bool(s.get("active", True)),
-                "level": lv,
-                "primary": bool(s.get("primary")),
-                "side": side if side in ("left", "right") else "right",
-                "align": align if align in ("top", "bottom") else "top",
-                "w": max(0, int(s.get("w") or 0)),
-                "h": max(0, int(s.get("h") or 0)),
-            })
+            got = _coerce_snapshot_screen(s)
+            if got is not None:
+                screens.append(got)
         if not screens:
             continue
         # 主屏最多一块；没选就把第一块设为主屏

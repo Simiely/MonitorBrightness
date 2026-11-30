@@ -847,3 +847,78 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         self.assertFalse(fake.cfg["enabled"], "注册失败必须回滚开关")
         self.assertEqual(fake.flags[-1], False, "界面开关也要跟着回滚")
         self.assertEqual(len(fake.msg.errors), 1)
+
+
+class SnapshotVirtualScreenTest(TempConfigCase):
+    """v2.05.2：虚拟屏进快照 —— 不写亮度、可选分辨率/刷新率。"""
+
+    ROWS = [
+        {"anchor": "P", "active": True, "connected": True, "vdd": False,
+         "friendly": "R27qe", "gdi": "\\\\.\\DISPLAY1", "primary": True},
+        {"anchor": "V", "active": False, "connected": True, "vdd": True,
+         "friendly": "VDD by MTT", "gdi": "\\\\.\\DISPLAY92"},
+    ]
+
+    def test_capture_lists_inactive_vdd(self):
+        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "_ccd_query_raw",
+                                  return_value=([], [], 0, 0, self.ROWS)), \
+                mock.patch.object(snapshots, "_ccd_layout_by_anchor",
+                                  return_value={"P": (0, 0, 2560, 1440)}), \
+                mock.patch.object(snapshots, "topology_index_map",
+                                  return_value={"P": 0}), \
+                mock.patch.object(snapshots, "get_brightness_many",
+                                  return_value=({0: 70}, [])), \
+                mock.patch.object(snapshots.display_mode, "current_mode",
+                                  return_value=None), \
+                mock.patch.object(snapshots.display_mode, "list_modes",
+                                  return_value=[(1920, 1080, 60), (3840, 2160, 60)]):
+            task, err = snapshots.capture_snapshot()
+        self.assertIsNone(err)
+        by_anchor = {s["anchor"]: s for s in task["screens"]}
+        self.assertIn("V", by_anchor, "断开但连着的虚拟屏必须出现在快照里")
+        v = by_anchor["V"]
+        self.assertTrue(v["vdd"])
+        self.assertFalse(v["active"])
+        self.assertEqual(v["level"], 0, "虚拟屏没有 DDC 亮度，不该给 50 或 0 的假值")
+        self.assertEqual((v["w"], v["h"], v["hz"]), (3840, 2160, 60))
+        self.assertEqual(by_anchor["P"]["level"], 70)
+
+    def test_apply_skips_vdd_brightness_and_writes_mode(self):
+        task = {"name": "t", "time": "22:00", "days": [], "screens": [
+            {"anchor": "P", "active": True, "primary": True, "vdd": False,
+             "level": 60, "dev": "\\\\.\\DISPLAY1", "w": 2560, "h": 1440, "hz": 0},
+            {"anchor": "V", "active": True, "primary": False, "vdd": True,
+             "level": 0, "dev": "\\\\.\\DISPLAY92", "w": 1920, "h": 1080, "hz": 60},
+        ]}
+        bright, modes = [], []
+        rows = [dict(r) for r in self.ROWS]
+        rows[1]["active"] = True
+        with mock.patch.object(snapshots, "ccd_probe_topology", return_value=rows), \
+                mock.patch.object(snapshots, "topology_off", return_value=([], [])), \
+                mock.patch.object(snapshots, "topology_on",
+                                  return_value=([0], [], ["P"])), \
+                mock.patch.object(snapshots, "topology_indices_for_anchors",
+                                  return_value=[0]), \
+                mock.patch.object(snapshots, "_apply_positions", return_value=""), \
+                mock.patch.object(snapshots, "set_brightness_many",
+                                  side_effect=lambda idxs, lv: bright.append((idxs, lv)) or ([], [])), \
+                mock.patch.object(snapshots.display_mode, "current_mode",
+                                  return_value=(1280, 720, 60)), \
+                mock.patch.object(snapshots.display_mode, "set_mode",
+                                  side_effect=lambda *a: modes.append(a) or (True, "")):
+            _ok, errs = snapshots.apply_snapshot_task(task, mb.default_config())
+        self.assertEqual(errs, [])
+        self.assertEqual(modes, [("\\\\.\\DISPLAY92", 1920, 1080, 60)],
+                         "虚拟屏要按快照写入分辨率/刷新率")
+        self.assertEqual(bright, [([0], 60)], "只给物理屏写亮度，虚拟屏必须跳过")
+
+    def test_coercion_keeps_vdd_fields_and_clamps_hz(self):
+        tasks = _coerce_snapshot_tasks([{"time": "22:00", "screens": [
+            {"anchor": "V", "vdd": True, "dev": "\\\\.\\DISPLAY92",
+             "hz": 999, "w": 2732, "h": 2048}]}])
+        s = tasks[0]["screens"][0]
+        self.assertTrue(s["vdd"])
+        self.assertEqual(s["hz"], 240)
+        self.assertEqual(s["dev"], "\\\\.\\DISPLAY92")
+        self.assertEqual((s["w"], s["h"]), (2732, 2048))

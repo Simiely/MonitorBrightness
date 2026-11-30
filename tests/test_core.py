@@ -44,6 +44,7 @@ from tests.cases_screen import (  # noqa: F401
     SnapshotTaskTest,
     SnapshotIdentityTest,
     SnapshotRegisterCallbackTest,
+    SnapshotVirtualScreenTest,
 )
 
 from tests.cases_ui import (  # noqa: F401
@@ -65,6 +66,7 @@ from tests.cases_topology import (  # noqa: F401
     TopologyPositionTest,
     TopologyScheduleTest,
     TopologyPlanOnTest,
+    TopologyVddTargetTest,
 )
 
 from tests.cases_regression import (  # noqa: F401

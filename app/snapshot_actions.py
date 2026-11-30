@@ -28,10 +28,16 @@ class _SnapshotActions:
         self._open_snapshot_editor(dict(tasks[index]), index)
 
     def _open_snapshot_editor(self, task, index):
-        from ui.sheets import SnapshotEditor
+        # 虚拟屏的分辨率清单由 hw 层枚举、这里注入（ui 层不许 import hw）。
+        # 拿不到（设备名缺失/驱动不报模式）就传空表，编辑器会显示"无可用模式"。
+        from hw.display_mode import list_modes
+        from ui.snapshot_editor import SnapshotEditor
+        modes = {s["anchor"]: list_modes(s.get("dev"))
+                 for s in (task.get("screens") or [])
+                 if s.get("anchor") and s.get("vdd") and s.get("dev")}
         self._editor = SnapshotEditor(
             self, task,
-            lambda t, i=index: self.save_snapshot_task(t, i))
+            lambda t, i=index: self.save_snapshot_task(t, i), modes)
 
     def save_snapshot_task(self, task, index=None):
         tasks = self._snapshot_list()

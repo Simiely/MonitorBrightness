@@ -28,8 +28,8 @@
 | C-17 | 托盘 | `app/settings.py` | 悬停摘要读 `snapshot_tasks`；菜单开关写 `enabled` |
 | C-18 | 开机自启 | `app/settings.py:apply_autostart` | 计划任务/注册表路径 |
 | C-19 | 诊断日志/导出 | `core/logging.py`、`app/diag.py` | `--diag` / `--diag-log` / `--diag-export` |
-| C-20 | 抓取当前为新快照 | `snapshots.py:capture_snapshot`、`ui/snapshot_panel.py:add_btn` | 只抓物理屏；断开屏补 `active=false` |
-| C-21 | 快照任务执行 | `snapshots.py:apply_snapshot_task` | 顺序：关多余 → 接回目标 → 写位置 → 写亮度 |
+| C-20 | 抓取当前为新快照 | `snapshots.py:capture_snapshot`、`ui/snapshot_panel.py:add_btn` | 物理屏 + 虚拟屏（连着即列出，断开时补 `active=false`） |
+| C-21 | 快照任务执行 | `snapshots.py:apply_snapshot_task` | 顺序：关多余 → 接回目标 → 写分辨率 → 写位置 → 写亮度（虚拟屏跳过亮度） |
 | C-22 | 相对布局计算 | `snapshots.py:layout_positions` | 主屏 `(0,0)`；同侧多屏沿边缘累加，不重叠 |
 | C-23 | 位置写回 CCD | `snapshots.py:_apply_positions` | 按 `modeInfoIdx` 高 16 位取 source mode |
 | C-24 | 快照编辑器 | `ui/sheets.py:SnapshotEditor` | 时间必须 `HH:MM`；至少一块点亮；主屏最多一块 |
@@ -38,6 +38,7 @@
 | C-27 | 启动自检 | `app/base.py:218` → `app/snapshot_actions.py:_start_snapshot_auto_checks` | 无任务/未启用 → 全部注销；有任务 → 强制重建 |
 | C-28 | 到点分发 | `snapshots.py:apply_due_snapshot`、`cli.py:cli_apply_snapshot_schedule` | 优先按 action 里的 id 认领；无 id 才退回「HH:MM + 星期」 |
 | C-29 | 旧档位定时（兼容） | `schedule.py:apply_schedule`、`cli.py:cli_apply_schedule` | 界面已不用；`enabled` 与快照共用 |
+| C-30 | 虚拟屏分辨率/刷新率 | `hw/display_mode.py`、`ui/snapshot_editor.py` | 模式表来自 `EnumDisplaySettings`；写回用 `ChangeDisplaySettingsEx`，必须已接回桌面 |
 
 ## 明确不适用
 
