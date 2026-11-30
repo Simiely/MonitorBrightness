@@ -3,6 +3,7 @@
 
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 import snapshot_schedule as snap_mod
+import app.snapshot_actions as snap_actions
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
     TempConfigCase, app_base_mod, app_cli_entry_mod, datetime, html, mb,
@@ -755,11 +756,80 @@ class SnapshotStatusGlueTest(unittest.TestCase):
         _SnapshotActions._finish_task_status(
             fake, {"aa": {"state": "Ready", "result": 0,
                           "last_run": "2026-11-30 21:00",
-                          "next_run": "2026-12-01 21:00"}})
+                          "next_run": "2026-12-01 21:00"}}, allow_reconcile=False)
         texts = calls[-1]
         self.assertIn("成功", texts["aa"])
         self.assertIn("没有这条任务", texts["bb"])     # 配置里有、Windows 里没有
         self.assertFalse(fake._task_status_busy)
 
-        _SnapshotActions._finish_task_status(fake, None)   # 查询失败
+        _SnapshotActions._finish_task_status(fake, None, allow_reconcile=False)
         self.assertIsNone(calls[-1])
+
+
+class SnapshotAutoReconcileTest(unittest.TestCase):
+    """v2.07.1：刷新即对账 —— 但只在真的不一致时才写系统。
+
+    每次刷新都全量重建会让 5 条计划 + 对账任务各跑一次 Set-ScheduledTask，
+    既慢又可能撞上正在运行的那条；所以先比对，一致就一个写操作都不做。
+    """
+
+    def _fake(self, cfg, calls, checked=True):
+        fake = types.SimpleNamespace(
+            cfg=cfg,
+            _schedules=lambda: list(cfg.get("snapshot_schedules") or []),
+            status_var=types.SimpleNamespace(set=lambda t: calls.append(t)),
+            run_bg=lambda job, cb: calls.append("bg"),
+            _snapshot_checked=checked,
+            _finish_auto_reconcile=lambda r: calls.append("done"))
+        # 把被测方法挂上去：_maybe_reconcile 内部会调 self._reconcile_gap
+        fake._reconcile_gap = lambda m: snap_actions._SnapshotActions._reconcile_gap(
+            fake, m)
+        return fake
+
+    def test_gap_aligned_is_empty(self):
+        cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
+        fake = self._fake(cfg, [])
+        self.assertEqual(
+            snap_actions._SnapshotActions._reconcile_gap(fake, {"aa": {}}),
+            (set(), set()))
+
+    def test_gap_missing_and_orphan(self):
+        cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}, {"id": "bb"}]}
+        fake = self._fake(cfg, [])
+        missing, orphans = snap_actions._SnapshotActions._reconcile_gap(
+            fake, {"bb": {}, "cc": {}})
+        self.assertEqual(missing, {"aa"})
+        self.assertEqual(orphans, {"cc"})
+
+    def test_gap_disabled_means_all_orphans(self):
+        cfg = {"enabled": False, "snapshot_schedules": [{"id": "aa"}]}
+        fake = self._fake(cfg, [])
+        self.assertEqual(
+            snap_actions._SnapshotActions._reconcile_gap(fake, {"aa": {}}),
+            (set(), {"aa"}))
+
+    def test_no_write_when_aligned(self):
+        cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
+        calls = []
+        fake = self._fake(cfg, calls)
+        snap_actions._SnapshotActions._maybe_reconcile(fake, {"aa": {}})
+        self.assertEqual(calls, [])          # 一致就什么都不做
+
+    def test_write_once_on_drift(self):
+        cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
+        calls = []
+        fake = self._fake(cfg, calls)
+        snap_actions._SnapshotActions._maybe_reconcile(fake, {})   # 缺 aa
+        self.assertEqual(calls.count("bg"), 1)
+        self.assertIn("正在自动对齐", calls[0])
+        # 正在进行时不重复触发
+        snap_actions._SnapshotActions._maybe_reconcile(fake, {})
+        self.assertEqual(calls.count("bg"), 1)
+
+    def test_skips_before_startup_check(self):
+        """启动自检还没跑之前不对账：两路同时 Set 同一批任务纯属浪费。"""
+        cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
+        calls = []
+        fake = self._fake(cfg, calls, checked=False)
+        snap_actions._SnapshotActions._maybe_reconcile(fake, {})      # 缺 aa 也不动
+        self.assertEqual(calls, [])

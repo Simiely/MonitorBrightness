@@ -260,12 +260,16 @@ class _SnapshotActions:
         _write_event_log("计划任务已更新：%s" % task_status_text(self.cfg))
         self.refresh_task_status()
 
-    def refresh_task_status(self):
+    def refresh_task_status(self, allow_reconcile=True):
         """后台读每条计划的真实状态（谁的 LastRunTime/结果码/下次时间）。
 
         只读查询，2~3 秒，不占界面；`busy=False` 免得每次刷新把按钮全灰一遍。
         查询失败（权限/服务异常）时传 None 给面板，界面显示"读取失败"而不是
         假装"系统里没有任务"。
+
+        v2.07.1：顺手对账（`allow_reconcile`）。查到状态后如果发现"配置里有、
+        系统里没有"或"系统里多出来"，才真正重写任务一次；两者一致就什么都不做 ——
+        每次刷新都全量重建既慢，又可能撞上正在运行的那条任务。
         """
         if getattr(self, "_task_status_busy", False):
             return
@@ -274,9 +278,10 @@ class _SnapshotActions:
             self.sch_panel.set_plan_status_loading()
         except Exception:
             pass
-        self.run_bg(query_task_status_map, self._finish_task_status)
+        self.run_bg(query_task_status_map,
+                    lambda r: self._finish_task_status(r, allow_reconcile))
 
-    def _finish_task_status(self, result):
+    def _finish_task_status(self, result, allow_reconcile=True):
         self._task_status_busy = False
         if result is None or isinstance(result, Exception):
             try:
@@ -294,6 +299,60 @@ class _SnapshotActions:
             self.sch_panel.set_plan_status(texts)
         except Exception:
             pass
+        if allow_reconcile:
+            self._maybe_reconcile(result)
+
+    def _reconcile_gap(self, status_map):
+        """配置期望的任务 id 集合 vs 系统里真实存在的集合。
+
+        返回 (缺失, 多余)；两者都空 = 已对齐，不需要动系统。
+        未启用时期望为空集 —— 此时系统里任何 Snapshot 任务都算"多余"。
+        """
+        actual = set(status_map or {})
+        if not self.cfg.get("enabled"):
+            return set(), actual
+        expected = {s.get("id") for s in self._schedules() if s.get("id")}
+        return expected - actual, actual - expected
+
+    def _maybe_reconcile(self, status_map):
+        """刷新即对账：只在发现差异时写一次系统（v2.07.1）。"""
+        if getattr(self, "_reconcile_busy", False):
+            return
+        # 启动自检（`_start_snapshot_auto_checks`）本来就会全量对齐；它还没跑之前
+        # 这里不要动，否则两路会同时对同一批任务做 Set，出现无谓的并发写入。
+        if not getattr(self, "_snapshot_checked", False):
+            return
+        missing, orphans = self._reconcile_gap(status_map)
+        if not missing and not orphans:
+            return                       # 已对齐：一个写操作都不做
+        self._reconcile_busy = True
+        bits = []
+        if missing:
+            bits.append("缺 %d 条" % len(missing))
+        if orphans:
+            bits.append("多 %d 条" % len(orphans))
+        self.status_var.set("计划任务与配置不一致（%s），正在自动对齐…"
+                            % "，".join(bits))
+        self.run_bg(lambda: ensure_snapshot_tasks(self.cfg),
+                    self._finish_auto_reconcile)
+
+    def _finish_auto_reconcile(self, result):
+        self._reconcile_busy = False
+        if isinstance(result, Exception):
+            detail = "%s: %s" % (type(result).__name__, result)
+            self.status_var.set("自动对齐失败：%s" % detail)
+            _write_event_log("计划任务自动对齐失败：%s" % detail)
+            return
+        ok, out = result
+        if not ok:
+            detail = (out or "").strip()[-160:] or "未知原因"
+            self.status_var.set("自动对齐失败：%s" % detail)
+            _write_event_log("计划任务自动对齐失败：%s" % detail)
+            return
+        _write_event_log("计划任务已自动对齐：%s" % task_status_text(self.cfg))
+        self.status_var.set("计划任务已自动对齐")
+        # 再读一次状态给界面看；这次不再触发对账，避免来回循环
+        self.refresh_task_status(allow_reconcile=False)
 
     def _revert_enabled(self, revert_to):
         """注册失败时把开关恢复到操作前的状态，别让界面撒谎。"""
