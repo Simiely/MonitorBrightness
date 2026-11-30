@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """P1-8 拆分出的测试用例；由 tests/test_core.py 聚合运行。"""
 import ctypes
+from unittest import mock
 
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
@@ -594,10 +595,12 @@ class DefaultLayoutTest(TempConfigCase):
                "pathsHex": "00", "modesHex": "00", "targetAnchors": []}
         with patch_any("_ccd_api", side_effect=AssertionError("不该取 API")), \
                 patch_any("dlog"), \
+                patch_any("restore_all_monitors_default", return_value=None) as fallback, \
                 patch_any(
                     "_ccd_apply", side_effect=AssertionError("不该 apply")):
             err = mb.restore_default_layout(snap=bad)
-        self.assertIn("结构不符", err)
+        self.assertIsNone(err)
+        fallback.assert_called_once()
 
     def test_233_paths_snapshot_is_valid(self):
         """QDC_ALL_PATHS 本机 233 条 path；旧上限 32 会把“记住”的快照全拒掉。"""
@@ -614,9 +617,12 @@ class DefaultLayoutTest(TempConfigCase):
         """P0-3：畸形 count 必须在分配 ctypes 数组之前被拒。"""
         bad = {"pathCount": 10 ** 9, "modeCount": 10 ** 9,
                "pathsHex": "", "modesHex": ""}
-        with patch_any("_ccd_api", side_effect=AssertionError("不该取 API")):
+        with patch_any("_ccd_api", side_effect=AssertionError("不该取 API")), \
+                patch_any("dlog"), \
+                patch_any("restore_all_monitors_default", return_value=None) as fallback:
             err = mb.restore_default_layout(snap=bad)
-        self.assertIn("结构不符", err)
+        self.assertIsNone(err)
+        fallback.assert_called_once()
         self.assertIn("结构不符", app_layout_mod._layout_snapshot_error(bad))
 
     def test_load_rejects_bad_hex_length(self):
@@ -627,8 +633,8 @@ class DefaultLayoutTest(TempConfigCase):
         self.assertIsNone(snap)
         self.assertIn("结构不符", err)
 
-    def test_validate_failure_does_not_apply(self):
-        """SDC_VALIDATE 被拒时只报告，不走正式 APPLY。"""
+    def test_validate_failure_falls_back_to_default_extend(self):
+        """SDC_VALIDATE 被拒时不 APPLY 原快照，改走全部显示器默认扩展。"""
         class FakeU32:
             def __init__(self):
                 self.calls = []
@@ -639,10 +645,20 @@ class DefaultLayoutTest(TempConfigCase):
 
         fake = FakeU32()
         with patch_any("_ccd_api", return_value=fake), \
-                patch_any("dlog"):
+                patch_any("dlog"), \
+                patch_any("restore_all_monitors_default", return_value=None) as fallback:
             err = mb.restore_default_layout(snap=self._snap())
-        self.assertIn("校验", err)
+        self.assertIsNone(err)
         self.assertEqual(len(fake.calls), 1)      # 只有 VALIDATE，没有 APPLY
+        fallback.assert_called_once()
+
+    def test_fallback_extend_all_success(self):
+        with mock.patch.object(app_layout_mod.subprocess, "run") as run, \
+                mock.patch.object(app_layout_mod, "ccd_probe_topology",
+                                  return_value=[{"active": True}]):
+            err = app_layout_mod.restore_all_monitors_default()
+        self.assertIsNone(err)
+        run.assert_called_once()
 
     def test_restore_delay_config_clamped(self):
         self.assertEqual(mb.coerce_setting("restore_delay", 10), 10)

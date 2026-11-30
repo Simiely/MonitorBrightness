@@ -3,6 +3,7 @@
 import ctypes
 import json
 import os
+import subprocess
 import threading
 import time
 from ctypes import wintypes
@@ -133,7 +134,7 @@ def _layout_snapshot_error(snap):
         mc = int(snap.get("modeCount"))
     except (TypeError, ValueError):
         return "默认布局快照格式不对"
-    if not (1 <= pc <= 1024 and 1 <= mc <= 1024):
+    if not (1 <= pc <= 4096 and 1 <= mc <= 4096):
         return "默认布局快照与当前显示器结构不符"
     pb = snap.get("pathsHex")
     mb_ = snap.get("modesHex")
@@ -175,6 +176,34 @@ def _build_layout_arrays(snap):
     return paths, modes, (int(snap["pathCount"]), int(snap["modeCount"])), None
 
 
+def restore_all_monitors_default():
+    """兜底：让所有已连接显示器按 Windows 默认扩展模式恢复。
+
+    快照校验/预检失败时用。不要求记住过布局，也不碰原始 CCD 字节；
+    主屏由 Windows 自己决定，分辨率/刷新率用各屏首选模式。
+    返回 None 表示成功，否则是错误文案。
+    """
+    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                       "System32", "DisplaySwitch.exe")
+    if not os.path.isfile(exe):
+        return "找不到 DisplaySwitch.exe，无法执行默认恢复"
+    try:
+        subprocess.run([exe, "/extend"], timeout=15,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       creationflags=0x08000000)
+    except Exception as e:
+        return "默认恢复失败：%s" % e
+    for _ in range(8):
+        try:
+            rows = ccd_probe_topology()
+        except Exception:
+            rows = []
+        if any(r.get("active") for r in rows):
+            return None
+        time.sleep(0.25)
+    return "已执行默认扩展，但 2 秒内没读到活动显示器"
+
+
 def _verify_restored_layout(snap):
     """写回后回读验证：只拿物理屏锚点，VDD 因 allow_vdd=False 会被过滤。"""
     anchors = list(snap.get("targetAnchors") or [])
@@ -195,24 +224,29 @@ def _verify_restored_layout(snap):
 
 
 def restore_default_layout(validate_only=False, snap=None):
-    """把默认双屏布局整份写回。
+    """把默认双屏布局整份写回；预检失败时走“全部显示器默认扩展”兜底。
 
-    先 SDC_VALIDATE 校验提交形态（只读、不碰桌面），rc=0 才真正 APPLY。
-    长度对不上/校验失败一律不写。返回 (错误文案 或 None)。
+    `validate_only=True` 现在只做形状检查，给按钮决定要不要进入倒计时，
+    不再因为 SDC_VALIDATE 与当前硬件不一致而提前拦截。
 
-    `validate_only=True` 只做校验，给按钮预检用；`snap` 可注入，便于单测。
+    返回错误文案或 None；兜底成功也返回 None。
     """
     if snap is None:
         snap, err = load_default_layout()
         if err:
-            return err
+            if "还没记住" in err:
+                return err
+            dlog("app.restore_default.fail", stage="load", err=err)
+            return restore_all_monitors_default()
     err = _layout_snapshot_error(snap)
     if err:
         dlog("app.restore_default.fail", stage="shape", err=err)
-        return err
+        return restore_all_monitors_default()
+    if validate_only:
+        return None
     u32 = _ccd_api()
     if u32 is None:
-        return "恢复双屏仅支持 Windows"
+        return restore_all_monitors_default()
     try:
         u32.SetDisplayConfig.argtypes = [
             wintypes.UINT, ctypes.c_void_p, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
@@ -223,21 +257,20 @@ def restore_default_layout(validate_only=False, snap=None):
     paths, modes, counts, err = _build_layout_arrays(snap)
     if err:
         dlog("app.restore_default.fail", stage="shape", err=err)
-        return err
+        return restore_all_monitors_default()
     pc, mc = counts
     rc = u32.SetDisplayConfig(pc, ctypes.byref(paths), mc, ctypes.byref(modes),
                               _VALIDATE_FLAGS)
     dlog("app.restore_default.validate", pc=pc, mc=mc,
          flags="0x%08X" % _VALIDATE_FLAGS, rc=rc)
     if rc != 0:
-        return "默认布局已和当前硬件不匹配（校验 rc=%d），请重新「记住布局」" % rc
-    if validate_only:
-        return None
+        dlog("app.restore_default.fallback", stage="validate", rc=rc)
+        return restore_all_monitors_default()
     # 校验通过 → 用带 SAVE_TO_DATABASE 的正式 flags 提交
     rc = _ccd_apply(u32, paths, modes, pc, mc)
     if rc != 0:
         dlog("app.restore_default.fail", stage="apply", rc=rc)
-        return "恢复失败：SetDisplayConfig rc=%d（拓扑未改动）" % rc
+        return restore_all_monitors_default()
     ok = _verify_restored_layout(snap)
     return None if ok else "布局已写回，但 2 秒内没读到确认，请「检测」看结果"
 
@@ -298,7 +331,11 @@ class _LayoutActions:
 
     # ---- 恢复双屏（倒计时） ------------------------------------------------
     def ask_restore_default(self):
-        """点「恢复双屏」：先校验默认布局还在且与硬件匹配，再启动倒计时。"""
+        """点「恢复双屏」：只确认快照文件可读，然后启动倒计时。
+
+        真正的 SDC_VALIDATE 放到倒计时结束；失败不再拦用户，而是走
+        “所有显示器默认扩展”的兜底。
+        """
         if getattr(self, "_restore_after", None) is not None:
             return
         err = restore_default_layout(validate_only=True)

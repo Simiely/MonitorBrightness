@@ -5,12 +5,20 @@
 
 ## [Unreleased]
 
+### 2026-11-30 · v2.04.3：恢复双屏预检失败自动兜底
+
+- `validate_only=True` 只做形状检查，按钮倒计时不再被硬件差异挡住。
+- `SDC_VALIDATE` 拒绝、`SetDisplayConfig` 写回失败、或快照损坏时，自动执行
+  `DisplaySwitch.exe /extend`，把所有已连接显示器按各屏首选模式恢复。
+- 兜底不依赖记住的原始 CCD 字节；主屏由 Windows 决定，分辨率/刷新率用默认首选。
+- 新增 `restore_all_monitors_default()` 与对应单测。
+
 ### 2026-11-30 · v2.04.2：修复「恢复双屏」总是报错
 
 - 根因：`save_default_layout()` 记录的是 `QDC_ALL_PATHS` 全量 path（本机 233 条），
   但 `_layout_snapshot_error()` 的上限写死 32；「记住」能成功，「恢复」预检必然报
   “默认布局快照与当前显示器结构不符”。
-- 上限放宽到 1024 paths / 1024 modes；仍保留形状与 hex 长度校验，防止畸形 JSON
+- 上限放宽到 4096 paths / 4096 modes；仍保留形状与 hex 长度校验，防止畸形 JSON
   直接分配 ctypes 数组。
 - 「记住当前显示器布局」成功后增加明确提示，不再只靠按钮短暂变字。
 - 用本机真实 `dist\default_layout.json`（233 paths）复验：形状检查为空、`SDC_VALIDATE`
