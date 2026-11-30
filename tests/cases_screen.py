@@ -923,3 +923,25 @@ class SnapshotVirtualScreenTest(TempConfigCase):
         self.assertEqual(s["hz"], 240)
         self.assertEqual(s["dev"], "\\\\.\\DISPLAY92")
         self.assertEqual((s["w"], s["h"]), (2732, 2048))
+
+
+class SnapshotEditorTitleTest(unittest.TestCase):
+    """v2.05.5：同型号两块屏在编辑器里必须分得清是哪一块。"""
+
+    def test_same_model_screens_get_different_titles(self):
+        from ui.snapshot_editor import _screen_title
+        a = _screen_title({"label": "R27qe Gen2", "dev": "\\\\.\\DISPLAY1"})
+        b = _screen_title({"label": "R27qe Gen2", "dev": "\\\\.\\DISPLAY2"})
+        self.assertNotEqual(a, b)
+        self.assertIn("显示器1", a)
+        self.assertIn("显示器2", b)
+        self.assertIn("R27qe Gen2", a)
+
+    def test_virtual_screen_has_its_own_title(self):
+        from ui.snapshot_editor import _screen_title
+        self.assertEqual(_screen_title({"label": "VDD by MTT", "vdd": True}),
+                         "虚拟屏 · VDD by MTT")
+
+    def test_missing_dev_falls_back_to_label(self):
+        from ui.snapshot_editor import _screen_title
+        self.assertEqual(_screen_title({"label": "X"}), "X")

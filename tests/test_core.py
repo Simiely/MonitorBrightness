@@ -45,6 +45,7 @@ from tests.cases_screen import (  # noqa: F401
     SnapshotIdentityTest,
     SnapshotRegisterCallbackTest,
     SnapshotVirtualScreenTest,
+    SnapshotEditorTitleTest,
 )
 
 from tests.cases_ui import (  # noqa: F401

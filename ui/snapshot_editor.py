@@ -6,12 +6,35 @@
 2. 编辑器要展示虚拟屏支持的分辨率，而 **ui 层不许 import hw** ——
    模式清单由 app 层（可以 import hw）查好，按 `{锚点: [(w,h,hz)]}` 注入。
 """
+import re
 import tkinter as tk
 from tkinter import ttk
 
 from ui.sheets import Sheet
 from ui.theme import UI
 from ui.widgets import Label, Segmented, TimeField, WeekdayPicker
+
+
+def _display_no(dev):
+    """`\\.\\DISPLAY2` → 2；取不到返回 None。"""
+    m = re.search(r"(?i)DISPLAY\s*(\d+)", str(dev or ""))
+    return int(m.group(1)) if m else None
+
+
+def _screen_title(s):
+    """编辑弹窗里每块屏的标题：`显示器2 · R27qe Gen2`。
+
+    两块同型号显示器在 CCD 里 friendly 完全一样，只写型号根本分不清是哪一块；
+    Windows 自己的「标识」给的就是这个编号，用户能直接对上。
+    虚拟屏编号是 DISPLAY92 这种，写出来反而更糊涂，统一显示「虚拟屏」。
+    """
+    label = str(s.get("label") or "").strip()
+    if s.get("vdd"):
+        return "虚拟屏 · %s" % label if label else "虚拟屏"
+    no = _display_no(s.get("dev"))
+    if no is not None:
+        return "显示器%d · %s" % (no, label) if label else "显示器%d" % no
+    return label or str(s.get("anchor") or "显示器")
 
 
 def _mode_text(w, h, hz=0):
@@ -71,7 +94,7 @@ class SnapshotEditor(Sheet):
         row.pack(fill="x", pady=3)
         active = tk.BooleanVar(value=bool(s.get("active", True)))
         ttk.Checkbutton(row, variable=active, text="").pack(side="left")
-        Label(row, s.get("label") or s.get("anchor") or "显示器",
+        Label(row, _screen_title(s),
               size=9, bg=UI["card"]).pack(side="left", padx=(4, 8))
         ttk.Radiobutton(row, variable=self.primary_var,
                         value=s.get("anchor"), text="主屏").pack(side="left")

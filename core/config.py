@@ -21,7 +21,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.05.4"     # 修虚拟屏无法单独熄灭（锚点取不到）
+APP_VERSION = "2.05.5"     # 编辑器按「显示器N」区分同型号屏
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
