@@ -11,7 +11,7 @@ import ctypes.wintypes
 from ctypes import wintypes
 from datetime import datetime
 import tkinter as tk
-from core.paths import CONFIG_DIR, ERROR_FILE, LOG_DIR
+from core.paths import CONFIG_DIR, ERROR_FILE, ICON_FILE, LOG_DIR
 import core.config as _config
 from core.config import APP_TITLE, APP_VERSION, load_config, old_config_present
 from core.logging import _write_event_log, dlog
@@ -479,6 +479,22 @@ def _activate_existing_window():
 
 
 
+def _apply_window_icon(root):
+    """窗口/任务栏图标（v2.08.0）。
+
+    `default=True` 让之后弹出的 Toplevel（帮助、设置）继承同一个图标，否则它们
+    会退回 Tk 默认的羽毛图标。资源缺失只降级、不报错：图标是外观，不该拦住启动
+    —— 但要留一行 dlog，否则"打包漏了 assets"会表现成"图标悄悄没了"，无从查起。
+    """
+    if not os.path.isfile(ICON_FILE):
+        dlog("icon.missing", path=ICON_FILE, frozen=bool(getattr(sys, "frozen", False)))
+        return
+    try:
+        root.iconbitmap(default=ICON_FILE)
+    except Exception as e:
+        dlog("icon.rejected", path=ICON_FILE, err="%s: %s" % (type(e).__name__, e))
+
+
 def _start_gui(args):
     """单实例检查通过后装配 Tk；失败路径只提示，不抛异常。"""
     if not acquire_single_instance():
@@ -493,6 +509,7 @@ def _start_gui(args):
             "--apply-schedule。\n安装后重试：pip install pillow")
         return
     root = tk.Tk()
+    _apply_window_icon(root)
     apply_tk_scaling(root)          # 必须在建控件之前：字体按新比例算
     install_wheel_router(root)      # 滚轮全局路由：只装这一次，谁都不许 unbind_all
     App(root, start_minimized=("--minimized" in args))

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="linear-pattern-0" gradientUnits="userSpaceOnUse" x1="0" y1="10" x2="0" y2="246">
+<stop offset="0" stop-color="rgb(13.72549%, 14.901961%, 17.254902%)" stop-opacity="1"/>
+<stop offset="1" stop-color="rgb(5.098039%, 5.490196%, 6.666667%)" stop-opacity="1"/>
+</linearGradient>
+<linearGradient id="linear-pattern-1" gradientUnits="userSpaceOnUse" x1="0" y1="53" x2="0" y2="169">
+<stop offset="0" stop-color="rgb(27.45098%, 64.313725%, 100%)" stop-opacity="1"/>
+<stop offset="1" stop-color="rgb(3.921569%, 38.823529%, 81.176471%)" stop-opacity="1"/>
+</linearGradient>
+</defs>
+<path fill-rule="nonzero" fill="url(#linear-pattern-0)" d="M 190 10 C 220.929688 10 246 35.070312 246 66 L 246 190 C 246 220.929688 220.929688 246 190 246 L 66 246 C 35.070312 246 10 220.929688 10 190 L 10 66 C 10 35.070312 35.070312 10 66 10 Z M 190 10 "/>
+<path fill="none" stroke-width="3" stroke-linecap="butt" stroke-linejoin="miter" stroke="rgb(100%, 100%, 100%)" stroke-opacity="0.06" stroke-miterlimit="10" d="M 190 11.5 C 220.097656 11.5 244.5 35.902344 244.5 66 L 244.5 190 C 244.5 220.097656 220.097656 244.5 190 244.5 L 66 244.5 C 35.902344 244.5 11.5 220.097656 11.5 190 L 11.5 66 C 11.5 35.902344 35.902344 11.5 66 11.5 Z M 190 11.5 "/>
+<path fill-rule="nonzero" fill="rgb(78.823529%, 85.098039%, 92.156863%)" fill-opacity="1" d="M 136 158 C 138.210938 158 140 159.789062 140 162 L 140 188 C 140 190.210938 138.210938 192 136 192 L 120 192 C 117.789062 192 116 190.210938 116 188 L 116 162 C 116 159.789062 117.789062 158 120 158 Z M 136 158 "/>
+<path fill-rule="nonzero" fill="rgb(78.823529%, 85.098039%, 92.156863%)" fill-opacity="1" d="M 159 189 C 162.867188 189 166 192.132812 166 196 C 166 199.867188 162.867188 203 159 203 L 97 203 C 93.132812 203 90 199.867188 90 196 C 90 192.132812 93.132812 189 97 189 Z M 159 189 "/>
+<path fill-rule="nonzero" fill="url(#linear-pattern-1)" d="M 206 53 C 214.835938 53 222 60.164062 222 69 L 222 153 C 222 161.835938 214.835938 169 206 169 L 50 169 C 41.164062 169 34 161.835938 34 153 L 34 69 C 34 60.164062 41.164062 53 50 53 Z M 206 53 "/>
+<path fill-rule="nonzero" fill="rgb(100%, 99.215686%, 95.686275%)" fill-opacity="1" d="M 150 110 C 150 122.148438 140.148438 132 128 132 C 115.851562 132 106 122.148438 106 110 C 106 97.851562 115.851562 88 128 88 C 140.148438 88 150 97.851562 150 110 "/>
+<path fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="miter" stroke="rgb(100%, 99.215686%, 95.686275%)" stroke-opacity="0.92" stroke-miterlimit="10" d="M 156.640625 121.863281 L 166.804688 126.074219 "/>
+<path fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="miter" stroke="rgb(100%, 99.215686%, 95.686275%)" stroke-opacity="0.92" stroke-miterlimit="10" d="M 139.863281 138.640625 L 144.074219 148.804688 "/>
+<path fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="miter" stroke="rgb(100%, 99.215686%, 95.686275%)" stroke-opacity="0.92" stroke-miterlimit="10" d="M 116.136719 138.640625 L 111.925781 148.804688 "/>
+<path fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="miter" stroke="rgb(100%, 99.215686%, 95.686275%)" stroke-opacity="0.92" stroke-miterlimit="10" d="M 99.359375 121.863281 L 89.195312 126.074219 "/>
+<path fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="miter" stroke="rgb(100%, 99.215686%, 95.686275%)" stroke-opacity="0.92" stroke-miterlimit="10" d="M 99.359375 98.136719 L 89.195312 93.925781 "/>
+<path fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="miter" stroke="rgb(100%, 99.215686%, 95.686275%)" stroke-opacity="0.92" stroke-miterlimit="10" d="M 116.136719 81.359375 L 111.925781 71.195312 "/>
+<path fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="miter" stroke="rgb(100%, 99.215686%, 95.686275%)" stroke-opacity="0.92" stroke-miterlimit="10" d="M 139.863281 81.359375 L 144.074219 71.195312 "/>
+<path fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="miter" stroke="rgb(100%, 99.215686%, 95.686275%)" stroke-opacity="0.92" stroke-miterlimit="10" d="M 156.640625 98.136719 L 166.804688 93.925781 "/>
+</svg>

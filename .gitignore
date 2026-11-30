@@ -23,6 +23,9 @@ dist_v*/
 .coverage.*
 htmlcov/
 
+# 开发临时目录（tools/make_icon.py --preview 等调试产物）
+_tmp/
+
 # 系统文件
 Thumbs.db
 .DS_Store

@@ -21,7 +21,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.07.1"     # 刷新即对账：只在真不一致时才重写任务
+APP_VERSION = "2.08.0"     # 程序图标：exe / 窗口 / 托盘共用一份 SVG 派生的 ICO
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）

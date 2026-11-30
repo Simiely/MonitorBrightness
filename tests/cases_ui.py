@@ -4,12 +4,16 @@
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
-    TempConfigCase, app_bright_mod, app_common_mod, app_diag_mod,
+    TempConfigCase, app_base_mod, app_bright_mod, app_common_mod, app_diag_mod,
     app_layout_mod, app_power_mod, app_schedule_mod, app_settings_mod,
     mb, os, patch_any, restore_any, set_any, types, ui_sheets_mod,
     unittest,
 )
 from tests.cases_screen import BusyQueueTest  # noqa: F401
+
+import inspect
+
+import core.paths as paths_mod
 
 
 class UiDecisionTest(unittest.TestCase):
@@ -737,3 +741,90 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         self.assertIn("执行", texts)
         self.assertIn("编辑", texts)
         self.assertIn("删除", texts)
+
+
+class ProgramIconTest(unittest.TestCase):
+    """v2.08.0：程序图标 —— exe 资源 / 窗口 / 托盘共用同一份 ICO。
+
+    这块没有 Tk 也能测：路径解析、ICO 内容、托盘取图与兜底、窗口设图标。
+    """
+
+    _NO_SUCH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "no-such-icon.ico")
+
+    def test_icon_file_lives_in_assets(self):
+        self.assertTrue(os.path.isfile(paths_mod.ICON_FILE), paths_mod.ICON_FILE)
+        self.assertEqual(os.path.basename(paths_mod.ICON_FILE),
+                         "MonitorBrightness.ico")
+        self.assertEqual(os.path.basename(os.path.dirname(paths_mod.ICON_FILE)),
+                         "assets")
+
+    def test_icon_has_every_needed_size(self):
+        """16/24 给托盘和标题栏，32/48 给任务栏与资源管理器，256 给大图标视图。"""
+        from PIL import Image
+        with Image.open(paths_mod.ICON_FILE) as img:
+            sizes = set(img.info.get("sizes") or [])
+        want = {(16, 16), (24, 24), (32, 32), (48, 48), (64, 64),
+                (128, 128), (256, 256)}
+        self.assertTrue(want <= sizes, "缺尺寸: %s" % sorted(want - sizes))
+
+    def test_svg_source_is_kept(self):
+        """矢量源要入库：以后改大尺寸/印刷还得从它改，不能只留位图。"""
+        svg = os.path.join(os.path.dirname(paths_mod.ICON_FILE), "icon.svg")
+        self.assertTrue(os.path.isfile(svg), svg)
+        with open(svg, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("<svg", text)
+        self.assertIn("viewBox=\"0 0 256 256\"", text)
+
+    def test_tray_icon_scaled_from_ico(self):
+        img = app_settings_mod.load_tray_icon(64)
+        self.assertIsNotNone(img)
+        self.assertEqual(img.size, (64, 64))
+        self.assertEqual(img.mode, "RGBA")
+
+    def test_tray_icon_missing_asset_returns_none(self):
+        with unittest.mock.patch.object(paths_mod, "ICON_FILE", self._NO_SUCH):
+            with patch_any("dlog") as dlog:
+                self.assertIsNone(app_settings_mod.load_tray_icon(64))
+        # 资源丢了要留证据，否则"图标悄悄没了"无从查起
+        self.assertEqual(dlog.call_args[0][0], "icon.missing")
+
+    def test_tray_image_has_fallback_drawing(self):
+        """资源丢了托盘也必须还有图（关窗口就收进托盘，没有图标就找不回来了）。"""
+        import app.settings as s
+        with unittest.mock.patch.object(paths_mod, "ICON_FILE", self._NO_SUCH):
+            img = s._SettingsActions._tray_image(object())
+        self.assertEqual(img.size, (64, 64))
+        self.assertEqual(img.mode, "RGBA")
+
+    def test_window_icon_sets_default_for_toplevels(self):
+        """走 `-default` 形态：之后弹出的 Toplevel 也继承同一个图标。"""
+        calls = []
+        root = types.SimpleNamespace(
+            iconbitmap=lambda *a, **k: calls.append((a, k)))
+        app_base_mod._apply_window_icon(root)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("bitmap", calls[0][1])        # 不能传成 positional bitmap
+        self.assertEqual(calls[0][1].get("default"), paths_mod.ICON_FILE)
+
+    def test_window_icon_survives_missing_asset(self):
+        calls = []
+        root = types.SimpleNamespace(
+            iconbitmap=lambda *a, **k: calls.append((a, k)))
+        with unittest.mock.patch.object(app_base_mod, "ICON_FILE", self._NO_SUCH):
+            with patch_any("dlog") as dlog:
+                app_base_mod._apply_window_icon(root)      # 不抛
+        self.assertEqual(calls, [])
+        self.assertEqual(dlog.call_args[0][0], "icon.missing")
+
+    def test_window_icon_survives_tcl_error(self):
+        """Tk 在某些主题/远程会话下会拒 .ico，这时只降级，不许拦住启动。"""
+        def boom(*a, **k):
+            raise RuntimeError("bad icon")
+        app_base_mod._apply_window_icon(types.SimpleNamespace(iconbitmap=boom))
+
+    def test_start_gui_actually_applies_icon(self):
+        """防"写了函数忘了调用"：_start_gui 里必须真的调一次。"""
+        self.assertIn("_apply_window_icon(root)",
+                      inspect.getsource(app_base_mod._start_gui))

@@ -3,6 +3,7 @@
 
 缺 pystray 时 GUI 照常工作，仅没有托盘/最小化到托盘能力。
 """
+import os
 import threading
 
 try:
@@ -33,6 +34,28 @@ def tray_tooltip_text(cfg, last_verdict, title):
     st = {"on": "亮着", "off": "已熄灭"}.get(
         (last_verdict or {}).get("state"), "未检测")
     return ("%s\n快照: %s\n屏幕: %s" % (title, brief, st))[:120]
+
+
+def load_tray_icon(size=64):
+    """托盘图标（v2.08.0）：读 `assets/MonitorBrightness.ico` 再缩到托盘尺寸。
+
+    取不到返回 None，由调用方退回内存绘制 —— 托盘是核心入口（关窗口就收进去），
+    不能因为少一个资源文件就整个没有。ICO 里有多档，PIL 默认给最大那档，直接
+    缩到目标尺寸（4x 超采样在生成 ICO 时已经做过，这里只缩放一次）。
+    """
+    try:
+        from PIL import Image
+        from core.paths import ICON_FILE
+        if not os.path.isfile(ICON_FILE):
+            dlog("icon.missing", path=ICON_FILE, where="tray")
+            return None
+        with Image.open(ICON_FILE) as ico:
+            img = ico.convert("RGBA")          # convert 后与文件脱钩，可以关掉句柄
+        resample = getattr(Image, "Resampling", Image).LANCZOS
+        return img.resize((size, size), resample)
+    except Exception as e:
+        dlog("icon.tray_failed", err="%s: %s" % (type(e).__name__, e))
+        return None
 
 
 class _SettingsActions:
@@ -97,6 +120,11 @@ class _SettingsActions:
 
     # ---------- 托盘 ----------
     def _tray_image(self):
+        """托盘图标：优先用打包进来的 ICO（与 exe/窗口图标同一份）。"""
+        img = load_tray_icon(64)
+        if img is not None:
+            return img
+        # 资源缺失的兜底：老的内存绘制，保证托盘永远有图
         from PIL import Image, ImageDraw
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)

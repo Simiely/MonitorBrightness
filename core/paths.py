@@ -70,6 +70,28 @@ def _pick_log_dir():
     return app_dir if _dir_writable(app_dir) else CONFIG_DIR
 
 
+def _res_dir():
+    """只读资源目录（v2.08.0）：打包态 = PyInstaller 解包目录 `sys._MEIPASS`，
+    源码运行 = 仓库根目录。
+
+    与 APP_DIR 分开：APP_DIR 是"可写、跟用户走"的（配置/日志），资源是"只读、
+    跟版本走"的。双目录打包时 `--add-data assets/...` 只会落进 `_MEIPASS`，
+    拼到 exe 同目录就会找不到。
+    """
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return meipass
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+RESOURCE_DIR = _res_dir()
+
+
+# 程序图标（v2.08.0）：同一个 .ico 三处复用 —— exe 的 Explorer 图标由打包时
+# `--icon` 写进 PE 资源、窗口/任务栏用 `iconbitmap`、托盘用 PIL 读它再缩。
+ICON_FILE = os.path.join(RESOURCE_DIR, "assets", "MonitorBrightness.ico")
+
+
 # 事件日志：任务重建 / 配置恢复等旁路记账落在这里，界面只读展示。
 # ⚠️ 本程序启动时不会主动熄屏：启动自检只校验计划任务定义，绝不补执行任何档位。
 LOG_DIR = _pick_log_dir()

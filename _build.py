@@ -5,7 +5,8 @@
 1. 进程内清掉被污染的 TCL/TK 环境变量（shell 的 env -u 不可靠，且空字符串
    会让 PyInstaller 把 tkinter 判成 missing）。
 2. 排除 Pillow 用不到的图像编解码插件与可选二进制：本程序只创建内存 RGBA
-   位图 + ImageTk 显示 + 托盘 ICO，不打开任何图像文件。PIL.Image.init() 对
+   位图 + ImageTk 显示 + 读 `assets/MonitorBrightness.ico`（v2.08.0 起托盘用它），
+   **只用到 IcoImagePlugin**，Jpeg/WebP/AVIF 等全部排除。PIL.Image.init() 对
    插件缺失去是"静默跳过"（设计如此），所以排除是安全的。
 3. 可选 UPX 压缩（--upx-dir），再缩 30% 左右；个别杀软可能误报，需要时再用。
 """
@@ -22,6 +23,11 @@ for k in ("TCL_LIBRARY", "TK_LIBRARY", "PYTHONPATH"):
 assert "TCL_LIBRARY" not in os.environ
 
 import PyInstaller.__main__
+
+# v2.08.0：图标是打包输入，缺了要在开始前就报错，别等 PyInstaller 跑到一半
+_ICON = os.path.join("assets", "MonitorBrightness.ico")
+if not os.path.isfile(_ICON):
+    raise SystemExit("缺少图标 %s —— 先跑 py tools/make_icon.py 生成" % _ICON)
 
 # 只创建内存 RGBA 位图 / ImageTk / 托盘 ICO：这些插件与可选二进制用不到
 EXCLUDES = [
@@ -77,7 +83,15 @@ args = [
     "--distpath", VERSION_DIR,
     "--workpath", "build_tmp",
     "--specpath", ".",
-] + EXCLUDES + ["monitor_brightness.py"]
+] + EXCLUDES + [
+    # v2.08.0 图标：--icon 写进 exe 的 PE 资源（Explorer/任务栏看这个）；
+    # --add-data 把同一个 .ico 带进解包目录，窗口 iconbitmap 与托盘都读它。
+    # ⚠️ 分隔符必须只有一个：PyInstaller 6 用正则找"唯一的"分隔符，写成
+    # `assets;MonitorBrightness.ico;assets`（Windows 的 os.pathsep 是 ';'）
+    # 会被判成三段而报 "Wrong syntax"。所以路径用 '/'、分隔符用 ':'。
+    "--icon", _ICON,
+    "--add-data", "assets/MonitorBrightness.ico:assets",
+] + ["monitor_brightness.py"]
 
 PyInstaller.__main__.run(args)
 print("BUILD DONE ->", VERSION_DIR)
