@@ -25,19 +25,21 @@ def topology_enable_anchor(cfg, anchor):
     anchor = str(anchor or "")
     if not anchor:
         return [], [(-1, "缺少显示器锚点")]
-    return screen_on_cfg(cfg, [], anchors=[anchor])
+    return screen_on_cfg(cfg, [], anchors=[anchor], allow_vdd=True)
 
-def screen_off_cfg(cfg, indices):
+def screen_off_cfg(cfg, indices, allow_vdd=False):
     """熄灭显示器：v2.04 起只走 CCD 拓扑断开。
 
+    `allow_vdd=True` 只给「用户点名这一块虚拟屏」的行内按钮用；
+    全局熄灭仍不许摘 VDD（否则串流画面会直接黑）。
     返回 (成功序号列表, [(序号, 错误), ...])，与逐台接口保持同一形状。
     """
-    dlog("screen.off.enter", indices=normalize_indices(indices))
-    out = topology_off(indices, cfg)
+    dlog("screen.off.enter", indices=normalize_indices(indices), allow_vdd=allow_vdd)
+    out = topology_off(indices, cfg, allow_vdd=allow_vdd)
     dlog("screen.off.exit", ok=out[0], errs=out[1])
     return out
 
-def screen_on_row(cfg, index):
+def screen_on_row(cfg, index, allow_vdd=False):
     """行内「显示」：只把这一块按拓扑接回，再写亮度。
 
     v2.04：不再用 DDC 唤醒兜底——程序已不写 0xD6 待机，面板若被外部待机，
@@ -46,38 +48,60 @@ def screen_on_row(cfg, index):
     anchors = selection_anchors([index])
     if not anchors:
         return [], [(-1, "拿不到这块屏的锚点，无法单独点亮")]
-    ok, errs, restored = topology_on(anchors, cfg)
+    ok, errs, restored = topology_on(anchors, cfg, allow_vdd=allow_vdd)
     if errs:
         return ok, errs
+    if allow_vdd and _is_vdd_anchor(anchors, restored):
+        dlog("screen.on.row.vdd", index=index, restored=restored)
+        return ok, errs            # 虚拟屏没有 DDC 背光，接回即完成
     ids = topology_indices_for_anchors(restored) or [index]
     bok, berrs = set_brightness_many(ids, current_level(cfg))
     dlog("screen.on.row", index=index, via="topology", ids=ids, restored=restored)
     return ok + bok, errs + berrs
 
-def screen_on_cfg(cfg, indices, anchors=None):
-    """点亮显示器：现读现算把拓扑接回，再写亮度。"""
-    dlog("screen.on.enter", indices=normalize_indices(indices), anchors=anchors)
+def screen_on_cfg(cfg, indices, anchors=None, allow_vdd=False):
+    """点亮显示器：现读现算把拓扑接回，再写亮度（虚拟屏跳过亮度）。"""
+    dlog("screen.on.enter", indices=normalize_indices(indices), anchors=anchors,
+         allow_vdd=allow_vdd)
     want = [str(a) for a in anchors] if anchors else topology_wanted_anchors(cfg)
-    ok, errs, restored = topology_on(want, cfg)
+    ok, errs, restored = topology_on(want, cfg, allow_vdd=allow_vdd)
     if errs:
         return ok, errs
     # 断开的屏在接回后才回到 EnumDisplayMonitors；用「接回后」的下标写亮度，
     # 否则副屏接回来了却拿不到亮度（D3）。
+    # 虚拟屏没有 DDC 背光：先把 VDD 锚点剔掉，再算下标 —— 否则会去给虚拟屏
+    # 写 VCP 0x10，白刷一堆"读取/写入失败"。
+    rows = ccd_probe_topology()
+    vdd_anchors = {r["anchor"] for r in rows if r.get("vdd")}
+    phys_restored = [a for a in (restored or []) if a not in vdd_anchors]
+    phys_want = [a for a in want if a not in vdd_anchors]
     write_to = set(normalize_indices(indices)) | set(
-        topology_indices_for_anchors(restored))
+        topology_indices_for_anchors(phys_restored))
     if not write_to:
         # 拓扑 noop（目标屏已经在桌面里）也必须落到亮度：定时 "on" 档位
         # 把亮度写在这里，不能因为"已经亮着"就跳过。
-        write_to |= set(topology_indices_for_anchors(want))
+        write_to |= set(topology_indices_for_anchors(phys_want))
+    if not write_to and allow_vdd:
+        # 只接回了虚拟屏：接回即完成，没有亮度可写
+        return ok, errs
     if not write_to:
         # 没有保存锚点且全部已 ACTIVE：按当前拓扑取活动物理屏，排除 VDD。
-        active = [r["anchor"] for r in ccd_probe_topology()
+        active = [r["anchor"] for r in rows
                   if r.get("active") and not r.get("vdd")]
         write_to = set(topology_indices_for_anchors(active))
     if not write_to:
         return [], [(-1, "没有可点亮的显示器")]
     bok, berrs = set_brightness_many(sorted(write_to), current_level(cfg))
     return ok + bok, errs + berrs
+
+def _is_vdd_anchor(anchors, restored=None):
+    """这批锚点里有没有虚拟屏（按当前拓扑判，不靠调用方传标记）。"""
+    want = set(anchors or []) | set(restored or [])
+    if not want:
+        return False
+    return any(r.get("vdd") and r.get("anchor") in want
+               for r in ccd_probe_topology())
+
 
 def current_level(cfg=None, now=None):
     """当前时刻应处的亮度（纯逻辑；定时任务与「测试当前档」共用）。"""

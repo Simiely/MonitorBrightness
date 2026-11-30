@@ -41,7 +41,8 @@ class _ScreenPowerActions:
         self._busy_action = "off"
         self._row_action = True
         self.status_var.set("正在熄灭显示器 %d…" % index)
-        self.run_bg(lambda: screen_off_cfg(self.cfg, [index]),
+        vdd = bool(getattr(self, "is_vdd", lambda _i: False)(index))
+        self.run_bg(lambda: screen_off_cfg(self.cfg, [index], allow_vdd=vdd),
                     self._finish_screen_off, busy=True)
 
     def monitor_on(self, index):
@@ -54,7 +55,8 @@ class _ScreenPowerActions:
         self._busy_action = "on"
         self._row_action = True
         self.status_var.set("正在点亮显示器 %d…" % index)
-        self.run_bg(lambda: screen_on_row(self.cfg, index),
+        vdd = bool(getattr(self, "is_vdd", lambda _i: False)(index))
+        self.run_bg(lambda: screen_on_row(self.cfg, index, allow_vdd=vdd),
                     self._finish_screen_on, busy=True)
 
     def _queue_screen_action(self, action, anchor=None):

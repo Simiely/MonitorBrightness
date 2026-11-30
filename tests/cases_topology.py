@@ -862,3 +862,41 @@ class TopologyVddTargetTest(unittest.TestCase):
         self.assertEqual(errs, [])
         self.assertFalse(noop)
         self.assertEqual(plan["off"], ["V"])
+
+
+class ScreenOnVddBrightnessTest(unittest.TestCase):
+    """v2.05.2：接回虚拟屏不写亮度，物理屏照写 —— 不能因为混在一起就漏掉或写错。"""
+
+    def test_vdd_only_skips_brightness(self):
+        cfg = mb.default_config()
+        rows = [{"anchor": "V", "vdd": True, "active": False,
+                 "connected": True, "gdi": "\\\\.\\DISPLAY92"}]
+        with patch_any("topology_on", return_value=([2], [], ["V"])), \
+                patch_any("ccd_probe_topology", return_value=rows), \
+                patch_any("topology_indices_for_anchors", return_value=[]), \
+                patch_any("set_brightness_many") as bright:
+            ok, errs = mb.screen_on_cfg(cfg, [], anchors=["V"], allow_vdd=True)
+        self.assertEqual(errs, [])
+        self.assertEqual(ok, [2])
+        bright.assert_not_called()
+
+    def test_mixed_restore_writes_only_physical(self):
+        cfg = mb.default_config()
+        rows = [{"anchor": "P", "vdd": False, "active": False,
+                 "connected": True, "gdi": "\\\\.\\DISPLAY1"},
+                {"anchor": "V", "vdd": True, "active": False,
+                 "connected": True, "gdi": "\\\\.\\DISPLAY92"}]
+
+        def idx(anchors, allow_vdd=False):
+            return [0] if "P" in list(anchors) else [2]
+
+        with patch_any("topology_on", return_value=([0, 2], [], ["P", "V"])), \
+                patch_any("ccd_probe_topology", return_value=rows), \
+                patch_any("topology_indices_for_anchors", side_effect=idx), \
+                patch_any("current_level", return_value=75), \
+                patch_any("set_brightness_many") as bright:
+            bright.return_value = ([0], [])
+            _ok, errs = mb.screen_on_cfg(cfg, [], anchors=["P", "V"],
+                                         allow_vdd=True)
+        self.assertEqual(errs, [])
+        bright.assert_called_once_with([0], 75)

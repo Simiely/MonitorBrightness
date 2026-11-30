@@ -131,22 +131,25 @@ class MonitorPanel:
         self.mon_rows[i] = row
 
     def _build_inactive_row(self, extra):
-        """拓扑模式下断开但设备仍连接的屏；VDD 只显示、不给操作按钮。"""
+        """拓扑模式下断开但设备仍连接的屏。
+
+        v2.05.2：虚拟显示器也给「显示」按钮 —— 串流布局需要用户主动把它接回桌面，
+        它同样只是一个 connected 的 source，接回与物理屏走同一条 `topology_on`。
+        """
         row = tk.Frame(self.inner, bg=UI["card"])
         row.pack(fill="x")
         tk.Frame(row, bg=UI["fill_off"], width=3).pack(
             side="left", fill="y", padx=(6, 0), pady=7)
         is_vdd = bool(extra.get("vdd"))
-        if not is_vdd:
-            Button(row, "显示",
-                   lambda a=extra["anchor"]: self.app.topology_enable(a),
-                   kind="link", height=18, pad_bg=UI["card"],
-                   font_size=8).pack(side="right", padx=(0, 8))
+        Button(row, "显示",
+               lambda a=extra["anchor"]: self.app.topology_enable(a),
+               kind="link", height=18, pad_bg=UI["card"],
+               font_size=8).pack(side="right", padx=(0, 8))
         txt = tk.Frame(row, bg=UI["card"])
         txt.pack(side="left", fill="x", expand=True, padx=(10, 0))
         Label(txt, _short_display(extra.get("friendly") or "断开的显示器"),
               size=9, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
-        Label(txt, ("虚拟显示器 · 由串流软件管理，本程序不启用也不断开"
+        Label(txt, ("虚拟显示器 · 可接回桌面（串流软件可能正等着它）"
                     if is_vdd else
                     "已断开 · 设备仍连接（点「显示」接回，位置会回到原处）"),
               size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
@@ -189,10 +192,9 @@ class MonitorPanel:
 
         以前是两个都摆上（一个常灰），实测用户看到的是"这按钮怎么是灰的、
         是不是坏了"。按钮本来就该表达"现在能做的那一件事"。
-        虚拟显示器也不放：它归串流软件管，本程序断/接它没有意义。
+        v2.05.2：虚拟显示器也有这个按钮 —— 它已经能进快照，控制板上却点不动，
+        两处口径不一致会让人以为功能坏了。
         """
-        if getattr(self.app, "is_vdd", lambda i: False)(index):
-            return None
         box = tk.Frame(row, bg=UI["card"])
         box.pack(side="right", padx=(6, 10))
         if self._row_is_off(index):

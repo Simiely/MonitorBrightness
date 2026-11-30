@@ -265,7 +265,7 @@ class TopologyGuiTest(TempConfigCase):
                                         return_value=([1], [])) as on:
             ok, errs = mb.topology_enable_anchor(cfg, "A2")
         self.assertEqual((ok, errs), ([1], []))
-        on.assert_called_once_with(cfg, [], anchors=["A2"])
+        on.assert_called_once_with(cfg, [], anchors=["A2"], allow_vdd=True)
 
     def test_enable_rejects_empty_anchor(self):
         cfg = mb.default_config()
@@ -276,7 +276,7 @@ class TopologyGuiTest(TempConfigCase):
         on.assert_not_called()
 
     def test_panel_renders_disconnected_rows_like_windows_settings(self):
-        """断开的物理屏给「启用」；虚拟屏也列出来但不给按钮。"""
+        """断开的物理屏给「显示」；虚拟屏也列出来，v2.05.2 起同样给「显示」。"""
         try:
             import tkinter as tk
         except Exception as e:                       # pragma: no cover
@@ -321,10 +321,11 @@ class TopologyGuiTest(TempConfigCase):
             self.assertTrue(any("VDD by MTT" in t for t in texts), texts)
             self.assertTrue(any("虚拟显示器" in t for t in texts), texts)
             btns = [_row_button_texts(row) for row in panel.inner.winfo_children()]
-            # 亮着的行只有一个「熄灭」；断开的物理屏只有「显示」；虚拟屏什么都不给
+            # 亮着的行只有一个「熄灭」；断开的物理屏和虚拟屏都给「显示」
+            # （v2.05.2：虚拟屏已能进快照，控制板上也必须能接回来）
             self.assertEqual(btns[0], ["熄灭"], btns)
             self.assertEqual(btns[1], ["显示"], btns)
-            self.assertEqual(btns[2], [], btns)
+            self.assertEqual(btns[2], ["显示"], btns)
         finally:
             root.destroy()
 

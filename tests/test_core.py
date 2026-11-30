@@ -67,6 +67,7 @@ from tests.cases_topology import (  # noqa: F401
     TopologyScheduleTest,
     TopologyPlanOnTest,
     TopologyVddTargetTest,
+    ScreenOnVddBrightnessTest,
 )
 
 from tests.cases_regression import (  # noqa: F401
