@@ -1,67 +1,92 @@
 # -*- coding: utf-8 -*-
-"""快照任务的界面动作：抓取、编辑、保存、立即执行、启用/清理。"""
+"""快照的界面动作：模板（布局）与计划（时间）分开管理。
+
+v2.06 起的数据模型：
+  - `snapshot_templates`：一组屏幕状态，可被任意多个计划复用；
+  - `snapshot_schedules`：时间 + 星期 + 引用哪个模板。
+抓取只产生模板；计划在弹窗里选模板 + 填时间。删模板时若还有计划引用，拒绝删除。
+"""
+import uuid
+
 from core.config import save_config
 from core.logging import _write_event_log, dlog
 from snapshot_schedule import (
     ensure_snapshot_tasks, task_status_text,
 )
 from snapshots import (
-    apply_snapshot_task, capture_snapshot,
+    apply_snapshot_task, capture_snapshot, save_schedule, save_template,
 )
 
 
 class _SnapshotActions:
-    def _snapshot_list(self):
-        return list(self.cfg.get("snapshot_tasks") or [])
+    # ---------- 读取 ----------
+    def _templates(self):
+        return list(self.cfg.get("snapshot_templates") or [])
 
-    def new_snapshot_task(self):
-        task, err = capture_snapshot()
+    def _schedules(self):
+        return list(self.cfg.get("snapshot_schedules") or [])
+
+    def _template_name(self, template_id):
+        for t in self._templates():
+            if t.get("id") == template_id:
+                return t.get("name") or "布局模板"
+        return "布局模板"
+
+    # ---------- 模板 ----------
+    def new_snapshot_template(self):
+        tpl, err = capture_snapshot(name="布局模板")
         if err:
             self.msg.showerror("抓取失败", err)
             return
-        self._open_snapshot_editor(task, None)
+        self._open_template_editor(tpl, None)
 
-    def edit_snapshot_task(self, index):
-        tasks = self._snapshot_list()
-        if not (0 <= index < len(tasks)):
+    def edit_snapshot_template(self, index):
+        rows = self._templates()
+        if not (0 <= index < len(rows)):
             return
-        self._open_snapshot_editor(dict(tasks[index]), index)
+        self._open_template_editor(dict(rows[index]), index)
 
-    def _open_snapshot_editor(self, task, index):
+    def _open_template_editor(self, tpl, index):
         # 虚拟屏的分辨率清单由 hw 层枚举、这里注入（ui 层不许 import hw）。
-        # 拿不到（设备名缺失/驱动不报模式）就传空表，编辑器会显示"无可用模式"。
         from hw.display_mode import list_modes
-        from ui.snapshot_editor import SnapshotEditor
+        from ui.snapshot_editor import TemplateEditor
         modes = {s["anchor"]: list_modes(s.get("dev"))
-                 for s in (task.get("screens") or [])
+                 for s in (tpl.get("screens") or [])
                  if s.get("anchor") and s.get("vdd") and s.get("dev")}
-        self._editor = SnapshotEditor(
-            self, task,
-            lambda t, i=index: self.save_snapshot_task(t, i), modes)
+        self._editor = TemplateEditor(
+            self, tpl,
+            lambda t, i=index: self.save_snapshot_template(t, i), modes)
 
-    def save_snapshot_task(self, task, index=None):
-        tasks = self._snapshot_list()
-        if index is not None and 0 <= index < len(tasks):
-            tasks[index] = task
-        else:
-            tasks.append(task)
-        self.cfg["snapshot_tasks"] = tasks
-        ok, msg = save_config(self.cfg)
+    def save_snapshot_template(self, tpl, index=None):
+        tpl = dict(tpl)
+        tpl["id"] = tpl.get("id") or uuid.uuid4().hex[:8]
+        ok, msg = save_template(self.cfg, tpl, index)
         if not ok:
-            self.msg.showerror("保存快照失败", msg)
+            self.msg.showerror("保存模板失败", msg)
             return
-        dlog("snapshot.save", name=task.get("name"), index=index)
+        dlog("snapshot.template.save", name=tpl.get("name"), index=index)
         self.sch_panel.render()
+        # 模板改了，引用它的计划要重新注册（描述/内容都取自模板）
         self._register_snapshot_async()
 
-    def delete_snapshot_task(self, index):
-        tasks = self._snapshot_list()
-        if not (0 <= index < len(tasks)):
+    def delete_snapshot_template(self, index):
+        rows = self._templates()
+        if not (0 <= index < len(rows)):
             return
-        if not self.msg.askyesno("删除快照", "删除「%s」？" % tasks[index].get("name")):
+        tpl = rows[index]
+        used = [s for s in self._schedules() if s.get("template") == tpl.get("id")]
+        if used:
+            times = "、".join(str(s.get("time")) for s in used)
+            self.msg.showwarning(
+                "模板正在被使用",
+                "「%s」还被 %d 个计划引用（%s）。\n\n"
+                "请先把这些计划改成别的模板，或删掉这些计划，再删模板。"
+                % (tpl.get("name"), len(used), times))
             return
-        tasks.pop(index)
-        self.cfg["snapshot_tasks"] = tasks
+        if not self.msg.askyesno("删除模板", "删除「%s」？" % tpl.get("name")):
+            return
+        rows.pop(index)
+        self.cfg["snapshot_templates"] = rows
         ok, msg = save_config(self.cfg)
         if not ok:
             self.msg.showerror("保存失败", msg)
@@ -70,27 +95,78 @@ class _SnapshotActions:
         self._register_snapshot_async()
 
     def apply_snapshot_now(self, index):
-        tasks = self._snapshot_list()
-        if not (0 <= index < len(tasks)):
+        rows = self._templates()
+        if not (0 <= index < len(rows)):
             return
-        task = tasks[index]
-        self.status_var.set("正在执行快照「%s」…" % task.get("name"))
-        self.run_bg(lambda: apply_snapshot_task(task, self.cfg),
+        tpl = rows[index]
+        self.status_var.set("正在执行布局「%s」…" % tpl.get("name"))
+        self.run_bg(lambda: apply_snapshot_task(tpl, self.cfg),
                     self._finish_apply_snapshot, busy=True)
 
     def _finish_apply_snapshot(self, result):
         if isinstance(result, Exception):
-            self.msg.showerror("快照执行失败", str(result))
+            self.msg.showerror("执行失败", str(result))
             return
         _ok, errs = result
         if errs:
             detail = "\n".join(str(e[1]) for e in errs)
-            self.msg.showwarning("快照部分失败", detail)
-            self.status_var.set("快照执行完成，但有失败项")
+            self.msg.showwarning("执行部分失败", detail)
+            self.status_var.set("布局执行完成，但有失败项")
         else:
-            self.status_var.set("快照已执行")
+            self.status_var.set("布局已执行")
         self.probe_screens()
 
+    # ---------- 计划 ----------
+    def new_snapshot_schedule(self):
+        if not self._templates():
+            self.msg.showwarning("还没有模板", "先点「抓取当前为新模板」，再建计划。")
+            return
+        tpl = self._templates()[0]
+        self._open_schedule_editor({"template": tpl.get("id"),
+                                    "time": "22:00", "days": []}, None)
+
+    def edit_snapshot_schedule(self, index):
+        rows = self._schedules()
+        if not (0 <= index < len(rows)):
+            return
+        self._open_schedule_editor(dict(rows[index]), index)
+
+    def _open_schedule_editor(self, sch, index):
+        from ui.snapshot_editor import ScheduleEditor
+        self._editor = ScheduleEditor(
+            self, sch, self._templates(),
+            lambda s, i=index: self.save_snapshot_schedule(s, i))
+
+    def save_snapshot_schedule(self, sch, index=None):
+        sch = dict(sch)
+        sch["id"] = sch.get("id") or uuid.uuid4().hex[:8]
+        ok, msg = save_schedule(self.cfg, sch, index)
+        if not ok:
+            self.msg.showerror("保存计划失败", msg)
+            return
+        dlog("snapshot.schedule.save", time=sch.get("time"), index=index)
+        self.sch_panel.render()
+        self._register_snapshot_async()
+
+    def delete_snapshot_schedule(self, index):
+        rows = self._schedules()
+        if not (0 <= index < len(rows)):
+            return
+        sch = rows[index]
+        if not self.msg.askyesno(
+                "删除计划", "删除 %s 的计划（模板「%s」）？"
+                % (sch.get("time"), self._template_name(sch.get("template")))):
+            return
+        rows.pop(index)
+        self.cfg["snapshot_schedules"] = rows
+        ok, msg = save_config(self.cfg)
+        if not ok:
+            self.msg.showerror("保存失败", msg)
+            return
+        self.sch_panel.render()
+        self._register_snapshot_async()
+
+    # ---------- 开关 / 注册 / 自检 ----------
     def toggle_snapshot_tasks(self, on):
         """启用开关：先落配置再注册；注册失败必须把开关**回滚**（走查 P-34）。
 
@@ -110,24 +186,24 @@ class _SnapshotActions:
         self._register_snapshot_async(revert_to=prev if on else None)
 
     def _register_snapshot_async(self, revert_to=None):
-        self.status_var.set("正在写入快照任务…")
+        self.status_var.set("正在写入计划任务…")
         self.run_bg(lambda: ensure_snapshot_tasks(self.cfg),
                     lambda r: self._finish_snapshot_register(r, revert_to), busy=True)
 
     def _finish_snapshot_register(self, result, revert_to=None):
         if isinstance(result, Exception):
-            self.status_var.set("快照任务写入失败：%s" % result)
+            self.status_var.set("计划任务写入失败：%s" % result)
             self._revert_enabled(revert_to)
             return
         ok, out = result
         if not ok:
-            self.status_var.set("快照任务写入失败：%s" % (out or "").strip()[-120:])
-            self.msg.showerror("快照任务写入失败", out or "未知错误")
+            self.status_var.set("计划任务写入失败：%s" % (out or "").strip()[-120:])
+            self.msg.showerror("计划任务写入失败", out or "未知错误")
             self._revert_enabled(revert_to)
             return
         self.sch_panel.set_task_status(task_status_text(self.cfg))
-        self.status_var.set("快照任务已更新")
-        _write_event_log("快照任务已更新：%s" % task_status_text(self.cfg))
+        self.status_var.set("计划任务已更新")
+        _write_event_log("计划任务已更新：%s" % task_status_text(self.cfg))
 
     def _revert_enabled(self, revert_to):
         """注册失败时把开关恢复到操作前的状态，别让界面撒谎。"""
@@ -144,7 +220,7 @@ class _SnapshotActions:
             pass
 
     def _start_snapshot_auto_checks(self):
-        """启动对齐：注销旧任务，并重建快照任务。"""
+        """启动对齐：注销旧任务，并重建计划任务。"""
         if getattr(self, "_snapshot_checked", False):
             return
         self._snapshot_checked = True
@@ -163,14 +239,14 @@ class _SnapshotActions:
         """
         if isinstance(result, Exception):
             detail = "%s: %s" % (type(result).__name__, result)
-            self.status_var.set("快照任务自检失败：%s" % detail)
-            _write_event_log("快照任务自检失败：%s" % detail)
+            self.status_var.set("计划任务自检失败：%s" % detail)
+            _write_event_log("计划任务自检失败：%s" % detail)
             return
         ok, out = result
         if not ok:
             detail = (out or "").strip()[-160:] or "未知原因"
-            self.status_var.set("快照任务自检失败：%s" % detail)
-            _write_event_log("快照任务自检失败：%s" % detail)
+            self.status_var.set("计划任务自检失败：%s" % detail)
+            _write_event_log("计划任务自检失败：%s" % detail)
             return
         text = task_status_text(self.cfg)
         self.sch_panel.set_task_status(text)

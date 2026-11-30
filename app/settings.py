@@ -23,11 +23,13 @@ def tray_tooltip_text(cfg, last_verdict, title):
     """托盘悬停文案：快照任务摘要 + 屏幕状态（最多 120 字）。"""
     if not cfg.get("enabled"):
         return "%s\n快照任务未启用" % title
-    tasks = cfg.get("snapshot_tasks") or []
+    tasks = cfg.get("snapshot_schedules") or []
     if not tasks:
-        return "%s\n快照任务：还没有任务" % title
-    brief = "  ".join("%s %s" % (t.get("time"), t.get("name", "快照"))
-                      for t in tasks[:3])
+        return "%s\n快照：还没有计划" % title
+    names = {t.get("id"): (t.get("name") or "模板")
+             for t in (cfg.get("snapshot_templates") or [])}
+    brief = "  ".join("%s %s" % (s.get("time"), names.get(s.get("template"), "模板"))
+                      for s in tasks[:3])
     st = {"on": "亮着", "off": "已熄灭"}.get(
         (last_verdict or {}).get("state"), "未检测")
     return ("%s\n快照: %s\n屏幕: %s" % (title, brief, st))[:120]

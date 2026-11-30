@@ -1,16 +1,29 @@
 # -*- coding: utf-8 -*-
-"""快照任务面板：任务列表 + 抓取 + 启用开关。"""
+"""快照面板（v2.06）：上半是「布局模板」，下半是「计划」。
+
+模板 = 屏幕状态（可复用）；计划 = 时间 + 星期 + 选一个模板。
+以前一条任务同时绑定"布局 + 时间"，换个时间要重抓一次；现在一个模板可以挂多个时间。
+"""
 import tkinter as tk
 
 from ui.theme import UI
 from ui.widgets import Button, Card, Label, SectionTitle, Switch
 
 
+def _days_text(days):
+    if not days:
+        return "每天"
+    return "周" + ",".join(str(d) for d in days)
+
+
 class SnapshotPanel:
     def __init__(self, app, cfg):
         self.app = app
         self._actions_enabled = True
-        SectionTitle(app.body, "快照任务").pack(anchor="w", padx=26, pady=(14, 6))
+        SectionTitle(app.body, "快照：布局模板 + 计划").pack(
+            anchor="w", padx=26, pady=(14, 6))
+
+        # ---- 布局模板 ----
         card = Card(app.body)
         card.pack(fill="x", padx=14)
         self.inner = card.inner
@@ -19,20 +32,33 @@ class SnapshotPanel:
         self.switch = Switch(head, bool(cfg.get("enabled", False)),
                              self._on_toggle)
         self.switch.pack(side="left")
-        Label(head, "启用快照任务", size=9, bg=UI["card"]).pack(
+        Label(head, "启用计划", size=9, bg=UI["card"]).pack(
             side="left", padx=(8, 0))
         self.count_lbl = Label(head, "", size=8, color=UI["text3"],
                                bg=UI["card"])
         self.count_lbl.pack(side="right")
-        self.add_btn = Button(self.inner, "＋ 抓取当前为新任务",
-                              self.app.new_snapshot_task, kind="link",
+        self.add_btn = Button(self.inner, "＋ 抓取当前为新模板",
+                              self.app.new_snapshot_template, kind="link",
                               height=26, pad_bg=UI["card"])
         self.add_btn.pack(anchor="w", pady=(6, 0))
         self.list_box = tk.Frame(self.inner, bg=UI["card"])
         self.list_box.pack(fill="x", pady=(4, 0))
-        self.status_lbl = Label(self.inner, "", size=8, color=UI["text3"],
-                                bg=UI["card"], wraplength=360)
-        self.status_lbl.pack(fill="x", pady=(8, 0))
+
+        # ---- 计划 ----
+        SectionTitle(app.body, "计划").pack(anchor="w", padx=26, pady=(14, 6))
+        plan = Card(app.body)
+        plan.pack(fill="x", padx=14)
+        self.plan_inner = plan.inner
+        self.add_plan_btn = Button(self.plan_inner, "＋ 新建计划",
+                                   self.app.new_snapshot_schedule, kind="link",
+                                   height=26, pad_bg=UI["card"])
+        self.add_plan_btn.pack(anchor="w")
+        self.plan_box = tk.Frame(self.plan_inner, bg=UI["card"])
+        self.plan_box.pack(fill="x", pady=(4, 0))
+
+        self.status_lbl = Label(app.body, "", size=8, color=UI["text3"],
+                                bg=UI["card"], wraplength=420)
+        self.status_lbl.pack(fill="x", padx=26, pady=(10, 0))
         self.render()
 
     def _on_toggle(self, value):
@@ -42,21 +68,28 @@ class SnapshotPanel:
         self.app.toggle_snapshot_tasks(bool(value))
 
     def render(self):
-        for w in self.list_box.winfo_children():
-            w.destroy()
-        tasks = list(self.app.cfg.get("snapshot_tasks") or [])
-        self.count_lbl.config(text="%d 个" % len(tasks))
-        if not tasks:
-            Label(self.list_box, "还没有快照任务；点上面“抓取当前为新任务”。",
+        for box in (self.list_box, self.plan_box):
+            for w in box.winfo_children():
+                w.destroy()
+        templates = list(self.app.cfg.get("snapshot_templates") or [])
+        schedules = list(self.app.cfg.get("snapshot_schedules") or [])
+        self.count_lbl.config(
+            text="%d 模板 / %d 计划" % (len(templates), len(schedules)))
+        self._render_templates(templates)
+        self._render_schedules(schedules, templates)
+
+    def _render_templates(self, templates):
+        if not templates:
+            Label(self.list_box, "还没有模板；点上面“抓取当前为新模板”。",
                   size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=4)
             return
-        for i, t in enumerate(tasks):
+        for i, t in enumerate(templates):
             row = tk.Frame(self.list_box, bg=UI["card"])
             row.pack(fill="x", pady=2)
-            Button(row, "删除", lambda i=i: self.app.delete_snapshot_task(i),
+            Button(row, "删除", lambda i=i: self.app.delete_snapshot_template(i),
                    kind="link", height=20, width=36, pad_bg=UI["card"],
                    font_size=8).pack(side="right")
-            Button(row, "编辑", lambda i=i: self.app.edit_snapshot_task(i),
+            Button(row, "编辑", lambda i=i: self.app.edit_snapshot_template(i),
                    kind="link", height=20, width=36, pad_bg=UI["card"],
                    font_size=8).pack(side="right", padx=(0, 4))
             Button(row, "执行", lambda i=i: self.app.apply_snapshot_now(i),
@@ -64,19 +97,39 @@ class SnapshotPanel:
                    font_size=8).pack(side="right", padx=(0, 4))
             txt = tk.Frame(row, bg=UI["card"])
             txt.pack(side="left", fill="x", expand=True)
-            Label(txt, "%s · %s" % (t.get("time", "--:--"),
-                                    t.get("name", "快照任务")),
-                  size=9, bg=UI["card"]).pack(anchor="w")
+            Label(txt, t.get("name") or "布局模板", size=9,
+                  bg=UI["card"]).pack(anchor="w")
             on = sum(1 for s in t.get("screens", []) if s.get("active"))
-            Label(txt, "%d 块点亮 / %d 块记录 · %s" % (
-                on, len(t.get("screens", [])),
-                "每天" if not t.get("days") else "周" + ",".join(
-                    str(d) for d in t.get("days", []))),
-                size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
+            Label(txt, "%d 块点亮 / %d 块记录" % (on, len(t.get("screens", []))),
+                  size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
+
+    def _render_schedules(self, schedules, templates):
+        if not schedules:
+            Label(self.plan_box, "还没有计划；点上面“新建计划”选个模板和时间。",
+                  size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=4)
+            return
+        names = {t.get("id"): (t.get("name") or "布局模板") for t in templates}
+        for i, s in enumerate(schedules):
+            row = tk.Frame(self.plan_box, bg=UI["card"])
+            row.pack(fill="x", pady=2)
+            Button(row, "删除", lambda i=i: self.app.delete_snapshot_schedule(i),
+                   kind="link", height=20, width=36, pad_bg=UI["card"],
+                   font_size=8).pack(side="right")
+            Button(row, "编辑", lambda i=i: self.app.edit_snapshot_schedule(i),
+                   kind="link", height=20, width=36, pad_bg=UI["card"],
+                   font_size=8).pack(side="right", padx=(0, 4))
+            txt = tk.Frame(row, bg=UI["card"])
+            txt.pack(side="left", fill="x", expand=True)
+            Label(txt, "%s · %s" % (s.get("time", "--:--"),
+                                    _days_text(s.get("days"))),
+                  size=9, bg=UI["card"]).pack(anchor="w")
+            Label(txt, "使用模板：%s" % names.get(s.get("template"), "（已丢失）"),
+                  size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
 
     def set_actions_enabled(self, enabled):
         self._actions_enabled = bool(enabled)
         self.add_btn.set_enabled(enabled)
+        self.add_plan_btn.set_enabled(enabled)
 
     def set_task_status(self, info):
         if isinstance(info, dict):

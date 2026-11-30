@@ -47,9 +47,10 @@ class UiDecisionTest(unittest.TestCase):
         cfg["enabled"] = False
         self.assertIn("快照任务未启用", mb.tray_tooltip_text(cfg, None, "MB"))
         cfg["enabled"] = True
-        cfg["snapshot_tasks"] = [{
-            "name": "串流", "time": "08:30", "days": [],
-            "screens": [{"anchor": "a", "active": True}]}]
+        cfg["snapshot_templates"] = [{
+            "id": "t1", "name": "串流", "screens": [{"anchor": "a"}]}]
+        cfg["snapshot_schedules"] = [{
+            "id": "s1", "template": "t1", "time": "08:30", "days": []}]
         txt = mb.tray_tooltip_text(cfg, {"state": "off"}, "MB")
         self.assertIn("08:30", txt)
         self.assertIn("已熄灭", txt)

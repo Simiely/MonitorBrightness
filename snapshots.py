@@ -8,6 +8,8 @@
 import copy
 from datetime import datetime
 
+from domain.timeutil import parse_hhmm
+
 from core.config import save_config
 from core.logging import dlog
 from hw.ccd import (
@@ -119,8 +121,7 @@ def capture_snapshot(name="当前布局"):
                         "active": False, "level": 0, "primary": False,
                         "side": "right", "align": "top",
                         "w": int(w), "h": int(h)})
-    return {"name": name, "time": "22:00", "days": [],
-            "screens": screens}, None
+    return {"name": name, "screens": screens}, None
 
 
 def _row_vdd(rows, anchor):
@@ -276,39 +277,72 @@ def find_due_task(tasks, now=None):
     return None
 
 
-def find_task_by_id(cfg, task_id):
-    """按 id 找快照任务。计划任务 action 里带的就是这个 id（K-01/K-02 的解法）。"""
-    tid = str(task_id or "").strip().lower()
+def find_template(cfg, template_id):
+    """按 id 取布局模板。"""
+    tid = str(template_id or "").strip().lower()
     if not tid:
         return None
-    for t in cfg.get("snapshot_tasks") or []:
+    for t in cfg.get("snapshot_templates") or []:
         if str(t.get("id") or "").lower() == tid:
             return t
     return None
 
 
-def apply_due_snapshot(cfg, task_id=None):
-    """有 id 就按 id 认领（Windows 指定了跑哪条）；没 id 才退回按 HH:MM 匹配。
-
-    没 id 的分支只服务 v2.05.0 遗留任务和手动 `--apply-snapshot-schedule`。
-    """
-    if task_id:
-        task = find_task_by_id(cfg, task_id)
-        if task is None:
-            return None, "快照任务 %s 已不存在（可能被删了），本次不执行" % task_id
-        return apply_snapshot_task(task, cfg)
-    task = find_due_task(cfg.get("snapshot_tasks", []))
-    if task is None:
-        return None, "当前时间没有匹配的快照任务"
-    return apply_snapshot_task(task, cfg)
+def find_schedule(cfg, schedule_id):
+    """按 id 取计划（Windows 任务 action 里带的就是它）。"""
+    sid = str(schedule_id or "").strip().lower()
+    if not sid:
+        return None
+    for s in cfg.get("snapshot_schedules") or []:
+        if str(s.get("id") or "").lower() == sid:
+            return s
+    return None
 
 
-def save_task(cfg, task, old_index=None):
-    """保存/替换任务；返回 (ok, err)。"""
-    tasks = [copy.deepcopy(t) for t in (cfg.get("snapshot_tasks") or [])]
-    if old_index is not None and 0 <= old_index < len(tasks):
-        tasks[old_index] = task
+def schedule_template(cfg, schedule):
+    """计划 → 模板；任一环缺失返回 (None, 人话原因)。"""
+    if not schedule:
+        return None, "计划不存在"
+    tpl = find_template(cfg, schedule.get("template"))
+    if tpl is None:
+        return None, "计划引用的布局模板已不存在（可能被删了）"
+    return tpl, ""
+
+
+def apply_due_snapshot(cfg, schedule_id=None):
+    """有 id 就按 id 认领（Windows 指定了跑哪条）；没 id 才退回按 HH:MM 匹配。"""
+    if schedule_id:
+        sch = find_schedule(cfg, schedule_id)
+        if sch is None:
+            return None, "计划 %s 已不存在（可能被删了），本次不执行" % schedule_id
     else:
-        tasks.append(task)
-    cfg["snapshot_tasks"] = tasks
+        sch = find_due_task(cfg.get("snapshot_schedules") or [])
+        if sch is None:
+            return None, "当前时间没有匹配的计划"
+    tpl, why = schedule_template(cfg, sch)
+    if tpl is None:
+        return None, why
+    return apply_snapshot_task(tpl, cfg)
+
+
+def save_template(cfg, template, old_index=None):
+    """保存/替换模板；返回 (ok, err)。"""
+    rows = [copy.deepcopy(t) for t in (cfg.get("snapshot_templates") or [])]
+    if old_index is not None and 0 <= old_index < len(rows):
+        rows[old_index] = template
+    else:
+        rows.append(template)
+    cfg["snapshot_templates"] = rows
+    return save_config(cfg)
+
+
+def save_schedule(cfg, schedule, old_index=None):
+    """保存/替换计划；返回 (ok, err)。"""
+    rows = [copy.deepcopy(s) for s in (cfg.get("snapshot_schedules") or [])]
+    if old_index is not None and 0 <= old_index < len(rows):
+        rows[old_index] = schedule
+    else:
+        rows.append(schedule)
+    rows.sort(key=lambda s: parse_hhmm(s.get("time"), (0, 0)))
+    cfg["snapshot_schedules"] = rows
     return save_config(cfg)

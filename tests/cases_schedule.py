@@ -599,12 +599,14 @@ class SnapshotScheduleTest(TempConfigCase):
     """v2.05.1：一条快照一个计划任务，任务名与 action 都带 id（走查 K-01/K-02）。"""
 
     def _cfg(self):
-        return {"enabled": True, "snapshot_tasks": [
-            {"id": "ab12cd34", "name": "串流", "time": "22:00", "days": [],
-             "screens": [{"anchor": "a", "active": True}]},
-            {"id": "ef56ab78", "name": "工作", "time": "09:00", "days": [1, 2],
-             "screens": [{"anchor": "a", "active": True}]},
-        ]}
+        return {"enabled": True,
+                "snapshot_templates": [
+                    {"id": "t1", "name": "串流", "screens": [{"anchor": "a"}]},
+                    {"id": "t2", "name": "工作", "screens": [{"anchor": "a"}]}],
+                "snapshot_schedules": [
+                    {"id": "ab12cd34", "template": "t1", "time": "22:00", "days": []},
+                    {"id": "ef56ab78", "template": "t2", "time": "09:00", "days": [1, 2]},
+                ]}
 
     def test_each_task_gets_its_own_windows_task_and_action(self):
         script = snap_mod.build_register_script(self._cfg())
@@ -631,8 +633,11 @@ class SnapshotScheduleTest(TempConfigCase):
         self.assertIn("UNREGISTER_OK", script)
 
     def test_status_text_respects_days(self):
-        cfg = {"enabled": True, "snapshot_tasks": [
-            {"id": "x1", "name": "只在周一", "time": "08:00", "days": [1]}]}
+        cfg = {"enabled": True,
+               "snapshot_templates": [{"id": "t1", "name": "只在周一",
+                                       "screens": [{"anchor": "a"}]}],
+               "snapshot_schedules": [{"id": "x1", "template": "t1",
+                                       "time": "08:00", "days": [1]}]}
         now = datetime(2026, 11, 30, 12, 0)          # 周一 12:00，今天 08:00 已过
         text = snap_mod.task_status_text(cfg, now)
         self.assertIn("12-07 08:00", text)
@@ -641,5 +646,5 @@ class SnapshotScheduleTest(TempConfigCase):
     def test_status_text_disabled_and_empty(self):
         self.assertEqual(snap_mod.task_status_text({"enabled": False}), "快照任务未启用")
         self.assertEqual(snap_mod.task_status_text({"enabled": True,
-                                                    "snapshot_tasks": []}),
-                         "还没有快照任务")
+                                                    "snapshot_schedules": []}),
+                         "还没有计划")

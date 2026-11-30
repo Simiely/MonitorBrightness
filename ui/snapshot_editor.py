@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""快照任务编辑器（v2.05.2 从 ui/sheets.py 拆出）。
+"""快照编辑弹层：布局模板 + 计划（v2.06 起两者分开）。
 
-两个原因：
-1. `ui/sheets.py` 已经涨到 700+ 行，触发架构红线（单文件上限 700）；
-2. 编辑器要展示虚拟屏支持的分辨率，而 **ui 层不许 import hw** ——
-   模式清单由 app 层（可以 import hw）查好，按 `{锚点: [(w,h,hz)]}` 注入。
+- `TemplateEditor`：一组显示器状态（谁亮、亮度、主屏、左右/上下、虚拟屏分辨率），
+  可被任意多个计划复用。
+- `ScheduleEditor`：时间 + 星期 + 选哪个模板。
+
+拆在 ui 层的原因是 `ui/sheets.py` 已到 700 行红线；且 ui 不许 import hw，
+虚拟屏的模式清单由 app 层查好后注入（见 `app/snapshot_actions.py`）。
 """
 import re
 import tkinter as tk
@@ -16,7 +18,7 @@ from ui.widgets import Label, Segmented, TimeField, WeekdayPicker
 
 
 def _display_no(dev):
-    """`\\.\\DISPLAY2` → 2；取不到返回 None。"""
+    """`\\\\.\\DISPLAY2` → 2；取不到返回 None。"""
     m = re.search(r"(?i)DISPLAY\s*(\d+)", str(dev or ""))
     return int(m.group(1)) if m else None
 
@@ -42,13 +44,14 @@ def _mode_text(w, h, hz=0):
     return "%d×%d%s" % (int(w), int(h), " @%d" % int(hz) if hz else "")
 
 
-class SnapshotEditor(Sheet):
-    """快照任务编辑：时间/重复 + 每块屏的亮灭、亮度、主屏、左右/上下。"""
+class TemplateEditor(Sheet):
+    """布局模板：名称 + 每块屏的亮灭、亮度、主屏、左右上下、虚拟屏分辨率。"""
 
-    def __init__(self, app, task, on_save, modes=None):
-        super().__init__(app, "编辑快照任务",
-                         "先抓取当前状态，再改哪些屏亮、亮度与相对位置。", width=500)
-        self.task = dict(task)
+    def __init__(self, app, template, on_save, modes=None):
+        super().__init__(app, "编辑布局模板",
+                         "模板只描述“屏幕应该长什么样”，可以被多个计划复用。",
+                         width=500)
+        self.template = dict(template)
         self._on_save = on_save
         # {锚点: [(宽, 高, 刷新率)]} 由 app 层查好后注入（ui 层不许 import hw）
         self._modes = modes or {}
@@ -56,36 +59,27 @@ class SnapshotEditor(Sheet):
         box.pack(fill="x", pady=(4, 0))
 
         Label(box, "名称", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
-        self.name_var = tk.StringVar(value=task.get("name", "快照任务"))
+        self.name_var = tk.StringVar(value=template.get("name", "布局模板"))
         tk.Entry(box, textvariable=self.name_var, bg=UI["fill"], fg=UI["text"],
                  insertbackground=UI["text"], relief="flat").pack(
                      fill="x", pady=(4, 10), ipady=4)
-
-        Label(box, "时间", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
-        self.time_field = TimeField(box, task.get("time", "22:00"),
-                                    bg=UI["card"])
-        self.time_field.pack(anchor="w", pady=(4, 10))
-
-        Label(box, "重复", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
-        self.days_picker = WeekdayPicker(box, task.get("days"))
-        self.days_picker.pack(anchor="w", pady=(4, 10))
 
         Label(box, "显示器状态", size=9, color=UI["text2"],
               bg=UI["card"]).pack(anchor="w")
         Label(box, "主屏固定在 (0,0)；其它屏选左/右和上/下对齐。",
               size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=(2, 4))
         self.primary_var = tk.StringVar(
-            value=next((s.get("anchor") for s in task.get("screens", [])
+            value=next((s.get("anchor") for s in template.get("screens", [])
                         if s.get("primary")), ""))
         self.screen_rows = []
-        for s in task.get("screens", []):
+        for s in template.get("screens", []):
             self._build_screen_row(box, s)
 
-        if not task.get("screens"):
-            Label(box, "当前任务没有显示器（请重新抓取）。", size=8,
+        if not template.get("screens"):
+            Label(box, "当前模板没有显示器（请重新抓取）。", size=8,
                   color=UI["text3"], bg=UI["card"]).pack(anchor="w")
 
-        self.ok_btn.set_text("保存快照")
+        self.ok_btn.set_text("保存模板")
         self.ok_btn._command = self._do_save
         self.show()
 
@@ -145,10 +139,6 @@ class SnapshotEditor(Sheet):
                                  "mode": mode_box, "modes": modes})
 
     def _do_save(self):
-        t = self.time_field.get_time()
-        if not t:
-            self.app.msg.showerror("格式不对", "时间需要写成 HH:MM，例如 22:00。")
-            return
         screens = []
         for item in self.screen_rows:
             s = dict(item["screen"])
@@ -169,11 +159,66 @@ class SnapshotEditor(Sheet):
             screens.append(s)
         active = [s for s in screens if s["active"]]
         if not active:
-            self.app.msg.showerror("至少点亮一块屏", "快照里至少要有一块启用的显示器。")
+            self.app.msg.showerror("至少点亮一块屏", "模板里至少要有一块启用的显示器。")
             return
         if not any(s["primary"] for s in active):
             active[0]["primary"] = True
-        self._on_save({"name": self.name_var.get().strip() or "快照任务",
-                       "time": t, "days": self.days_picker.get(),
+        self._on_save({"id": self.template.get("id"),
+                       "name": self.name_var.get().strip() or "布局模板",
                        "screens": screens})
+        self.close()
+
+
+class ScheduleEditor(Sheet):
+    """计划：选模板 + 时间 + 重复星期。"""
+
+    def __init__(self, app, schedule, templates, on_save):
+        super().__init__(app, "编辑计划",
+                         "计划只决定“什么时候执行”，执行内容来自所选模板。",
+                         width=430)
+        self.schedule = dict(schedule)
+        self._templates = list(templates or [])
+        self._on_save = on_save
+        box = tk.Frame(self.body, bg=UI["card"])
+        box.pack(fill="x", pady=(4, 0))
+
+        Label(box, "使用模板", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
+        names = [t.get("name") or "布局模板" for t in self._templates]
+        self.tpl_box = ttk.Combobox(box, values=names, state="readonly")
+        cur = next((i for i, t in enumerate(self._templates)
+                    if t.get("id") == schedule.get("template")), None)
+        if names:
+            self.tpl_box.current(0 if cur is None else cur)
+        else:
+            self.tpl_box.set("还没有布局模板")
+            self.tpl_box.state(["disabled"])
+        self.tpl_box.pack(fill="x", pady=(4, 10), ipady=3)
+
+        Label(box, "时间", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
+        self.time_field = TimeField(box, schedule.get("time", "22:00"),
+                                    bg=UI["card"])
+        self.time_field.pack(anchor="w", pady=(4, 10))
+
+        Label(box, "重复", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
+        self.days_picker = WeekdayPicker(box, schedule.get("days"))
+        self.days_picker.pack(anchor="w", pady=(4, 10))
+
+        self.ok_btn.set_text("保存计划")
+        self.ok_btn._command = self._do_save
+        self.show()
+
+    def _do_save(self):
+        if not self._templates:
+            self.app.msg.showerror("没有可用模板", "先抓取一个布局模板，再建计划。")
+            return
+        t = self.time_field.get_time()
+        if not t:
+            self.app.msg.showerror("格式不对", "时间需要写成 HH:MM，例如 22:00。")
+            return
+        i = self.tpl_box.current()
+        if not (0 <= i < len(self._templates)):
+            i = 0
+        self._on_save({"id": self.schedule.get("id"),
+                       "template": self._templates[i].get("id"),
+                       "time": t, "days": self.days_picker.get()})
         self.close()

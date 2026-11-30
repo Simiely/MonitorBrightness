@@ -21,7 +21,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.05.5"     # 编辑器按「显示器N」区分同型号屏
+APP_VERSION = "2.06.0"     # 布局模板与计划分开：模板可复用
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
@@ -46,9 +46,11 @@ SETTINGS = (
     # 快捷预设：三个按钮的亮度值，用户可改（0/75/100 是出厂默认）
     {"key": "presets", "kind": "levels", "default": [0, 75, 100]},
     {"key": "slots", "kind": "slots", "default": DEFAULT_SLOTS},
-    # v2.05：快照任务。每个任务记录一组显示器状态 + 每日/每周触发时间；
-    # 旧 slots 保留只用于兼容读取，界面和任务注册不再使用。
-    {"key": "snapshot_tasks", "kind": "snapshot_tasks", "default": []},
+    # v2.06：布局模板与计划分开。模板 = 一组显示器状态（可复用），
+    # 计划 = 时间/星期 + 引用哪个模板。旧 snapshot_tasks 在 load_config 里自动迁移
+    # （屏幕构成完全相同的合并成一个模板），旧 slots 仅兼容读取。
+    {"key": "snapshot_templates", "kind": "snapshot_templates", "default": []},
+    {"key": "snapshot_schedules", "kind": "snapshot_schedules", "default": []},
     {"key": "enabled", "kind": "flag", "default": False},
     {"key": "catch_up_on_logon", "kind": "flag", "default": True},
     {"key": "screen_auto_relight_min", "kind": "level", "default": 0},    # 熄灭后 N 分钟自动点亮（0=关）
@@ -78,7 +80,7 @@ SETTINGS = (
     {"key": "window_follow", "kind": "flag", "default": True},
 )
 SETTING_BY_KEY = {s["key"]: s for s in SETTINGS}
-CONFIG_VERSION = 10
+CONFIG_VERSION = 11
 
 
 def coerce_setting(key, value):
@@ -98,8 +100,10 @@ def coerce_setting(key, value):
         return bool(value)
     if kind == "slots":
         return _coerce_slots(value)
-    if kind == "snapshot_tasks":
-        return _coerce_snapshot_tasks(value)
+    if kind == "snapshot_templates":
+        return _coerce_snapshot_templates(value)
+    if kind == "snapshot_schedules":
+        return _coerce_snapshot_schedules(value)
     if kind == "levels":
         return _coerce_levels(value, spec["default"])
     if kind == "ids":
@@ -311,22 +315,30 @@ def _coerce_snapshot_screen(s):
     }
 
 
-def _coerce_snapshot_tasks(value):
-    """快照任务：校验到界面能安全使用的形状；坏项丢弃，不毁整份配置。"""
+def _ensure_one_primary(screens):
+    """主屏最多一块；一块都没选就把第一块点亮的设为主屏。"""
+    prim = [s for s in screens if s["primary"] and s["active"]]
+    if len(prim) > 1:
+        for s in prim[1:]:
+            s["primary"] = False
+    elif not prim:
+        first = next((s for s in screens if s["active"]), None)
+        if first is not None:
+            first["primary"] = True
+
+
+def _coerce_snapshot_templates(value):
+    """布局模板：id + 名称 + 一组屏幕状态；坏项丢弃，不毁整份配置。"""
     if not isinstance(value, (list, tuple)):
         return []
-    out = []
-    seen_ids = set()
+    out, seen = [], set()
     for item in value[:64]:
         if not isinstance(item, dict):
             continue
-        t = normalize_time_input(item.get("time")) or ""
-        if not t:
-            continue
         tid = _snap_task_id(item.get("id"))
-        while tid in seen_ids:               # 手改配置撞 id 时另发一个，避免任务名打架
+        while tid in seen:               # 撞 id 会撞 Windows 任务名/引用
             tid = uuid.uuid4().hex[:8]
-        seen_ids.add(tid)
+        seen.add(tid)
         screens = []
         for s in (item.get("screens") or [])[:32]:
             got = _coerce_snapshot_screen(s)
@@ -334,21 +346,80 @@ def _coerce_snapshot_tasks(value):
                 screens.append(got)
         if not screens:
             continue
-        # 主屏最多一块；没选就把第一块设为主屏
-        prim = [s for s in screens if s["primary"] and s["active"]]
-        if len(prim) > 1:
-            for s in prim[1:]:
-                s["primary"] = False
-        elif not prim:
-            first = next((s for s in screens if s["active"]), None)
-            if first is not None:
-                first["primary"] = True
+        _ensure_one_primary(screens)
         out.append({"id": tid,
-                    "name": str(item.get("name") or "快照任务")[:40],
-                    "time": t, "days": normalize_days(item.get("days")),
+                    "name": str(item.get("name") or "布局模板")[:40],
                     "screens": screens})
+    return out
+
+
+def _coerce_snapshot_schedules(value):
+    """计划：时间/星期 + 模板 id。引用不存在的模板由 load_config 统一清掉。"""
+    if not isinstance(value, (list, tuple)):
+        return []
+    out, seen = [], set()
+    for item in value[:128]:
+        if not isinstance(item, dict):
+            continue
+        t = normalize_time_input(item.get("time")) or ""
+        tpl = str(item.get("template") or "").strip().lower()
+        if not t or not tpl:
+            continue
+        sid = _snap_task_id(item.get("id"))
+        while sid in seen:
+            sid = uuid.uuid4().hex[:8]
+        seen.add(sid)
+        out.append({"id": sid, "template": tpl, "time": t,
+                    "days": normalize_days(item.get("days"))})
     out.sort(key=lambda x: parse_hhmm(x["time"], (0, 0)))
     return out
+
+
+def _screens_key(screens):
+    """把屏幕构成压成可比较的串：迁移时用它合并“完全一样”的布局。"""
+    rows = sorted(
+        (str(s.get("anchor") or ""), 1 if s.get("active") else 0,
+         int(s.get("level") or 0), 1 if s.get("primary") else 0,
+         str(s.get("side") or ""), str(s.get("align") or ""),
+         int(s.get("w") or 0), int(s.get("h") or 0), int(s.get("hz") or 0),
+         1 if s.get("vdd") else 0)
+        for s in screens)
+    return json.dumps(rows, ensure_ascii=False)
+
+
+def _migrate_snapshot_tasks(raw):
+    """v10 → v11：一条旧任务 → 一个计划 + 一个模板；屏幕构成相同的合并模板。
+
+    计划沿用旧任务的 id，所以 Windows 任务名与 `--apply-snapshot-schedule <id>`
+    参数都不断裂；模板另发 id。旧键不从 raw 里删，只是不再写回（SETTINGS 里没有它）。
+    """
+    tasks = raw.get("snapshot_tasks")
+    if not isinstance(tasks, (list, tuple)) or not tasks:
+        return raw
+    if raw.get("snapshot_templates") or raw.get("snapshot_schedules"):
+        return raw                      # 已迁移过：绝不覆盖用户后来的编辑
+    templates, by_key, schedules = [], {}, []
+    for item in tasks[:64]:
+        if not isinstance(item, dict):
+            continue
+        screens = [s for s in (item.get("screens") or []) if isinstance(s, dict)]
+        if not screens:
+            continue
+        key = _screens_key(screens)
+        tpl = by_key.get(key)
+        if tpl is None:
+            tpl = {"id": uuid.uuid4().hex[:8],
+                   "name": str(item.get("name") or "布局模板")[:40],
+                   "screens": screens}
+            by_key[key] = tpl
+            templates.append(tpl)
+        schedules.append({"id": item.get("id") or uuid.uuid4().hex[:8],
+                          "template": tpl["id"],
+                          "time": item.get("time") or "22:00",
+                          "days": item.get("days") or []})
+    if not templates:
+        return raw
+    return dict(raw, snapshot_templates=templates, snapshot_schedules=schedules)
 
 
 def default_config():
@@ -394,6 +465,8 @@ def load_config():
             raw = json.load(f)
         if not isinstance(raw, dict):
             raise ValueError("顶层不是 JSON 对象")
+        # v10 -> v11 迁移：snapshot_tasks 拆成模板 + 计划
+        raw = _migrate_snapshot_tasks(raw)
         # v2 -> v3 迁移：day/night 四键 -> slots 两档
         if "slots" not in raw and "day_time" in raw:
             raw = dict(raw, slots=[
@@ -420,6 +493,10 @@ def load_config():
         for key in SETTING_BY_KEY:
             if key in raw:
                 cfg[key] = coerce_setting(key, raw[key])
+        # 计划引用了不存在的模板（手改配置/迁移残缺）→ 丢掉，避免注册空任务
+        tpl_ids = {x["id"] for x in cfg.get("snapshot_templates") or []}
+        cfg["snapshot_schedules"] = [s for s in (cfg.get("snapshot_schedules") or [])
+                                     if s.get("template") in tpl_ids]
         cfg["models"] = _load_model_cache(raw)
         diag_set_enabled(cfg.get("diag_log", True))
     except Exception as e:

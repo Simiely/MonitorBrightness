@@ -26,9 +26,18 @@ TASK_PREFIX = "MonitorBrightness_Snapshot"
 TASK_SNAPSHOT = TASK_PREFIX          # v2.05.0 的单任务名：只用于清理，不再创建
 
 
-def task_name(task):
-    """配置里的快照任务 → Windows 任务名（id 由 core.config 保证是 8 位十六进制）。"""
-    return "%s_%s" % (TASK_PREFIX, task.get("id"))
+def task_name(schedule):
+    """计划 → Windows 任务名（id 由 core.config 保证是 8 位十六进制）。"""
+    return "%s_%s" % (TASK_PREFIX, schedule.get("id"))
+
+
+def _template_name(cfg, schedule):
+    """计划引用的模板名；缺了就写占位，注册脚本不能因为名字缺失而失败。"""
+    tid = str(schedule.get("template") or "")
+    for t in cfg.get("snapshot_templates") or []:
+        if str(t.get("id") or "") == tid:
+            return str(t.get("name") or "布局模板")
+    return "布局模板"
 
 
 def _action_arg(task_id=None):
@@ -53,9 +62,9 @@ def _settings_line():
 
 
 def build_register_script(cfg):
-    tasks = [t for t in (cfg.get("snapshot_tasks") or []) if t.get("id")]
+    tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
     exe, _arg = _action_arg()
-    keep = [task_name(t) for t in tasks]
+    keep = [task_name(s) for s in tasks]
     lines = [
         "$ErrorActionPreference = 'Stop'",
         _settings_line(),
@@ -87,7 +96,7 @@ def build_register_script(cfg):
             "  Register-ScheduledTask -TaskName %s -Action $a%d -Trigger $t%d "
             "-Settings $settings -Description %s | Out-Null"
             % (_ps_quote(name), i, i,
-               _ps_quote("MonitorBrightness 快照：%s" % (t.get("name") or ""))),
+               _ps_quote("MonitorBrightness 布局：%s" % _template_name(cfg, t))),
             "}",
         ]
     lines += [
@@ -124,8 +133,8 @@ def unregister_snapshot_tasks():
 
 
 def ensure_snapshot_tasks(cfg):
-    """对齐：未启用/没有任务 → 全部注销；否则按当前配置逐条注册。"""
-    tasks = [t for t in (cfg.get("snapshot_tasks") or []) if t.get("id")]
+    """对齐：未启用/没有计划 → 全部注销；否则按当前配置逐条注册。"""
+    tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
     if not cfg.get("enabled") or not tasks:
         ok, out = unregister_snapshot_tasks()
         return ok, ("快照任务未启用，已清理旧任务" if ok else
@@ -154,14 +163,14 @@ def _next_trigger(tasks, now=None):
 
 
 def task_status_text(cfg, now=None):
-    tasks = [t for t in (cfg.get("snapshot_tasks") or []) if t.get("id")]
+    tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
     if not cfg.get("enabled"):
         return "快照任务未启用"
     if not tasks:
-        return "还没有快照任务"
+        return "还没有计划"
     nxt = _next_trigger(tasks, now)
     if nxt is None:
-        return "已启用 %d 个快照任务，暂无下次触发" % len(tasks)
+        return "已启用 %d 个计划，暂无下次触发" % len(tasks)
     task, when = nxt
-    return "已启用 %d 个快照任务，下次触发 %s（%s）" % (
-        len(tasks), when.strftime("%m-%d %H:%M"), task.get("name") or "快照")
+    return "已启用 %d 个计划，下次触发 %s（%s）" % (
+        len(tasks), when.strftime("%m-%d %H:%M"), _template_name(cfg, task))

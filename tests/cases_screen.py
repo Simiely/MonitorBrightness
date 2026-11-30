@@ -6,7 +6,10 @@ from unittest import mock
 
 import app.snapshot_actions as snap_actions_mod
 import snapshots
-from core.config import _coerce_snapshot_tasks
+from core.config import (
+    _coerce_snapshot_schedules, _coerce_snapshot_templates,
+    _migrate_snapshot_tasks,
+)
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
@@ -715,8 +718,8 @@ class SnapshotTaskTest(unittest.TestCase):
         self.assertEqual(got["R"], (2560, 0, 1280, 1024))
 
     def test_task_coercion_keeps_one_primary(self):
-        tasks = _coerce_snapshot_tasks([{
-            "name": "x", "time": "22:00", "days": [],
+        tasks = _coerce_snapshot_templates([{
+            "name": "x",
             "screens": [
                 {"anchor": "a", "primary": True, "active": True},
                 {"anchor": "b", "primary": True, "active": True},
@@ -763,36 +766,37 @@ class SnapshotIdentityTest(unittest.TestCase):
     """v2.05.1：快照任务 id —— Windows 任务名与 CLI 参数的唯一桥梁。"""
 
     def test_coercion_assigns_stable_id(self):
-        tasks = _coerce_snapshot_tasks([{"time": "22:00",
-                                         "screens": [{"anchor": "a"}]}])
+        tasks = _coerce_snapshot_templates([{"screens": [{"anchor": "a"}]}])
         tid = tasks[0]["id"]
         self.assertEqual(len(tid), 8)
-        again = _coerce_snapshot_tasks(tasks)
+        again = _coerce_snapshot_templates(tasks)
         self.assertEqual(again[0]["id"], tid, "已有 id 必须原样保留，否则任务名会漂移")
 
     def test_coercion_replaces_bad_id_and_dedups(self):
-        tasks = _coerce_snapshot_tasks([
-            {"id": "bad!", "time": "22:00", "screens": [{"anchor": "a"}]},
-            {"id": "bad!", "time": "21:00", "screens": [{"anchor": "a"}]}])
+        tasks = _coerce_snapshot_templates([
+            {"id": "bad!", "screens": [{"anchor": "a"}]},
+            {"id": "bad!", "screens": [{"anchor": "b"}]}])
         ids = [t["id"] for t in tasks]
         self.assertEqual(len(set(ids)), 2, "撞 id 会撞 Windows 任务名")
         self.assertTrue(all(len(i) == 8 for i in ids))
 
     def test_apply_due_snapshot_prefers_id_over_clock(self):
         """带 id 时按 id 认领，不看当前分钟 —— 跨分钟补跑靠它（K-02）。"""
-        cfg = {"enabled": True, "snapshot_tasks": [
-            {"id": "aaaa1111", "name": "A", "time": "22:00", "days": [],
-             "screens": [{"anchor": "x", "active": True}]},
-            {"id": "bbbb2222", "name": "B", "time": "22:00", "days": [],
-             "screens": [{"anchor": "y", "active": True}]}]}
+        cfg = {"enabled": True,
+               "snapshot_templates": [
+                   {"id": "t1", "name": "A", "screens": [{"anchor": "x"}]},
+                   {"id": "t2", "name": "B", "screens": [{"anchor": "y"}]}],
+               "snapshot_schedules": [
+                   {"id": "aaaa1111", "template": "t1", "time": "22:00", "days": []},
+                   {"id": "bbbb2222", "template": "t2", "time": "22:00", "days": []}]}
         got = []
         with mock.patch.object(snapshots, "apply_snapshot_task",
-                               side_effect=lambda t, c: got.append(t["id"]) or ([], [])):
+                               side_effect=lambda tpl, c: got.append(tpl["name"]) or ([], [])):
             snapshots.apply_due_snapshot(cfg, "bbbb2222")
-        self.assertEqual(got, ["bbbb2222"])
+        self.assertEqual(got, ["B"], "按计划 id 找到它引用的模板")
 
     def test_apply_due_snapshot_unknown_id_does_nothing(self):
-        cfg = {"enabled": True, "snapshot_tasks": []}
+        cfg = {"enabled": True, "snapshot_templates": [], "snapshot_schedules": []}
         ok, msg = snapshots.apply_due_snapshot(cfg, "nope")
         self.assertIsNone(ok)
         self.assertIn("已不存在", msg)
@@ -815,9 +819,10 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         fake = self._Fake()
         fake.cfg = mb.default_config()
         fake.cfg["enabled"] = False          # 从"关"开始，才测得出开启失败的回滚
-        fake.cfg["snapshot_tasks"] = [{"id": "aaaa1111", "name": "n",
-                                       "time": "22:00", "days": [],
-                                       "screens": [{"anchor": "a"}]}]
+        fake.cfg["snapshot_templates"] = [{"id": "t1", "name": "n",
+                                           "screens": [{"anchor": "a"}]}]
+        fake.cfg["snapshot_schedules"] = [{"id": "aaaa1111", "template": "t1",
+                                           "time": "22:00", "days": []}]
         fake.msg = self._Msg()
         fake.status_var = types.SimpleNamespace(set=lambda v: None)
         fake.flags = []
@@ -838,7 +843,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         snap_actions_mod._SnapshotActions._finish_snapshot_autocheck(
             fake, (False, "拒绝访问"))
         with open(mb.EVENTS_FILE, "r", encoding="utf-8") as f:
-            self.assertIn("快照任务自检失败", f.read())
+            self.assertIn("计划任务自检失败", f.read())
 
     def test_toggle_rolls_back_when_register_fails(self):
         fake = self._fake()
@@ -915,7 +920,7 @@ class SnapshotVirtualScreenTest(TempConfigCase):
         self.assertEqual(bright, [([0], 60)], "只给物理屏写亮度，虚拟屏必须跳过")
 
     def test_coercion_keeps_vdd_fields_and_clamps_hz(self):
-        tasks = _coerce_snapshot_tasks([{"time": "22:00", "screens": [
+        tasks = _coerce_snapshot_templates([{"screens": [
             {"anchor": "V", "vdd": True, "dev": "\\\\.\\DISPLAY92",
              "hz": 999, "w": 2732, "h": 2048}]}])
         s = tasks[0]["screens"][0]
@@ -945,3 +950,44 @@ class SnapshotEditorTitleTest(unittest.TestCase):
     def test_missing_dev_falls_back_to_label(self):
         from ui.snapshot_editor import _screen_title
         self.assertEqual(_screen_title({"label": "X"}), "X")
+
+
+class SnapshotMigrationTest(unittest.TestCase):
+    """v2.06：旧 snapshot_tasks 迁移成「模板 + 计划」，相同布局自动合并。"""
+
+    def _raw(self):
+        bright = [{"anchor": "a", "active": True, "level": 75,
+                   "primary": True, "side": "right", "align": "top",
+                   "w": 2560, "h": 1440},
+                  {"anchor": "b", "active": False, "level": 0}]
+        dim = [dict(s, level=0) for s in bright]
+        return {"snapshot_tasks": [
+            {"name": "双屏显示", "time": "08:30", "days": [1], "screens": bright},
+            {"name": "双屏降亮度", "time": "12:00", "days": [1], "screens": dim},
+            {"name": "双屏恢复亮度", "time": "13:30", "days": [1], "screens": bright},
+        ]}
+
+    def test_identical_layouts_share_one_template(self):
+        out = _migrate_snapshot_tasks(self._raw())
+        self.assertEqual(len(out["snapshot_templates"]), 2)
+        self.assertEqual(len(out["snapshot_schedules"]), 3)
+        by_tpl = {}
+        for s in out["snapshot_schedules"]:
+            by_tpl.setdefault(s["template"], []).append(s["time"])
+        self.assertIn(["08:30", "13:30"], by_tpl.values(),
+                      "同样是 75 亮度的两条任务必须指向同一个模板")
+
+    def test_migration_is_idempotent(self):
+        raw = self._raw()
+        once = _migrate_snapshot_tasks(raw)
+        twice = _migrate_snapshot_tasks(once)
+        self.assertEqual(twice, once, "已经迁移过就不能再次拆，否则会重复发 id")
+
+    def test_schedule_coercion_assigns_stable_id(self):
+        rows = _coerce_snapshot_schedules([
+            {"id": "bad!", "template": "t1", "time": "9:5", "days": [1]}])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["time"], "09:05")
+        self.assertEqual(len(rows[0]["id"]), 8)
+        again = _coerce_snapshot_schedules(rows)
+        self.assertEqual(again[0]["id"], rows[0]["id"])
