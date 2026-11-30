@@ -4,6 +4,7 @@
 import unittest
 from unittest import mock
 
+from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import TempConfigCase, cli_mod
 
 

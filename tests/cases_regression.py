@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """P1-8 拆分出的测试用例；由 tests/test_core.py 聚合运行。"""
 
+from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
     TempConfigCase, cfg_mod, json, mb, os, patch_any, types, unittest,

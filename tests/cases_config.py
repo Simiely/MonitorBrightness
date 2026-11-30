@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """P1-8 拆分出的测试用例；由 tests/test_core.py 聚合运行。"""
 
+from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _core_state,
     _row_button_texts,
-    TempConfigCase, cfg_mod, glob, json, mb, os, unittest,
+    TempConfigCase, cfg_mod, glob, json, mb, os, patch_any, unittest,
 )
 
 
@@ -110,14 +111,18 @@ class StartupCheckTest(TempConfigCase):
             self.assertFalse(hasattr(mb, name), "%s 必须被删除" % name)
 
     def test_consistent_task_returns_without_rebuild(self):
+        """配置一致时直接返回，不得重建任务。
+
+        2026-11-30：原写法 `mb.task_match_reason = lambda ...` 只改了主文件的绑定，
+        而 `ensure_task_registration` 已沉到 schedule.py（R3-2），函数取的是
+        schedule 模块的全局名 —— 打桩根本没生效，真实 `register_tasks()` 在本机
+        注册了 `MonitorBrightness_Schedule`/`CatchUp` 两个计划任务。
+        这里改用 `patch_any()`（覆盖所有持有该名字的模块，见 support.py 的 R2 说明）。
+        """
         calls = []
-        old_match, old_reg = mb.task_match_reason, mb.register_tasks
-        mb.task_match_reason = lambda cfg: ""
-        mb.register_tasks = lambda cfg: calls.append(1) or (True, "")
-        try:
+        with patch_any("task_match_reason", lambda cfg: ""), patch_any(
+                "register_tasks", lambda cfg: calls.append(1) or (True, "")):
             ok, msg = mb.ensure_task_registration(self.make_cfg())
-        finally:
-            mb.task_match_reason, mb.register_tasks = old_match, old_reg
         self.assertTrue(ok)
         self.assertEqual(msg, "")
         self.assertEqual(calls, [], "配置一致时不得重建任务")

@@ -5,6 +5,9 @@
 不要把 cases 文件命名成 test_*.py，否则 discover 会重复收集。
 显式导入各用例类，不用星号导入（check_missing_names 无法检查星号导入）。
 """
+# 模块级夹具（隔离配置/日志路径 + 禁止真实 PowerShell）由 tests/support.py 提供，
+# 但 unittest 只调用**被加载模块**的同名钩子，所以必须在本模块显式再导出一次。
+from tests.support import setUpModule, tearDownModule  # noqa: F401
 
 from tests.cases_config import (  # noqa: F401
     ConfigTest,
@@ -20,6 +23,7 @@ from tests.cases_schedule import (  # noqa: F401
     AddButtonRegression,
     RebuildNoticeRegression,
     RegisterScriptTest,
+    PowerShellGuardTest,
     ScheduleSubprocessTest,
     WeekdayScheduleTest,
     MainDispatchTest,

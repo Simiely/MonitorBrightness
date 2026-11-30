@@ -25,6 +25,7 @@ import html
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -100,6 +101,27 @@ def restore_any(saved):
 
 _MODULE_TMP = None
 
+# 护栏（2026-11-30）：单测绝不允许调用真实 PowerShell。
+# 起因：`StartupCheckTest.test_consistent_task_returns_without_rebuild` 的打桩只改了
+# monitor_brightness 的绑定，而 `ensure_task_registration` 已沉到 schedule.py，
+# 真实 `register_tasks()` 被执行 —— 跑一次单测就在本机凭空注册了
+# `MonitorBrightness_Schedule` / `CatchUp` 两个计划任务（触发器 08:30 / 21:00，
+# 到点会套用档位直接改亮度/熄屏），"测试全绿"却是靠写脏真机换来的。
+# 拦在 subprocess.run 层：只拦 powershell/pwsh，测试里正常的
+# `python xxx.py --set 0 abc` 子进程不受影响；用例自己 patch 掉 subprocess.run
+# （如 `_ps` 的超时/缺命令用例）仍可照常测。
+_REAL_RUN = subprocess.run
+
+
+def _guarded_run(args, *a, **kw):
+    exe = args[0] if isinstance(args, (list, tuple)) and args else args
+    if "powershell" in str(exe).lower() or "pwsh" in str(exe).lower():
+        raise AssertionError(
+            "单测禁止调用真实 PowerShell（会改本机计划任务/触发器）："
+            "请用 patch_any('_ps', ...) 或 patch_any('task_match_reason', ...) 打桩。"
+            "见 tests/support.py 的 _guarded_run。")
+    return _REAL_RUN(args, *a, **kw)
+
 
 def setUpModule():
     """整份测试都不许写用户的真实配置 / 日志目录。
@@ -121,9 +143,11 @@ def setUpModule():
     # v2.01.20：save_config 会把配置镜像到 APPDATA，模块级也必须隔离，
     # 否则任何没继承 TempConfigCase 的用例都会写进用户真实配置。
     mb._LEGACY_CONFIG_DIR = cfg_mod._LEGACY_CONFIG_DIR = _MODULE_LEGACY
+    subprocess.run = _guarded_run
 
 
 def tearDownModule():
+    subprocess.run = _REAL_RUN
     shutil.rmtree(_MODULE_TMP, ignore_errors=True)
 
 

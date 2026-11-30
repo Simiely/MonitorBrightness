@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+### 2026-11-30 · 测试卫生：单测不再写真机计划任务
+
+- 修 `StartupCheckTest.test_consistent_task_returns_without_rebuild`：
+  `ensure_task_registration` 在 R3-2 已沉到 `schedule.py`，原用例只改
+  `monitor_brightness` 的绑定，打桩不生效 —— 真实 `task_match_reason()`/`register_tasks()`
+  被执行，跑一次单测就在本机凭空注册 `MonitorBrightness_Schedule` / `CatchUp`
+  （触发器 08:30 / 21:00，到点会套用档位改亮度/熄屏）。现改用 `patch_any()`
+  覆盖所有持有该名字的模块。
+- 加护栏：`tests/support.py` 在测试进程内拦掉 `subprocess.run` 的 powershell/pwsh 调用，
+  忘记打桩会立刻报错并给出修法，而不是静默改本机任务。
+- 修模块级夹具失效：`setUpModule`/`tearDownModule` 只写在 `tests/support.py`，
+  而 unittest 只调用**被加载模块**的同名钩子，自 11-28 P1-8 拆分起这层
+  “配置/日志路径隔离”从未执行；现于 `test_core` 与各 `cases_*.py` 显式再导出。
+- 效果：265 条测试全绿（13.4s，原 17.1s）；跑前/跑后本机计划任务快照均为空。
+
 ### 2026-11-30 · v2.05.0：快照任务替换每日定时
 
 - 新增 `snapshot_tasks`：抓取当前亮灭/亮度/主屏/位置，编辑后按每日或指定星期执行。

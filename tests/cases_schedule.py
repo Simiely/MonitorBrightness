@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """P1-8 拆分出的测试用例；由 tests/test_core.py 聚合运行。"""
 
+from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
     TempConfigCase, app_base_mod, app_cli_entry_mod, datetime, html, mb,
@@ -374,6 +375,28 @@ class RegisterScriptTest(unittest.TestCase):
         script = mb.build_register_script(self._cfg())
         self.assertIn("Set-ScheduledTask", script)
         self.assertIn("REBUILT=FALLBACK", script)
+
+
+class PowerShellGuardTest(unittest.TestCase):
+    """护栏自检（2026-11-30）：单测进程内不许启动真实 PowerShell。
+
+    有这个类，是因为“护栏失效”本身是静默的：删掉 support.py 里那行赋值，
+    所有用例照样全绿，保护却没了 —— 2026-11-28 的 `setUpModule` 就是这么失灵的。
+    """
+
+    def test_powershell_is_blocked(self):
+        import subprocess
+        with self.assertRaises(AssertionError) as ctx:
+            subprocess.run(["powershell.exe", "-Command", "Write-Output x"])
+        self.assertIn("禁止调用真实 PowerShell", str(ctx.exception))
+
+    def test_normal_subprocess_still_works(self):
+        """只拦 PowerShell，跑 python 子进程的用例（CLI 冒烟）不能被误伤。"""
+        import subprocess
+        import sys
+        got = subprocess.run([sys.executable, "-c", "print(1)"],
+                             capture_output=True, text=True)
+        self.assertEqual(got.stdout.strip(), "1")
 
 
 class ScheduleSubprocessTest(unittest.TestCase):

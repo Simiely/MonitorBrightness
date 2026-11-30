@@ -6,6 +6,7 @@ from unittest import mock
 
 import snapshots
 from core.config import _coerce_snapshot_tasks
+from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
     TempConfigCase, app_layout_mod, json, mb, os, patch_any, restore_any,
