@@ -65,11 +65,14 @@ def capture_snapshot(name="当前布局"):
             side = "left" if x + w / 2 < pw[0] + pw[2] / 2 else "right"
             align = ("top" if abs(y - pw[1]) <= abs((y + h) - (pw[1] + pw[3]))
                      else "bottom")
+        # 读不到亮度（DDC 无响应 / KVM 切走）时记 50 这个中性值，**绝不能记 0**：
+        # 到点执行会把这块屏真的写到 0 亮度，用户看到的是"屏幕瞎了"（走查 P-31）。
+        lvl = bright.get(a)
         screens.append({
             "anchor": a, "label": next(
                 (r.get("friendly") or r.get("gdi") or a for r in active
                  if r["anchor"] == a), a),
-            "active": True, "level": bright.get(a, 50) or 0,
+            "active": True, "level": 50 if lvl is None else int(lvl),
             "primary": a == prim, "side": side, "align": align,
             "w": int(w), "h": int(h),
         })

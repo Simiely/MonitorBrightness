@@ -728,3 +728,30 @@ class SnapshotTaskTest(unittest.TestCase):
         self.assertIs(snapshots.find_due_task(tasks, datetime(2026, 11, 30, 22, 0)),
                       tasks[0])
         self.assertIsNone(snapshots.find_due_task(tasks, datetime(2026, 12, 1, 22, 1)))
+
+    def _capture_with(self, bright):
+        """抓取一块物理屏；bright 用来模拟 DDC 读到 / 读不到。"""
+        rows = [{"anchor": "A1", "active": True, "connected": True, "vdd": False,
+                 "friendly": "P1", "gdi": "DISPLAY1", "primary": True,
+                 "pathIndex": 0}]
+        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "_ccd_query_raw",
+                                  return_value=([], [], 0, 0, rows)), \
+                mock.patch.object(snapshots, "_ccd_layout_by_anchor",
+                                  return_value={"A1": (0, 0, 1920, 1080)}), \
+                mock.patch.object(snapshots, "topology_indices_for_anchors",
+                                  return_value=[0]), \
+                mock.patch.object(snapshots, "get_brightness_many",
+                                  return_value=(bright, [])):
+            return snapshots.capture_snapshot()
+
+    def test_capture_uses_neutral_level_when_brightness_unreadable(self):
+        """走查 P-31：读不到亮度必须记 50。记 0 会让到点执行把这块屏写黑。"""
+        task, err = self._capture_with({0: None})
+        self.assertIsNone(err)
+        self.assertEqual(task["screens"][0]["level"], 50)
+
+    def test_capture_keeps_real_brightness(self):
+        task, err = self._capture_with({0: 30})
+        self.assertIsNone(err)
+        self.assertEqual(task["screens"][0]["level"], 30)
