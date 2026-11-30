@@ -661,3 +661,79 @@ class SingleInstanceStateTest(unittest.TestCase):
             RUNTIME_STATE.mutex_handle = before
             if handle:
                 _ctypes.windll.kernel32.CloseHandle(handle)
+
+
+class SnapshotPanelStatusTest(unittest.TestCase):
+    """v2.07.0：计划行要能看出"这条到底正常不正常"，并且能立即执行。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import tkinter as tk
+        try:
+            cls.root = tk.Tk()
+            cls.root.withdraw()
+        except Exception as e:                        # pragma: no cover
+            raise unittest.SkipTest("无可用显示：%s" % e) from e
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.root.destroy()
+        except Exception:
+            pass
+
+    def _panel(self):
+        import tkinter as tk
+        from ui.snapshot_panel import SnapshotPanel
+
+        def noop(*_a, **_k):
+            return None
+
+        cfg = {"snapshot_templates": [{"id": "t1", "name": "双屏", "screens": []}],
+               "snapshot_schedules": [{"id": "ab12cd34", "template": "t1",
+                                       "time": "21:00", "days": [1, 2]}]}
+        app = types.SimpleNamespace(
+            body=tk.Frame(self.root), cfg=cfg,
+            new_snapshot_template=noop, new_snapshot_schedule=noop,
+            toggle_snapshot_tasks=noop, delete_snapshot_template=noop,
+            edit_snapshot_template=noop, apply_snapshot_now=noop,
+            delete_snapshot_schedule=noop, edit_snapshot_schedule=noop,
+            apply_snapshot_schedule_now=noop)
+        return SnapshotPanel(app, cfg)
+
+    def _status(self, panel):
+        return panel._plan_status_lbls["ab12cd34"].cget("text")
+
+    def test_loading_then_status_text(self):
+        panel = self._panel()
+        panel.set_plan_status_loading()
+        self.assertIn("读取中", self._status(panel))
+        panel.set_plan_status(
+            {"ab12cd34": "上次 11-30 21:00 成功 · 下次 12-01 21:00"})
+        self.assertEqual(self._status(panel),
+                         "上次 11-30 21:00 成功 · 下次 12-01 21:00")
+
+    def test_query_failure_is_explicit(self):
+        """读取失败必须说"读取失败"，不能伪装成"没有这条任务"。"""
+        panel = self._panel()
+        panel.set_plan_status(None)
+        text = self._status(panel)
+        self.assertIn("读取失败", text)
+        self.assertNotIn("没有这条任务", text)
+
+    def test_missing_task_hint(self):
+        panel = self._panel()
+        panel.set_plan_status({})          # 查到了，但系统里没有这条任务
+        self.assertIn("没有这条任务", self._status(panel))
+
+    def test_each_plan_row_has_execute_button(self):
+        panel = self._panel()
+        texts, queue = [], list(panel.plan_box.winfo_children())
+        while queue:
+            w = queue.pop(0)
+            if getattr(w, "_text", None):
+                texts.append(w._text)
+            queue.extend(w.winfo_children())
+        self.assertIn("执行", texts)
+        self.assertIn("编辑", texts)
+        self.assertIn("删除", texts)

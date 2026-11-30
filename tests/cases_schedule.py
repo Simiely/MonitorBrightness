@@ -663,3 +663,103 @@ class SnapshotScheduleTest(TempConfigCase):
         self.assertEqual(snap_mod.task_status_text({"enabled": True,
                                                     "snapshot_schedules": []}),
                          "还没有计划")
+
+
+class SnapshotTaskStatusTest(unittest.TestCase):
+    """v2.07.0：每条计划的真实执行状态 —— 查询、解析、结果码翻译。
+
+    这一组的价值在于：Windows 的"任务成功完成"**不代表** action 成功，
+    唯一可信的是 action 返回码；`0x41303` 是"尚未运行"而不是失败。
+    把这两条钉住，界面才不会撒谎。
+    """
+
+    def test_status_query_script_shape(self):
+        script = snap_mod.build_status_query_script()
+        self.assertIn("Get-ScheduledTaskInfo", script)
+        self.assertIn("LastTaskResult", script)
+        self.assertIn("TASK=", script)
+
+    def test_parse_status_output(self):
+        text = "\n".join([
+            "TASK=MonitorBrightness_Snapshot_ab12cd34|2026-11-30 21:00|0|"
+            "2026-12-01 21:00|Ready",
+            "TASK=MonitorBrightness_Snapshot_deadbeef|NEVER|267011|NONE|Ready",
+            "TASK=MonitorBrightness_SelfCheck|NEVER|267011|2026-12-01 03:10|Ready",
+            "TASK=MonitorBrightness_Snapshot_yyy|2026-11-30 21:00|oops|NONE|Ready",
+            "无关输出",
+        ])
+        got = snap_mod.parse_status_output(text)
+        self.assertEqual(sorted(got), ["ab12cd34", "deadbeef"])
+        self.assertEqual(got["ab12cd34"]["last_run"], "2026-11-30 21:00")
+        self.assertEqual(got["ab12cd34"]["result"], 0)
+        self.assertEqual(got["ab12cd34"]["state"], "Ready")
+        self.assertEqual(got["deadbeef"]["last_run"], "")      # NEVER → 空
+        self.assertEqual(got["deadbeef"]["next_run"], "")      # NONE  → 空
+
+    def test_result_text_translation(self):
+        self.assertEqual(snap_mod.result_text(0), "成功")
+        self.assertEqual(snap_mod.result_text(0x41303), "尚未运行")
+        self.assertEqual(snap_mod.result_text(267011), "尚未运行")   # 同一码的十进制写法
+        self.assertEqual(snap_mod.result_text(1), "失败（程序返回 1）")
+        self.assertEqual(snap_mod.result_text(0x80070005), "拒绝访问")
+
+    def test_describe_status(self):
+        self.assertIn("没有这条任务", snap_mod.describe_status(None))
+        self.assertIn("已被禁用", snap_mod.describe_status(
+            {"state": "Disabled", "result": 0, "last_run": "", "next_run": ""}))
+        self.assertEqual(
+            snap_mod.describe_status({"state": "Ready", "result": 267011,
+                                      "last_run": "", "next_run": "2026-12-01 21:00"}),
+            "尚未运行 · 下次 12-01 21:00")
+        self.assertEqual(
+            snap_mod.describe_status({"state": "Ready", "result": 0,
+                                      "last_run": "2026-11-30 21:00",
+                                      "next_run": "2026-12-01 21:00"}),
+            "上次 11-30 21:00 成功 · 下次 12-01 21:00")
+        self.assertEqual(
+            snap_mod.describe_status({"state": "Ready", "result": 1,
+                                      "last_run": "2026-11-30 21:00",
+                                      "next_run": ""}),
+            "上次 11-30 21:00 失败（程序返回 1） · 无后续触发")
+
+    def test_register_script_has_retry_and_daily_selfcheck(self):
+        cfg = {"snapshot_templates": [{"id": "t1", "name": "双屏", "screens": []}],
+               "snapshot_schedules": [{"id": "ab12cd34", "template": "t1",
+                                       "time": "21:00", "days": []}]}
+        script = snap_mod.build_register_script(cfg)
+        self.assertIn("-RestartCount 3", script)
+        self.assertIn("-RestartInterval", script)
+        self.assertIn("MonitorBrightness_SelfCheck", script)
+        self.assertIn("--ensure-snapshot-schedule", script)
+
+    def test_unregister_script_removes_selfcheck(self):
+        self.assertIn("MonitorBrightness_SelfCheck",
+                      snap_mod.build_unregister_script())
+
+
+class SnapshotStatusGlueTest(unittest.TestCase):
+    """v2.07.0：查询结果 → 界面文字这一步，两条容易撒谎的路径必须钉住。"""
+
+    def test_missing_task_and_query_failure(self):
+        from app.snapshot_actions import _SnapshotActions
+
+        calls = []
+        panel = types.SimpleNamespace(set_plan_status=calls.append)
+        rows = [{"id": "aa", "template": "t1", "time": "21:00"},
+                {"id": "bb", "template": "t1", "time": "22:00"}]
+        fake = types.SimpleNamespace(
+            cfg={"snapshot_schedules": rows},
+            _schedules=lambda: rows,
+            sch_panel=panel, _task_status_busy=True)
+
+        _SnapshotActions._finish_task_status(
+            fake, {"aa": {"state": "Ready", "result": 0,
+                          "last_run": "2026-11-30 21:00",
+                          "next_run": "2026-12-01 21:00"}})
+        texts = calls[-1]
+        self.assertIn("成功", texts["aa"])
+        self.assertIn("没有这条任务", texts["bb"])     # 配置里有、Windows 里没有
+        self.assertFalse(fake._task_status_busy)
+
+        _SnapshotActions._finish_task_status(fake, None)   # 查询失败
+        self.assertIsNone(calls[-1])

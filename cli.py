@@ -6,7 +6,7 @@
 import sys
 
 from core.config import APP_VERSION, load_config
-from core.logging import _diag_file, diag_enabled
+from core.logging import _diag_file, _write_event_log, diag_enabled, dlog
 from core.paths import APP_DIR, CONFIG_FILE, LOG_DIR
 from core.util import _err, _out
 from domain.slots import _minutes, _slot_minutes, active_slot
@@ -113,14 +113,22 @@ def cli_ensure_snapshot_schedule():
     try:
         ok, out = ensure_snapshot_tasks(load_config())
         _out(out)
+        if not ok:
+            # 每日对账任务也走这条路：失败必须留痕，否则第二天什么都没发生也没人知道
+            _write_event_log("计划任务对齐失败：%s" % str(out or "").strip()[-120:])
         sys.exit(0 if ok else 1)
     except Exception as e:
         _err(e)
+        _write_event_log("计划任务对齐异常：%s: %s" % (type(e).__name__, e))
         sys.exit(1)
 
 
 def cli_apply_snapshot_schedule(task_id=None):
-    """计划任务入口：带 id 就执行那一条；不带则按当前分钟匹配（旧任务/手动）。"""
+    """计划任务入口：带 id 就执行那一条；不带则按当前分钟匹配（旧任务/手动）。
+
+    退出码约定（v2.07.0，任务计划程序的"上次结果"直接取自这里）：
+      0 执行成功 / 1 执行失败或异常 / 3 没有可执行的计划（被删了、时间不匹配）
+    """
     try:
         cfg = load_config()
         if not cfg.get("enabled"):
@@ -128,13 +136,25 @@ def cli_apply_snapshot_schedule(task_id=None):
             sys.exit(0)
         ok, errs = apply_due_snapshot(cfg, task_id)
         if ok is None:
+            # v2.07.0：以前这里是 exit 0 —— 残留任务会"成功"地什么都不做，
+            # 任务计划程序记 0x0，事后完全看不出来。改用 3 把"没执行"暴露出去。
+            _write_event_log("计划未执行：%s" % errs)
+            dlog("snapshot.skip", task=task_id, reason=errs)
             _out(errs)
-            sys.exit(0)
+            sys.exit(3)
         for i, e in errs:
             _err("显示器 %s: %s" % (i, e))
+        if errs:
+            brief = "；".join("%s:%s" % (i, str(e)[:40]) for i, e in errs[:3])
+            _write_event_log("计划执行失败（%s）：%d 处错误 %s"
+                             % (task_id or "按时间", len(errs), brief))
+            dlog("snapshot.fail", task=task_id, errs=len(errs))
+        else:
+            dlog("snapshot.ok", task=task_id)
         sys.exit(0 if not errs else 1)
     except Exception as e:
         _err(e)
+        _write_event_log("计划执行异常：%s: %s" % (type(e).__name__, e))
         sys.exit(1)
 
 

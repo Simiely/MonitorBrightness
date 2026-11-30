@@ -21,7 +21,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.06.1"     # 修非 UTF-8 代码页下 CLI 中文输出整行消失
+APP_VERSION = "2.07.0"     # 计划可观测性：逐条状态 + 失败重试 + 每日对账
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）

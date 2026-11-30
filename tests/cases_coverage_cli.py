@@ -170,3 +170,49 @@ class CliExitCodeTest(TempConfigCase):
                 cli_mod.cli_selftest()
         self.assertEqual(done.exception.code, 0)
         self.assertEqual(out.call_count, 11)   # 配置 + 当前档 + 9 个固定时刻
+
+
+class SnapshotCliExitCodeTest(TempConfigCase):
+    """v2.07.0：计划执行入口的退出码 —— 任务计划程序的"上次结果"就取自这里。"""
+
+    def test_missing_plan_exits_3_and_logs(self):
+        """计划被删了但 Windows 任务还在：不能记成"成功（什么都没做）"。"""
+        with mock.patch.object(cli_mod, "load_config",
+                               return_value={"enabled": True}), \
+                mock.patch.object(cli_mod, "apply_due_snapshot",
+                                  return_value=(None, "计划 abcd 已不存在（可能被删了）")), \
+                mock.patch.object(cli_mod, "_out"), \
+                mock.patch.object(cli_mod, "_write_event_log") as log, \
+                mock.patch.object(cli_mod, "dlog"), \
+                mock.patch.object(cli_mod.sys, "exit", side_effect=_exit):
+            with self.assertRaises(SystemExit) as done:
+                cli_mod.cli_apply_snapshot_schedule("abcd")
+        self.assertEqual(done.exception.code, 3)
+        self.assertIn("未执行", log.call_args[0][0])
+
+    def test_apply_failure_exits_1_and_logs(self):
+        with mock.patch.object(cli_mod, "load_config",
+                               return_value={"enabled": True}), \
+                mock.patch.object(cli_mod, "apply_due_snapshot",
+                                  return_value=(True, [(0, "写入失败")])), \
+                mock.patch.object(cli_mod, "_err"), \
+                mock.patch.object(cli_mod, "_write_event_log") as log, \
+                mock.patch.object(cli_mod, "dlog"), \
+                mock.patch.object(cli_mod.sys, "exit", side_effect=_exit):
+            with self.assertRaises(SystemExit) as done:
+                cli_mod.cli_apply_snapshot_schedule("abcd")
+        self.assertEqual(done.exception.code, 1)
+        self.assertIn("执行失败", log.call_args[0][0])
+
+    def test_success_writes_no_failure_event(self):
+        with mock.patch.object(cli_mod, "load_config",
+                               return_value={"enabled": True}), \
+                mock.patch.object(cli_mod, "apply_due_snapshot",
+                                  return_value=(True, [])), \
+                mock.patch.object(cli_mod, "_write_event_log") as log, \
+                mock.patch.object(cli_mod, "dlog"), \
+                mock.patch.object(cli_mod.sys, "exit", side_effect=_exit):
+            with self.assertRaises(SystemExit) as done:
+                cli_mod.cli_apply_snapshot_schedule("abcd")
+        self.assertEqual(done.exception.code, 0)
+        log.assert_not_called()

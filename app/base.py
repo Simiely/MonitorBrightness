@@ -500,6 +500,30 @@ def _start_gui(args):
     root.mainloop()
 
 
+def _log_cli_crash(exc):
+    """CLI 路径的未捕获异常兜底（v2.07.0）。
+
+    打包成 --windowed 后 `sys.stderr` 是 None，`_err()` 写不出来；到点执行失败时
+    任务计划程序只留一个退出码 1，**原因彻底丢失**。这里把完整堆栈写进 error.log，
+    事件日志留一行摘要 —— 用户排障不用再靠猜。
+    """
+    detail = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        with open(ERROR_FILE, "a", encoding="utf-8") as f:
+            f.write("%s\n%s\n" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), detail))
+    except Exception:
+        pass
+    try:
+        _write_event_log("命令行执行异常：%s: %s" % (type(exc).__name__, exc))
+    except Exception:
+        pass
+    try:
+        dlog("cli.crash", err="%s: %s" % (type(exc).__name__, exc))
+    except Exception:
+        pass
+
+
 def main():
     args = sys.argv[1:]
     # v2.06.1：先把 stdio 固定成 UTF-8，否则重定向/管道下继承代码页写不了中文，
@@ -511,6 +535,13 @@ def main():
     dlog("app.start", ver=APP_VERSION, argv=args,
          packaged=bool(getattr(sys, "frozen", False)),
          py="%d.%d.%d" % sys.version_info[:3])
-    if _run_cli(args):
-        return
+    try:
+        if _run_cli(args):
+            return
+    except SystemExit:
+        raise
+    except Exception as e:
+        # 只兜 CLI 分支：GUI 有自己的 Tk 兜底与 PyInstaller 弹窗，不在这里吞掉
+        _log_cli_crash(e)
+        sys.exit(1)
     _start_gui(args)

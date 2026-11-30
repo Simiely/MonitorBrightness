@@ -26,6 +26,8 @@ from tests.cases_schedule import (  # noqa: F401
     PowerShellGuardTest,
     ScheduleSubprocessTest,
     SnapshotScheduleTest,
+    SnapshotTaskStatusTest,
+    SnapshotStatusGlueTest,
     WeekdayScheduleTest,
     MainDispatchTest,
     CliSmokeTest,
@@ -52,6 +54,7 @@ from tests.cases_screen import (  # noqa: F401
 from tests.cases_ui import (  # noqa: F401
     UiDecisionTest,
     UiSmokeTest,
+    SnapshotPanelStatusTest,
     WheelRouterTest,
     TooltipTest,
     RememberLayoutTest,
@@ -83,6 +86,7 @@ from tests.cases_coverage_cli import (  # noqa: F401
     CliParserTest,
     CliDiagLinesTest,
     CliExitCodeTest,
+    SnapshotCliExitCodeTest,
 )
 
 from tests.cases_coverage_app import (  # noqa: F401

@@ -20,6 +20,11 @@ class SnapshotPanel:
     def __init__(self, app, cfg):
         self.app = app
         self._actions_enabled = True
+        # v2.07.0：每条计划的真实执行状态由 app 层查 Windows 后回填文字，
+        # 面板只负责显示（不在 ui 层导入任务查询，保持分层）。
+        self._plan_texts = {}
+        self._plan_loading = False
+        self._plan_status_lbls = {}
         SectionTitle(app.body, "快照：布局模板 + 计划").pack(
             anchor="w", padx=26, pady=(14, 6))
 
@@ -104,6 +109,7 @@ class SnapshotPanel:
                   size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
 
     def _render_schedules(self, schedules, templates):
+        self._plan_status_lbls = {}
         if not schedules:
             Label(self.plan_box, "还没有计划；点上面“新建计划”选个模板和时间。",
                   size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=4)
@@ -118,6 +124,9 @@ class SnapshotPanel:
             Button(row, "编辑", lambda i=i: self.app.edit_snapshot_schedule(i),
                    kind="link", height=20, width=36, pad_bg=UI["card"],
                    font_size=8).pack(side="right", padx=(0, 4))
+            Button(row, "执行", lambda i=i: self.app.apply_snapshot_schedule_now(i),
+                   kind="link", height=20, width=36, pad_bg=UI["card"],
+                   font_size=8).pack(side="right", padx=(0, 4))
             txt = tk.Frame(row, bg=UI["card"])
             txt.pack(side="left", fill="x", expand=True)
             Label(txt, "%s · %s" % (s.get("time", "--:--"),
@@ -125,6 +134,37 @@ class SnapshotPanel:
                   size=9, bg=UI["card"]).pack(anchor="w")
             Label(txt, "使用模板：%s" % names.get(s.get("template"), "（已丢失）"),
                   size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
+            lbl = Label(txt, self._plan_status_text(s), size=8,
+                        color=UI["text3"], bg=UI["card"], wraplength=380)
+            lbl.pack(anchor="w")
+            self._plan_status_lbls[s.get("id")] = lbl
+
+    def _plan_status_text(self, sch):
+        sid = sch.get("id")
+        if sid in self._plan_texts:
+            return self._plan_texts[sid]
+        return "状态读取中…" if self._plan_loading else ""
+
+    def set_plan_status_loading(self):
+        """开始查询时先占位，别让上一轮的文字看起来像最新状态。"""
+        self._plan_loading = True
+        for lbl in (self._plan_status_lbls or {}).values():
+            lbl.config(text="状态读取中…")
+
+    def set_plan_status(self, texts):
+        """回填每条计划的状态文字；`texts` 为 None = 查询失败。
+
+        只改状态那一行，不整块重建 —— 重建会打断滚动位置和按钮状态。
+        """
+        self._plan_loading = False
+        failed = texts is None
+        self._plan_texts = {} if failed else dict(texts)
+        for sid, lbl in (self._plan_status_lbls or {}).items():
+            if failed:
+                lbl.config(text="状态读取失败（保存一次或重开程序可重试）")
+            else:
+                lbl.config(text=self._plan_texts.get(
+                    sid, "系统里没有这条任务（保存一次会重建）"))
 
     def set_actions_enabled(self, enabled):
         self._actions_enabled = bool(enabled)

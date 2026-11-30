@@ -11,7 +11,7 @@ import uuid
 from core.config import save_config
 from core.logging import _write_event_log, dlog
 from snapshot_schedule import (
-    ensure_snapshot_tasks, task_status_text,
+    describe_status, ensure_snapshot_tasks, query_task_status_map, task_status_text,
 )
 from snapshots import (
     apply_snapshot_task, capture_snapshot, save_schedule, save_template,
@@ -103,6 +103,54 @@ class _SnapshotActions:
         self.run_bg(lambda: apply_snapshot_task(tpl, self.cfg),
                     self._finish_apply_snapshot, busy=True)
 
+    def apply_snapshot_schedule_now(self, index):
+        """按某条计划立即执行一次（v2.07.0）。
+
+        走的是和到点执行相同的 `apply_snapshot_task`，所以这里能验证的就是到点会发生什么；
+        不动计划时间、不改配置。执行完顺手刷新该计划的状态行。
+        """
+        rows = self._schedules()
+        if not (0 <= index < len(rows)):
+            return
+        sch = rows[index]
+        tpl = None
+        for t in self._templates():
+            if t.get("id") == sch.get("template"):
+                tpl = t
+                break
+        if tpl is None:
+            self.msg.showerror(
+                "无法执行",
+                "这条计划（%s）引用的布局模板已不存在，请先编辑计划选一个模板。"
+                % sch.get("time"))
+            return
+        self.status_var.set("正在执行计划 %s（布局「%s」）…"
+                            % (sch.get("time"), tpl.get("name")))
+        self.run_bg(lambda: apply_snapshot_task(tpl, self.cfg),
+                    lambda r: self._finish_apply_schedule(r, sch, tpl), busy=True)
+
+    def _finish_apply_schedule(self, result, sch, tpl):
+        if isinstance(result, Exception):
+            detail = "%s: %s" % (type(result).__name__, result)
+            _write_event_log("手动执行计划 %s 失败：%s" % (sch.get("time"), detail))
+            self.msg.showerror("执行失败", detail)
+            self.status_var.set("计划 %s 执行失败" % sch.get("time"))
+            self.refresh_task_status()
+            return
+        _ok, errs = result
+        if errs:
+            detail = "\n".join(str(e[1]) for e in errs)
+            _write_event_log("手动执行计划 %s 部分失败：%d 处"
+                             % (sch.get("time"), len(errs)))
+            self.msg.showwarning("执行部分失败", detail)
+            self.status_var.set("计划 %s 执行完成，但有失败项" % sch.get("time"))
+        else:
+            _write_event_log("手动执行计划 %s 完成（布局「%s」）"
+                             % (sch.get("time"), tpl.get("name")))
+            self.status_var.set("计划 %s 已执行" % sch.get("time"))
+        self.probe_screens()
+        self.refresh_task_status()
+
     def _finish_apply_snapshot(self, result):
         if isinstance(result, Exception):
             self.msg.showerror("执行失败", str(result))
@@ -192,18 +240,60 @@ class _SnapshotActions:
 
     def _finish_snapshot_register(self, result, revert_to=None):
         if isinstance(result, Exception):
-            self.status_var.set("计划任务写入失败：%s" % result)
+            detail = "%s: %s" % (type(result).__name__, result)
+            self.status_var.set("计划任务写入失败：%s" % detail)
+            # v2.07.0：失败必须留痕。之前这里只改状态栏 + 弹窗 + 回滚，
+            # events.log 一个字都没有，事后再查根本不知道发生过什么。
+            _write_event_log("计划任务写入失败：%s" % detail)
             self._revert_enabled(revert_to)
             return
         ok, out = result
         if not ok:
-            self.status_var.set("计划任务写入失败：%s" % (out or "").strip()[-120:])
+            detail = (out or "").strip()[-160:] or "未知原因"
+            self.status_var.set("计划任务写入失败：%s" % detail)
             self.msg.showerror("计划任务写入失败", out or "未知错误")
+            _write_event_log("计划任务写入失败：%s" % detail)
             self._revert_enabled(revert_to)
             return
         self.sch_panel.set_task_status(task_status_text(self.cfg))
         self.status_var.set("计划任务已更新")
         _write_event_log("计划任务已更新：%s" % task_status_text(self.cfg))
+        self.refresh_task_status()
+
+    def refresh_task_status(self):
+        """后台读每条计划的真实状态（谁的 LastRunTime/结果码/下次时间）。
+
+        只读查询，2~3 秒，不占界面；`busy=False` 免得每次刷新把按钮全灰一遍。
+        查询失败（权限/服务异常）时传 None 给面板，界面显示"读取失败"而不是
+        假装"系统里没有任务"。
+        """
+        if getattr(self, "_task_status_busy", False):
+            return
+        self._task_status_busy = True
+        try:
+            self.sch_panel.set_plan_status_loading()
+        except Exception:
+            pass
+        self.run_bg(query_task_status_map, self._finish_task_status)
+
+    def _finish_task_status(self, result):
+        self._task_status_busy = False
+        if result is None or isinstance(result, Exception):
+            try:
+                self.sch_panel.set_plan_status(None)
+            except Exception:
+                pass
+            return
+        # 配置里有、Windows 里没有的计划也要给一句话，别留空白
+        texts = {}
+        for sch in self._schedules():
+            sid = sch.get("id")
+            if sid:
+                texts[sid] = describe_status(result.get(sid))
+        try:
+            self.sch_panel.set_plan_status(texts)
+        except Exception:
+            pass
 
     def _revert_enabled(self, revert_to):
         """注册失败时把开关恢复到操作前的状态，别让界面撒谎。"""
@@ -218,6 +308,8 @@ class _SnapshotActions:
             self.sch_panel.set_task_status(task_status_text(self.cfg))
         except Exception:
             pass
+        # 汇总那句是配置算出来的；每条计划的真实执行状态得问 Windows（后台）
+        self.refresh_task_status()
 
     def _start_snapshot_auto_checks(self):
         """启动对齐：注销旧任务，并重建计划任务。"""
@@ -251,3 +343,4 @@ class _SnapshotActions:
         text = task_status_text(self.cfg)
         self.sch_panel.set_task_status(text)
         self.status_var.set(text)
+        self.refresh_task_status()
