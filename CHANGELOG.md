@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+### 2026-11-30 · 取消独立 VDD 安装包
+
+- 按用户决定，移除 `vdd-installer/` 附录程序与 GitHub Release 的 `VDD-Setup-*.zip` 资产。
+- 主程序原有 VDD 识别/串流拓扑保留；VDD 部署不再由本项目管理，也不再做安装验证。
+
 ### 2026-11-30 · v2.04.5：兜底判定收紧
 
 - `restore_all_monitors_default()` 有物理屏时要求**全部 connected 物理屏 ACTIVE** 才返回成功；

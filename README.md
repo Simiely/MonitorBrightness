@@ -51,10 +51,6 @@
 
 > 首次运行若被 SmartScreen 拦截，点「更多信息 → 仍要运行」即可（本机自打包程序）。
 
-> **可选附录**：单屏电脑要隐藏所有物理屏、只留虚拟屏时，Windows 需要一块 MTT 虚拟显示器。
-> 它不随主程序分发；需要时单独下载/运行 [`vdd-installer`](vdd-installer/README.md)，
-> 主程序保持精简。
-
 ### 方式 B：从源码运行
 
 需**完整版 Python 3.10+（含 tkinter）**。亮度 / 枚举直接走 Windows `dxva2` 的 DDC/CI
