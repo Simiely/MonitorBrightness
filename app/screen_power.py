@@ -10,7 +10,10 @@ import threading
 from core.config import save_config
 from core.logging import _write_event_log, dlog
 from schedule import _as_ok_errs
-from service import screen_off_cfg, screen_on_cfg, screen_on_row, selection_anchors
+from service import (
+    anchor_is_vdd, screen_off_cfg, screen_on_cfg, screen_on_row,
+    selection_anchors,
+)
 from app.common import auto_relight_minutes, row_action_blocker
 
 
@@ -28,7 +31,13 @@ class _ScreenPowerActions:
         if why:
             self.status_var.set(why)
             return
+        # 默认口径不含虚拟屏（勾选/批量不该把 VDD 卷进来），单台操作再试一次：
+        # 第一次空、第二次拿得到，就说明这块是虚拟屏。
         anchors = selection_anchors([index])
+        vdd = False
+        if not anchors:
+            anchors = selection_anchors([index], allow_vdd=True)
+            vdd = bool(anchors)
         if not anchors:
             self.status_var.set("拿不到这块屏的锚点，无法单独断开")
             return
@@ -41,7 +50,6 @@ class _ScreenPowerActions:
         self._busy_action = "off"
         self._row_action = True
         self.status_var.set("正在熄灭显示器 %d…" % index)
-        vdd = bool(getattr(self, "is_vdd", lambda _i: False)(index))
         self.run_bg(lambda: screen_off_cfg(self.cfg, [index], allow_vdd=vdd),
                     self._finish_screen_off, busy=True)
 
@@ -55,7 +63,7 @@ class _ScreenPowerActions:
         self._busy_action = "on"
         self._row_action = True
         self.status_var.set("正在点亮显示器 %d…" % index)
-        vdd = bool(getattr(self, "is_vdd", lambda _i: False)(index))
+        vdd = anchor_is_vdd((selection_anchors([index], allow_vdd=True) or [""])[0])
         self.run_bg(lambda: screen_on_row(self.cfg, index, allow_vdd=vdd),
                     self._finish_screen_on, busy=True)
 

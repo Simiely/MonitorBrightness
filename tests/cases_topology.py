@@ -900,3 +900,28 @@ class ScreenOnVddBrightnessTest(unittest.TestCase):
                                          allow_vdd=True)
         self.assertEqual(errs, [])
         bright.assert_called_once_with([0], 75)
+
+
+class SelectionAnchorsVddTest(unittest.TestCase):
+    """v2.05.4：逐台动作点名虚拟屏时必须拿得到它的锚点，否则按钮点了没反应。"""
+
+    ROWS = [
+        {"anchor": "P", "vdd": False, "active": True, "connected": True,
+         "gdi": "\\\\.\\DISPLAY1"},
+        {"anchor": "V", "vdd": True, "active": True, "connected": True,
+         "gdi": "\\\\.\\DISPLAY92"},
+    ]
+    TARGETS = [{"dev": "\\\\.\\DISPLAY1", "index": 0},
+               {"dev": "\\\\.\\DISPLAY92", "index": 2}]
+
+    def test_vdd_anchor_requires_opt_in(self):
+        with patch_any("ccd_probe_topology", return_value=self.ROWS), \
+                patch_any("enumerate_targets", return_value=self.TARGETS):
+            self.assertEqual(mb.selection_anchors([2]), [],
+                             "默认不把虚拟屏卷进勾选/批量动作")
+            self.assertEqual(mb.selection_anchors([2], allow_vdd=True), ["V"])
+
+    def test_physical_anchor_unaffected(self):
+        with patch_any("ccd_probe_topology", return_value=self.ROWS), \
+                patch_any("enumerate_targets", return_value=self.TARGETS):
+            self.assertEqual(mb.selection_anchors([0]), ["P"])

@@ -68,6 +68,7 @@ from tests.cases_topology import (  # noqa: F401
     TopologyPlanOnTest,
     TopologyVddTargetTest,
     ScreenOnVddBrightnessTest,
+    SelectionAnchorsVddTest,
 )
 
 from tests.cases_regression import (  # noqa: F401
@@ -84,6 +85,7 @@ from tests.cases_coverage_cli import (  # noqa: F401
 from tests.cases_coverage_app import (  # noqa: F401
     TopologyActionsTest,
     BrightnessActionsTest,
+    MonitorOffVddTest,
 )
 
 from tests.cases_coverage_hw_base import (  # noqa: F401

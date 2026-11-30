@@ -45,7 +45,7 @@ def screen_on_row(cfg, index, allow_vdd=False):
     v2.04：不再用 DDC 唤醒兜底——程序已不写 0xD6 待机，面板若被外部待机，
     请由显示器物理按键或系统自身的电源管理恢复。
     """
-    anchors = selection_anchors([index])
+    anchors = selection_anchors([index], allow_vdd=allow_vdd)
     if not anchors:
         return [], [(-1, "拿不到这块屏的锚点，无法单独点亮")]
     ok, errs, restored = topology_on(anchors, cfg, allow_vdd=allow_vdd)
@@ -108,7 +108,14 @@ def current_level(cfg=None, now=None):
     cfg = cfg or load_config()
     return active_slot(_slot_minutes(cfg), _minutes(now))[1]
 
-def selection_anchors(indices, targets=None):
+def anchor_is_vdd(anchor):
+    """这个锚点是不是虚拟显示器（现读拓扑，不信界面缓存）。"""
+    a = str(anchor or "")
+    return bool(a) and any(r.get("vdd") and r.get("anchor") == a
+                           for r in ccd_probe_topology())
+
+
+def selection_anchors(indices, targets=None, allow_vdd=False):
     """给勾选的下标生成 CCD 稳定锚点（E2）。
 
     锚点来自 `ccd_probe_topology()`：显卡 LUID + EDID mfr/prod + connectorInstance。
@@ -117,6 +124,10 @@ def selection_anchors(indices, targets=None):
     用它匹配等于"任何选中都命中所有屏"——v2.01.8 实测：只点一块屏的「显示」，
     实际拿到了两块屏的锚点，于是"点亮这一块"变成了"接回全部"。
     取不到就返回 []，绝不把不确定的锚点写进配置。
+
+    v2.05.4：`allow_vdd=True` 才把虚拟屏的锚点也返回 —— 逐台「熄灭」点名的是
+    虚拟屏时必须拿得到它，否则用户点了没反应（实测报“拿不到这块屏的锚点”）。
+    默认仍排除，避免勾选/批量动作把 VDD 卷进去。
     """
     idx = normalize_indices(indices)
     if not idx:
@@ -129,7 +140,7 @@ def selection_anchors(indices, targets=None):
         rows = ccd_probe_topology()
         out = []
         for r in rows:
-            if r["vdd"]:
+            if r["vdd"] and not allow_vdd:
                 continue
             # v2.01.18：只认 ACTIVE path 的 gdi（微软文档 DISPLAYCONFIG_PATH_ACTIVE
             # = "路径处于活动状态且是桌面的一部分"）。断开屏没有 active path，

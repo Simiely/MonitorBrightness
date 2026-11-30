@@ -7,6 +7,7 @@ from unittest import mock
 
 import app.brightness as br_mod
 import app.common as common_mod
+import app.screen_power as sp_mod
 import app.topology_actions as ta_mod
 
 
@@ -58,7 +59,7 @@ class TopologyActionsTest(unittest.TestCase):
         self.assertTrue(fake._row_action)
         self.assertIn("MODEL-Y", fake.status_seen[-1])
         self.assertTrue(fake.run_bg.call_args[1]["busy"])
-        off.assert_called_once_with([0], fake.cfg, heir="a2")
+        off.assert_called_once_with([0], fake.cfg, heir="a2", allow_vdd=False)
 
     def test_ask_heir_sheet_error_is_reported(self):
         fake = self._fake()
@@ -195,3 +196,35 @@ class BrightnessActionsTest(unittest.TestCase):
         fake.msg.showwarning.assert_called_once()
         self.assertIn("显示器 0：boom", fake.status_seen[-1])
         fake.read_current.assert_called_once()
+
+
+class MonitorOffVddTest(unittest.TestCase):
+    """v2.05.4：点虚拟屏的「熄灭」，锚点取不到时要再用 allow_vdd 试一次。"""
+
+    def _fake(self):
+        var, seen = _var()
+        fake = types.SimpleNamespace(
+            msg=_msg(), mon_models={}, status_var=var, status_seen=seen,
+            run_bg=mock.Mock(), cfg={"monitors": [1]}, mon_info=[("d", 1920, 1080, False)] * 3,
+            _busy=False, _row_action=False, _busy_action="",
+            _finish_screen_off=mock.Mock(), refresh_monitors=mock.Mock(),
+            probe_screens=mock.Mock())
+        fake._row_action_blocker = lambda: ""
+        return fake
+
+    def test_monitor_off_offers_vdd_anchor(self):
+        fake = self._fake()
+        calls = []
+
+        def pick(idx, allow_vdd=False):
+            calls.append(allow_vdd)
+            return [] if not allow_vdd else ["V"]
+
+        with mock.patch.object(sp_mod, "selection_anchors", side_effect=pick), \
+                mock.patch.object(sp_mod, "dlog"), \
+                mock.patch.object(sp_mod, "screen_off_cfg",
+                                  return_value=([2], [])) as off:
+            sp_mod._ScreenPowerActions.monitor_off(fake, 2)
+            fake.run_bg.call_args[0][0]()          # 后台 job 不碰 Tk
+        self.assertEqual(calls, [False, True], "默认取不到时要再试一次带 VDD 的")
+        off.assert_called_once_with(fake.cfg, [2], allow_vdd=True)

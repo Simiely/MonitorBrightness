@@ -8,7 +8,7 @@ from core.config import save_config
 from core.logging import dlog
 from hw.topology import topology_off
 from schedule_report import _as_ok_errs
-from service import topology_enable_anchor
+from service import anchor_is_vdd, topology_enable_anchor
 from ui.sheets import HeirSheet
 from app.layout import topology_heir_candidates
 
@@ -40,7 +40,9 @@ class _TopologyActions:
             self._busy_action = "off"
             self._row_action = True
             self.status_var.set("正在把主显示器交给另一块，然后断开 %s…" % name)
-            self.run_bg(lambda: topology_off([index], self.cfg, heir=anchor),
+            vdd = anchor_is_vdd(off_anchors[0] if off_anchors else "")
+            self.run_bg(lambda: topology_off([index], self.cfg, heir=anchor,
+                                             allow_vdd=vdd),
                         self._finish_screen_off, busy=True)
 
         try:
