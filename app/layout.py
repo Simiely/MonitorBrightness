@@ -202,9 +202,9 @@ def restore_all_monitors_default():
             rows = []
         phys = [r for r in rows
                 if r.get("connected") and not r.get("vdd")]
-        if any(r.get("active") for r in phys):
+        # 有物理屏就要求全部 ACTIVE（“所有显示器都启用”）；纯 VDD 环境才放宽
+        if phys and all(r.get("active") for r in phys):
             return None
-        # 没有物理屏时（纯 VDD 环境）只要有任何活动输出即可
         if not phys and any(r.get("active") for r in rows):
             return None
         time.sleep(0.25)

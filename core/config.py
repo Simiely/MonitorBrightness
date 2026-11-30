@@ -20,7 +20,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.04.4"     # 恢复双屏收口：无预检 + 默认扩展兜底；源码路径修正
+APP_VERSION = "2.04.5"     # 兜底要求所有连接物理屏 ACTIVE
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
