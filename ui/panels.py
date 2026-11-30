@@ -36,6 +36,8 @@ class MonitorPanel:
         self.mon_vars = {}
         self.mon_rows = {}
         self.mon_text = {}
+        self.mon_bright = {}
+        self.mon_sub_base = {}
         self._suspend = False
         self._empty = Label(self.inner, "（未检测到支持 DDC/CI 的显示器）",
                             size=8, color=UI["text3"])
@@ -76,6 +78,8 @@ class MonitorPanel:
             w.destroy()
         self.mon_vars, self.mon_rows = {}, {}
         self.mon_text = {}
+        self.mon_bright = {}
+        self.mon_sub_base = {}
 
     def _build_monitor_row(self, i, keep):
         """一台活动显示器：勾选 / 动作按钮 / 名称与尺寸。"""
@@ -109,8 +113,13 @@ class MonitorPanel:
         if info:
             sub = "%d × %d · %s · %s" % (
                 info[1], info[2], "主显示器" if info[3] else "副显示器", info[0])
-        Label(txt, sub, size=8, color=UI["text3"], bg=UI["card"],
-              justify="left", wraplength=320).pack(anchor="w")
+        self.mon_sub_base[i] = sub
+        cur = (getattr(self.app, "bright_values", {}) or {}).get(i)
+        sub += (" · 当前 %d%%" % cur) if cur is not None else " · 当前 —"
+        lbl = Label(txt, sub, size=8, color=UI["text3"], bg=UI["card"],
+                    justify="left", wraplength=320)
+        lbl.pack(anchor="w")
+        self.mon_bright[i] = lbl
         self.mon_rows[i] = row
 
     def _build_inactive_row(self, extra):
@@ -150,6 +159,18 @@ class MonitorPanel:
         if want == getattr(self, "_btn_state", None):
             return
         self.rebuild(self.app.selected_indices())
+
+    def set_brightness(self, values):
+        """只更新“当前 xx%”这一行，不重画列表（避免闪烁）。"""
+        values = values or {}
+        for i, lbl in getattr(self, "mon_bright", {}).items():
+            try:
+                cur = values.get(i)
+                base = getattr(self, "mon_sub_base", {}).get(i, "")
+                lbl.config(text=base + ((" · 当前 %d%%" % cur) if cur is not None
+                                        else " · 当前 —"))
+            except Exception:
+                pass
 
     def _row_action_button(self, row, index):
         """一行**只有一个动作按钮**：亮着给「熄灭」，灭着给「显示」。

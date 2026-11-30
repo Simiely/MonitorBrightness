@@ -490,10 +490,13 @@ class _LayoutActions:
             self.status_var.set("检测失败：%s" % result)
             return
         states, bright = result
+        self.bright_values = {int(k): int(v) for k, v in (bright or {}).items()
+                              if v is not None}
         # 启动早期可能还没建面板；建了才让它按最新亮灭重画行内按钮
         panel = getattr(self, "mon_panel", None)
         if panel is not None:
             panel.refresh_buttons()
+            panel.set_brightness(self.bright_values)
         if not states:
             # 轻量刷新（只读亮度）：不动亮灭结论，只更新提示行
             if bright and self._last_verdict:

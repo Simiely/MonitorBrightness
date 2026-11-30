@@ -52,6 +52,7 @@ class _BrightnessActions:
         finally:
             release_targets(targets)
         self.mon_info = [(t["dev"], t["w"], t["h"], t["primary"]) for t in self.monitors]
+        self.bright_values = {}
         # CCD 探测（QDC_ALL_PATHS，实测 0.1ms）：
         #   1) 填 `_ccd_names` —— DDC 读型号要 6.2 秒，期间先用真实友好名显示；
         #   2) 填 `topo_inactive` —— 虚拟屏与物理断开屏都列出来。

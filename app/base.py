@@ -119,6 +119,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._config_error = _config.CONFIG_LOAD_ERROR
         self.monitors = []
         self.mon_info = []
+        self.bright_values = {}           # 当前每台屏的亮度（下标 → 0~100）
         self.topo_inactive = []           # 拓扑模式下断开的物理屏（GUI 灰显行）
         self._row_action = False          # 本次动作来自行内逐台按钮（不改勾选）
         # 走查 E2-03：models 键被 _load_model_cache 统一 str() 存盘，但一个
