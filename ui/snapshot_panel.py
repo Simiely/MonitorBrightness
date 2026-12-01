@@ -17,19 +17,20 @@ def _days_text(days):
 
 
 class SnapshotPanel:
-    def __init__(self, app, cfg):
+    def __init__(self, app, cfg, parent=None):
         self.app = app
+        parent = parent or app.body
         self._actions_enabled = True
         # v2.07.0：每条计划的真实执行状态由 app 层查 Windows 后回填文字，
         # 面板只负责显示（不在 ui 层导入任务查询，保持分层）。
         self._plan_texts = {}
         self._plan_loading = False
         self._plan_status_lbls = {}
-        SectionTitle(app.body, "快照：布局模板 + 计划").pack(
+        SectionTitle(parent, "快照：布局模板 + 计划").pack(
             anchor="w", padx=26, pady=(14, 6))
 
         # ---- 布局模板 ----
-        card = Card(app.body)
+        card = Card(parent)
         card.pack(fill="x", padx=14)
         self.inner = card.inner
         head = tk.Frame(self.inner, bg=UI["card"])
@@ -50,8 +51,8 @@ class SnapshotPanel:
         self.list_box.pack(fill="x", pady=(4, 0))
 
         # ---- 计划 ----
-        SectionTitle(app.body, "计划").pack(anchor="w", padx=26, pady=(14, 6))
-        plan = Card(app.body)
+        SectionTitle(parent, "计划").pack(anchor="w", padx=26, pady=(14, 6))
+        plan = Card(parent)
         plan.pack(fill="x", padx=14)
         self.plan_inner = plan.inner
         self.add_plan_btn = Button(self.plan_inner, "＋ 新建计划",
@@ -61,7 +62,7 @@ class SnapshotPanel:
         self.plan_box = tk.Frame(self.plan_inner, bg=UI["card"])
         self.plan_box.pack(fill="x", pady=(4, 0))
 
-        self.status_lbl = Label(app.body, "", size=8, color=UI["text3"],
+        self.status_lbl = Label(parent, "", size=8, color=UI["text3"],
                                 bg=UI["card"], wraplength=420)
         self.status_lbl.pack(fill="x", padx=26, pady=(10, 0))
         self.render()

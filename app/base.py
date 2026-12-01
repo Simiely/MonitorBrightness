@@ -165,7 +165,12 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
 
 
     def _build_ui(self):
-        """滚动区、顶部入口、三个面板、状态回显与关窗钩子。"""
+        """滚动区、顶部入口、左右两栏、状态回显与关窗钩子。
+
+        双栏（C1）：左栏 = 当场控制（显示器 / 状态卡 / 亮度），右栏 = 模板与计划。
+        面板构造都接受 parent，默认仍是 self.body —— 单测里的鸭子类型 app 不受影响。
+        两栏各自 fill="y" 不拉伸高度，窗口高度取两栏中较高的那栏。
+        """
         self.scroll = ScrollArea(self.root, UI["bg"], on_fit=self._fit_window)
         self.scroll.pack(side="top", fill="both", expand=True)
         self.body = self.scroll.body
@@ -178,14 +183,25 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         Button(top, "说明", self.open_help, kind="ghost", width=52,
                height=24, pad_bg=UI["bg"], font_size=8).pack(side="right", padx=(0, 6))
 
-        # 显示器选择在最上面，屏幕控制（状态卡）移到其下（用户要求）
-        self.mon_panel = MonitorPanel(self)
-        self.status_card = StatusCard(self)
+        # 两栏容器：放在 top 之下、底部留白之上。列宽由内容决定，不做均分 ——
+        # 右栏计划行有 3 行文字，需要的宽度比左栏控制区大。
+        cols = tk.Frame(self.body, bg=UI["bg"])
+        cols.pack(fill="x")
+        left = tk.Frame(cols, bg=UI["bg"])
+        right = tk.Frame(cols, bg=UI["bg"])
+        left.pack(side="left", fill="y")
+        right.pack(side="left", fill="y", padx=(10, 0))
+
+        # 左栏：显示器 → 状态卡 → 亮度（顺序保持用户此前的要求）
+        self.mon_panel = MonitorPanel(self, parent=left)
+        self.status_card = StatusCard(self, parent=left)
         self.status_card.pack(fill="x", padx=14, pady=(8, 0))
         self.bri_panel = BrightnessPanel(self, current_level(self.cfg),
-                                         self.cfg.get("presets"))
-        self.sch_panel = SnapshotPanel(self, self.cfg)
-        # 底部留白：最后一张卡（定时）的下缘不贴窗口下边（用户要求 10px）
+                                         self.cfg.get("presets"), parent=left)
+        # 右栏：模板与计划
+        self.sch_panel = SnapshotPanel(self, self.cfg, parent=right)
+
+        # 底部留白：最后一张卡的下缘不贴窗口下边（用户要求 10px）
         tk.Frame(self.body, bg=UI["bg"], height=10).pack(fill="x")
 
         # 没有底部状态栏：status_var.set() 的消息统一走状态卡的临时反馈行

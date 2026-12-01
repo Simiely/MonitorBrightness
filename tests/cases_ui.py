@@ -828,3 +828,87 @@ class ProgramIconTest(unittest.TestCase):
         """防"写了函数忘了调用"：_start_gui 里必须真的调一次。"""
         self.assertIn("_apply_window_icon(root)",
                       inspect.getsource(app_base_mod._start_gui))
+
+
+class TwoColumnLayoutTest(unittest.TestCase):
+    """v2.09.0：双栏护栏 —— 左栏控制、右栏模板计划，parent 可注入且默认回退。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import tkinter as tk
+        try:
+            cls.root = tk.Tk()
+            cls.root.withdraw()
+        except Exception as e:                        # pragma: no cover
+            raise unittest.SkipTest("无可用显示：%s" % e) from e
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.root.destroy()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _noop(*_a, **_k):
+        return None
+
+    def _fake_app(self, body):
+        return types.SimpleNamespace(
+            body=body,
+            cfg={"snapshot_templates": [], "snapshot_schedules": []},
+            refresh_monitors=self._noop, select_none=self._noop,
+            select_all=self._noop, on_monitor_toggle=self._noop,
+            ask_restore_default=self._noop, cancel_restore_default=self._noop,
+            screen_off=self._noop, screen_on=self._noop, probe_screens=self._noop,
+            new_snapshot_template=self._noop, new_snapshot_schedule=self._noop,
+            toggle_snapshot_tasks=self._noop, delete_snapshot_template=self._noop,
+            edit_snapshot_template=self._noop, apply_snapshot_now=self._noop,
+            delete_snapshot_schedule=self._noop, edit_snapshot_schedule=self._noop,
+            apply_snapshot_schedule_now=self._noop)
+
+    def test_build_ui_wires_two_columns(self):
+        """防回归：_build_ui 必须建两栏并给四个面板传 parent。"""
+        src = inspect.getsource(app_base_mod.App._build_ui)
+        for needle in ('left = tk.Frame(cols', 'right = tk.Frame(cols',
+                       'MonitorPanel(self, parent=left)',
+                       'StatusCard(self, parent=left)',
+                       'BrightnessPanel(self, current_level(self.cfg)',
+                       'SnapshotPanel(self, self.cfg, parent=right)'):
+            self.assertIn(needle, src)
+
+    def test_panels_honor_parent(self):
+        """parent 注入后控件必须真的挂到对应栏，不是仍回退到 app.body。"""
+        import tkinter as tk
+        from ui.panels import BrightnessPanel, MonitorPanel, StatusCard
+        from ui.snapshot_panel import SnapshotPanel
+
+        body = tk.Frame(self.root)
+        left = tk.Frame(self.root)
+        right = tk.Frame(self.root)
+        app = self._fake_app(body)
+        ids = {id(body): "body", id(left): "left", id(right): "right"}
+
+        def owner(w):
+            seen = set()
+            while w is not None and id(w) not in seen:
+                seen.add(id(w))
+                if id(w) in ids:
+                    return ids[id(w)]
+                w = w.master
+            return None
+
+        self.assertEqual(owner(MonitorPanel(app, parent=left).inner), "left")
+        self.assertEqual(owner(StatusCard(app, parent=left).inner), "left")
+        self.assertEqual(owner(BrightnessPanel(app, 50, parent=left).presets), "left")
+        self.assertEqual(owner(SnapshotPanel(app, app.cfg, parent=right).inner), "right")
+
+    def test_panels_default_to_app_body(self):
+        """不传 parent 时必须回退到 app.body —— 老调用方与单测不受影响。"""
+        import tkinter as tk
+        from ui.panels import MonitorPanel, StatusCard
+
+        body = tk.Frame(self.root)
+        app = self._fake_app(body)
+        self.assertIs(MonitorPanel(app).inner.master.master, body)
+        self.assertIs(StatusCard(app).master, body)

@@ -29,16 +29,17 @@ def _short_display(text):
 class MonitorPanel:
     """显示器勾选列表（数据在 App，这里只负责渲染）。"""
 
-    def __init__(self, app):
+    def __init__(self, app, parent=None):
         self.app = app
-        head = tk.Frame(app.body, bg=UI["bg"])
+        parent = parent or app.body
+        head = tk.Frame(parent, bg=UI["bg"])
         head.pack(fill="x", padx=28, pady=(14, 6))
         SectionTitle(head, "显示器").pack(side="left")
         for text, cmd in (("刷新", app.refresh_monitors), ("全不选", app.select_none),
                           ("全选", app.select_all)):
             Button(head, text, cmd, kind="link", height=18, pad_bg=UI["bg"],
                    font_size=8).pack(side="right", padx=(6, 0))
-        card = Card(app.body)
+        card = Card(parent)
         card.pack(fill="x", padx=14)
         self.inner = card.inner
         self.mon_vars = {}
@@ -218,10 +219,11 @@ class MonitorPanel:
 class BrightnessPanel:
     """亮度：滑块 + 预设分段。预设数值在「设置」里改。"""
 
-    def __init__(self, app, initial_level, presets=None):
+    def __init__(self, app, initial_level, presets=None, parent=None):
         self.app = app
-        SectionTitle(app.body, "亮度").pack(anchor="w", padx=28, pady=(14, 6))
-        card = Card(app.body)
+        parent = parent or app.body
+        SectionTitle(parent, "亮度").pack(anchor="w", padx=28, pady=(14, 6))
+        card = Card(parent)
         card.pack(fill="x", padx=14)
         inner = card.inner
         row = tk.Frame(inner, bg=UI["card"])
@@ -481,8 +483,8 @@ class SchedulePanel:
 class StatusCard(Card):
     """顶部状态卡：亮灭结论 + 一句上下文 + 三个动作。"""
 
-    def __init__(self, app):
-        super().__init__(app.body)
+    def __init__(self, app, parent=None):
+        super().__init__(parent or app.body)
         self.app = app
         self._status_row = tk.Frame(self.inner, bg=UI["card"])
         self._status_row.pack(fill="x")
