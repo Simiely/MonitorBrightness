@@ -51,3 +51,5 @@ confidence: high
 ## 证据
 
 - 原记录：`rules/坑位.md` L35-36。
+
+- 知识点：[[K-0026]]
