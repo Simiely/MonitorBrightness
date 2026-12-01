@@ -541,12 +541,13 @@ class SettingsSheet(Sheet):
         def _restore_delay(p):
             line = tk.Frame(p, bg=p.cget("bg"))
             line.pack()
+            # 落盘回执放输入框左边：设置弹层是模态的，盖住了主窗口状态栏，
+            # 只能在行内反馈；左边紧邻输入框，视线不用来回跳
+            hint = Label(line, "", size=8, color=UI["green"], width=6)
+            hint.pack(side="left", padx=(0, 6))
             spin = ttk.Spinbox(line, from_=0, to=120, width=5, justify="center")
             spin.set(cfg.get("restore_delay", 3))
             spin.pack(side="left")
-            # 落盘回执：设置弹层是模态的，盖住了主窗口状态栏，只能在行内反馈
-            hint = Label(line, "", size=8, color=UI["green"], width=6)
-            hint.pack(side="left", padx=(6, 0))
 
             def _flash():
                 hint.configure(text="已保存 ✓")
