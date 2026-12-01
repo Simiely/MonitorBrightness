@@ -539,9 +539,19 @@ class SettingsSheet(Sheet):
                  builder=lambda p: self._build_remember_btn(p, app))
 
         def _restore_delay(p):
-            spin = ttk.Spinbox(p, from_=0, to=120, width=5, justify="center")
+            line = tk.Frame(p, bg=p.cget("bg"))
+            line.pack()
+            spin = ttk.Spinbox(line, from_=0, to=120, width=5, justify="center")
             spin.set(cfg.get("restore_delay", 3))
-            spin.pack()
+            spin.pack(side="left")
+            # 落盘回执：设置弹层是模态的，盖住了主窗口状态栏，只能在行内反馈
+            hint = Label(line, "", size=8, color=UI["green"], width=6)
+            hint.pack(side="left", padx=(6, 0))
+
+            def _flash():
+                hint.configure(text="已保存 ✓")
+                hint.after(1200, lambda: hint.winfo_exists()
+                           and hint.configure(text=""))
 
             def cb(_e=None):
                 # 清空重打时先别写：否则删到空会被当成默认值写进去
@@ -549,6 +559,7 @@ class SettingsSheet(Sheet):
                 if not text:
                     return
                 app.apply_setting("restore_delay", _safe_int(text, 3))
+                _flash()
             # 点箭头走 command/<<Increment>>；打字走 <KeyRelease>。
             # 不能只靠 <FocusOut>：点 × 关掉设置窗口时 Toplevel 直接销毁，
             # FocusOut 不会派发，输入的数字就丢了（用户看到的就是"改不了"）。

@@ -182,6 +182,9 @@ class UiSmokeTest(unittest.TestCase):
             target.event_generate("<KeyRelease>", when="now")
             self.root.update()
             self.assertEqual(calls, [("restore_delay", 9)])
+            texts = [w.cget("text") for w in _walk_widgets(sheet)
+                     if w.winfo_class() == "Label"]
+            self.assertIn("已保存 ✓", texts)      # 行内回执：模态弹层盖住了状态栏
         finally:
             sheet.destroy()
 
