@@ -344,7 +344,7 @@ class _LayoutActions:
             self.status_var.set("还没记住默认布局")
             self.msg.showwarning("恢复双屏不可用", "还没记住默认布局")
             return
-        secs = max(0, min(120, int(self.cfg.get("restore_delay", 10))))
+        secs = max(0, min(120, int(self.cfg.get("restore_delay", 3))))
         dlog("app.action", what="restore_default", stage="countdown", seconds=secs)
         self._restore_deadline = time.monotonic() + secs
         self._tick_restore()

@@ -21,7 +21,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.09.0"     # 双栏布局：窗口加宽、左右并排，高度从 1344 降到 736
+APP_VERSION = "2.10.0"     # 恢复双屏倒计时可改，默认 10 → 3 秒
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
@@ -72,7 +72,8 @@ SETTINGS = (
     {"key": "monitor_positions", "kind": "positions", "default": {}},
     # 「恢复双屏」按钮的倒计时秒数（v2.01.12）：点按钮后等这么多秒再把默认
     # 双屏布局写回，给用户一个反悔（取消）的窗口。0 = 立即恢复。
-    {"key": "restore_delay", "kind": "int", "default": 10, "min": 0, "max": 120},
+    # v2.10.0：默认 10 → 3（设置弹层此前漏了保存分支，见 _migrate_restore_delay）。
+    {"key": "restore_delay", "kind": "int", "default": 3, "min": 0, "max": 120},
     # 诊断日志开关（临时项，v2.01.4 引入；问题收敛后连同 dlog 一起删掉）。
     {"key": "diag_log", "kind": "flag", "default": True},
     # 交接主屏会把所有屏平移，Windows 会顺手把应用窗口挤到一起且不搬回来。
@@ -80,7 +81,7 @@ SETTINGS = (
     {"key": "window_follow", "kind": "flag", "default": True},
 )
 SETTING_BY_KEY = {s["key"]: s for s in SETTINGS}
-CONFIG_VERSION = 11
+CONFIG_VERSION = 12
 
 
 def coerce_setting(key, value):
@@ -387,6 +388,24 @@ def _screens_key(screens):
     return json.dumps(rows, ensure_ascii=False)
 
 
+def _migrate_restore_delay(raw):
+    """v11 → v12：把旧默认的 10 秒一次改成 3 秒。
+
+    设置弹层此前漏了 `restore_delay` 的保存分支，这个值从来没被写回过，
+    配置里的 10 只可能来自旧默认值，所以可以安全地当作默认值搬掉。
+    迁移只跑一次：搬完保存时会写入 CONFIG_VERSION=12，用户之后自己改的值不会再被覆盖。
+    """
+    try:
+        version = int(raw.get("version") or 0)
+    except Exception:
+        version = 0
+    if version >= 12:
+        return raw
+    if raw.get("restore_delay") == 10:
+        raw = dict(raw, restore_delay=3)
+    return raw
+
+
 def _migrate_snapshot_tasks(raw):
     """v10 → v11：一条旧任务 → 一个计划 + 一个模板；屏幕构成相同的合并模板。
 
@@ -465,6 +484,8 @@ def load_config():
             raw = json.load(f)
         if not isinstance(raw, dict):
             raise ValueError("顶层不是 JSON 对象")
+        # v11 -> v12 迁移：恢复双屏倒计时的旧默认值 10 秒改 3 秒
+        raw = _migrate_restore_delay(raw)
         # v10 -> v11 迁移：snapshot_tasks 拆成模板 + 计划
         raw = _migrate_snapshot_tasks(raw)
         # v2 -> v3 迁移：day/night 四键 -> slots 两档

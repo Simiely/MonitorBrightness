@@ -674,7 +674,7 @@ class DefaultLayoutTest(TempConfigCase):
         self.assertEqual(mb.coerce_setting("restore_delay", 10), 10)
         self.assertEqual(mb.coerce_setting("restore_delay", 999), 120)
         self.assertEqual(mb.coerce_setting("restore_delay", -5), 0)
-        self.assertEqual(mb.coerce_setting("restore_delay", "abc"), 10)
+        self.assertEqual(mb.coerce_setting("restore_delay", "abc"), 3)
 
     def test_restore_skips_vdd_anchor_in_verify(self):
         """v2.01.19：快照含 VDD 时，回读验证只等物理屏，不能误报超时。"""

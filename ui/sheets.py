@@ -540,11 +540,11 @@ class SettingsSheet(Sheet):
 
         def _restore_delay(p):
             spin = ttk.Spinbox(p, from_=0, to=120, width=5, justify="center")
-            spin.set(cfg.get("restore_delay", 10))
+            spin.set(cfg.get("restore_delay", 3))
             spin.pack()
 
             def cb(_e=None):
-                app.apply_setting("restore_delay", _safe_int(spin.get(), 10))
+                app.apply_setting("restore_delay", _safe_int(spin.get(), 3))
             spin.bind("<<Increment>>", cb)
             spin.bind("<<Decrement>>", cb)
             spin.bind("<FocusOut>", cb)
