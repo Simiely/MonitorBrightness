@@ -144,6 +144,38 @@
     },
     "superseded_by": {
       "type": "string"
+    },
+    "symptoms": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 5, "maxLength": 200 },
+      "maxItems": 20,
+      "uniqueItems": true
+    },
+    "silence": {
+      "enum": ["silent", "error", "crash"]
+    },
+    "scope": {
+      "type": "string",
+      "pattern": "^(general|version:[0-9]+(\\.[0-9]+)*|project:[a-z0-9][a-z0-9-]*)$"
+    },
+    "triggers": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(before_task|when_writing|when_calling|after_change): .+$"
+      },
+      "maxItems": 20,
+      "uniqueItems": true
+    },
+    "covers": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$" },
+      "uniqueItems": true
+    },
+    "legacy_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
     }
   },
   "allOf": [

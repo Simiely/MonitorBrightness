@@ -1,13 +1,13 @@
 {
-    "kit":  "repo-kit",
-    "version":  "2.9.1",
-    "spec_version":  "2.1.5",
-    "profile":  "link-only",
-    "installed":  "2026-11-27",
-    "files":  {
-                  "tools/repo-kit/check_repo.py":  "sha256:25efa8a274f7b9e05b5817a6a72e736035a8eb44cf40647c7a73a3d27e57f88b",
-                  "schema/frontmatter.schema.json":  "sha256:3c94c9da7d862aea3a2d6719a3325eb984aceaba615c2917c2d1d2eb66c9fb51",
-                  "schema/skills.schema.json":  "sha256:7a06b5bfaa5ea3caa2999bf60e3a6d45378cac0262b8fbd05aec1efd6a22deb7",
-                  "tools/update-repo-kit.ps1":  "sha256:d5b6e1cb36fc57cabab3a0910326f70cd4ed51a07df8a991961956dd80741956"
-              }
+  "kit": "repo-kit",
+  "version": "2.10.0",
+  "spec_version": "3.0.0",
+  "profile": "link-only",
+  "installed": "2026-12-01",
+  "files": {
+    "tools/repo-kit/check_repo.py": "sha256:65bad428d507850c3487c68824e3b04bcf3943909143df9def9e54d6b01dd418",
+    "schema/frontmatter.schema.json": "sha256:c033bd1f816b0a48809e069f9cc4880e6d7eaa5a4f2dba864a5f9e54b8745a7c",
+    "schema/skills.schema.json": "sha256:7a06b5bfaa5ea3caa2999bf60e3a6d45378cac0262b8fbd05aec1efd6a22deb7",
+    "tools/update-repo-kit.ps1": "sha256:d5b6e1cb36fc57cabab3a0910326f70cd4ed51a07df8a991961956dd80741956"
+  }
 }

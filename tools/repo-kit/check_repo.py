@@ -47,8 +47,11 @@ LINK_SCHEMES = ("http://", "https://", "mailto:", "tel:", "javascript:", "data:"
 ADR_RE = re.compile(r"ADR-(\d{4})-[a-z0-9-]+\.md$")
 ID_RE = re.compile(r"^[a-z0-9]+(\.[a-z0-9-]+)+$")
 PITFALL_FIELDS = ("summary", "symptom", "cause", "detect", "avoid", "recover", "applies_to", "severity")
-KIT_VERSION = "2.9.1"
-SPEC_VERSION = "2.1.5"
+PITFALL_SCOPES = re.compile(r"^(general|version:\d+(\.\d+)*|project:[a-z0-9][a-z0-9-]*)$")
+PITFALL_TRIGGER = re.compile(r"^(before_task|when_writing|when_calling|after_change): .+$")
+PITFALL_SILENCE = ("silent", "error", "crash")
+KIT_VERSION = "2.10.0"
+SPEC_VERSION = "3.0.0"
 
 
 # ---------------------------------------------------------------------------
@@ -1072,7 +1075,8 @@ def main() -> int:
             if target and str(target) not in by_id:
                 report.add("REL_TARGET", "ERROR", rel, f"{field} 指向不存在的 id：{target}")
 
-    # pitfall：字段、适用目标、自引用
+    # pitfall：字段、适用目标、自引用、v2 扩展字段
+    legacy_seen: dict[str, str] = {}
     for rel, fm in pitfalls:
         pid = str(fm.get("id", ""))
         for field in PITFALL_FIELDS:
@@ -1088,6 +1092,67 @@ def main() -> int:
                 report.add("PITFALL_SELF", "ERROR", rel, "applies_to 不能指向自己")
             elif target not in by_id and target not in seen_skill_names:
                 report.add("PITFALL_TARGET", "ERROR", rel, f"applies_to 指向不存在的页面/技能：{target}")
+
+        symptoms = fm.get("symptoms")
+        if symptoms is not None:
+            if not isinstance(symptoms, list) or any(not isinstance(s, str) for s in symptoms):
+                report.add("PITFALL_SYMPTOM_ALIAS", "ERROR", rel, "symptoms 必须是字符串数组")
+            else:
+                if len(set(symptoms)) != len(symptoms):
+                    report.add("PITFALL_SYMPTOM_ALIAS", "ERROR", rel, "symptoms 有重复项")
+                for item in symptoms:
+                    if not (5 <= len(item) <= 200):
+                        report.add("PITFALL_SYMPTOM_ALIAS", "ERROR", rel, f"symptom 别名长度应为 5-200：{item!r}")
+
+        silence = fm.get("silence")
+        if silence and silence not in PITFALL_SILENCE:
+            report.add("PITFALL_SILENCE", "ERROR", rel, f"silence 不在 silent/error/crash：{silence!r}")
+
+        scope = fm.get("scope")
+        if scope and not PITFALL_SCOPES.match(str(scope)):
+            report.add("PITFALL_SCOPE", "ERROR", rel, f"scope 格式非法：{scope!r}")
+
+        for trigger in fm.get("triggers") or []:
+            if not isinstance(trigger, str) or not PITFALL_TRIGGER.match(trigger):
+                report.add("PITFALL_TRIGGER", "ERROR", rel, f"trigger 格式非法：{trigger!r}")
+
+        for cover in fm.get("covers") or []:
+            cover = str(cover)
+            if cover == pid:
+                report.add("PITFALL_COVER", "ERROR", rel, "covers 不能指向自己")
+            elif cover not in by_id:
+                report.add("PITFALL_COVER", "ERROR", rel, f"covers 指向不存在的页面：{cover}")
+
+        legacy = fm.get("legacy_ref")
+        if legacy:
+            legacy = str(legacy)
+            if legacy in legacy_seen:
+                report.add("PITFALL_LEGACY", "WARN", rel,
+                           f"legacy_ref 重复：{legacy}（另见 {legacy_seen[legacy]}）")
+            else:
+                legacy_seen[legacy] = rel
+
+    # 计数器是维护机制的输入，不在 frontmatter；缺行只告警，不阻塞。
+    metrics_path = root / "metrics" / "pitfalls.json"
+    if metrics_path.exists():
+        try:
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            report.add("PITFALL_METRIC", "WARN", "metrics/pitfalls.json", "计数文件无法解析")
+            metrics = {}
+        if not isinstance(metrics, dict):
+            report.add("PITFALL_METRIC", "WARN", "metrics/pitfalls.json", "计数文件必须是对象")
+        else:
+            known = {str(fm.get("id", "")) for _rel, fm in pitfalls}
+            active = {
+                str(fm.get("id", ""))
+                for _rel, fm in pitfalls
+                if fm.get("status") not in ("resolved", "archived", "superseded")
+            }
+            for pid in sorted(active - set(metrics)):
+                report.add("PITFALL_METRIC", "WARN", "metrics/pitfalls.json", f"缺少 active 坑的计数行：{pid}")
+            for pid in sorted(set(metrics) - known):
+                report.add("PITFALL_METRIC", "WARN", "metrics/pitfalls.json", f"计数行没有对应页面：{pid}")
 
     inbound: set[str] = set()
     # related 也是入链：只通过关系引用、没有正文链接的页面不应被判孤儿
