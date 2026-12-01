@@ -1,3 +1,16 @@
+---
+id: docs.index
+title: 文档索引
+summary: MonitorBrightness 文档入口：门面、规则、开发、细节四层。
+type: reference
+kind: index
+status: active
+owner: "@simiely"
+source_type: code
+source: README.md
+last_reviewed: 2026-12-01
+---
+
 # 文档索引
 
 本仓库的文档分四层：**门面**（README）→ **规则**（AGENTS + rules/）→ **开发**（DEVELOPMENT）→
@@ -14,6 +27,7 @@
 
 - [rules/坑位.md](../rules/坑位.md) — 全部 60 条关键坑（AGENTS 只留 5 条）
 - 知识台账 — 在 `数据/knowledge-base/知识台账/MonitorBrightness.md`；下次迭代先读它，不要从头重扫（单独 clone 本仓时忽略）
+- [坑位索引](pitfalls/index.md) — 已拆成 `kind: pitfall` 的独立坑位页面
 
 ## 深入阅读
 

@@ -1,0 +1,68 @@
+{
+  "docs.pitfalls.destructive-device-test": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.enumeration-order-not-stable": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.physical-monitor-handle-pairing": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.vcp-capability-check": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.vcp-readback-lies": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.stubbing-sut": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.measurement-script-calibration": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.windowed-callback-silent": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.windowed-stdout-none": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.never-guess-invalid-args": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.update-task-in-place": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
+  }
+}
