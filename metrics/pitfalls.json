@@ -64,5 +64,311 @@
     "adopted": 1,
     "incidents": 0,
     "false_positives": 0
+  },
+  "docs.pitfalls.tk-widget-w-attribute": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.toplevel-must-be-referenced": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.sheet-size-after-content": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.widget-create-in-parent": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.unset-build-env-vars": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.ui-test-scheduler-trap": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.canvas-rounded-corner-aliasing": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.async-test-single-scheduler": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.printwindow-screenshot": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.postmessage-click-dropped": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.success-dialog-only-on-success": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.vcp-d6-standby-boundary": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.capability-token-hex": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.wake-must-have-ladder": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.one-panel-two-outputs": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.ctypes-explicit-signature": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.lit-but-black-handshake": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.wraplength-less-than-window": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.screen-on-judgement-not-ddc": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.ps-script-newline-join": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.no-blocking-main-thread": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.task-status-read-local-xml": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.fixed-status-area-rows": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.atlogon-requires-user": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.parse-hhmm-minutes-int": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.task-xml-utf16le": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.schtasks-no-catchup": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.startwhenavailable-catchup-order": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.frozen-exe-missing-tkinter": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.rm-safe-delete-blocked": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.ddc-ci-prerequisite": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.task-action-path-stale": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.startup-check-no-action": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.config-atomic-write": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.cache-key-with-edid": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.fast-wake-is-first-move-only": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.input-flip-must-change": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.keep-mouse-event-1px": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.wake-thread-handle-release": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.default-off-method-ddc": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.time-control-no-drag": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.pillow-import-guard": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.no-dpi-awareness": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.task-program-path-source-mode": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.model-from-mccs-caps": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.tkinter-not-thread-safe": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.dark-tickbox-native-element": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.state-via-variables": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.style-layout-no-label-padding": {
+    "exposure": 0,
+    "adopted": 0,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.setting-last-write-path": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.default-change-needs-migration": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
   }
 }

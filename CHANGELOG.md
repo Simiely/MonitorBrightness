@@ -21,7 +21,7 @@
 - 新增 5 条测试：默认值为 3、旧默认迁移、用户值不被覆盖、`apply_setting` 确实落盘、
   打字后关窗仍落盘；全量 353 条通过，ruff 对改动文件通过。
 - 机器层：repo-kit `2.9.1 → 2.10.0`、spec `2.1.5 → 3.0.0`（`KIT LOCK: PASS`、`REPO CHECK: PASS`）。
-- 坑库结构化：被知识点引用的 11 条坑从 `rules/坑位.md` 拆成 `docs/pitfalls/*.md`（`kind: pitfall`），
+- 坑库结构化：`rules/坑位.md` 的 62 条坑全部拆成 `docs/pitfalls/*.md`（`kind: pitfall`，其中 11 条被知识点引用），
   `metrics/pitfalls.json` 按页面 id 记计数；`frontmatter_exempt` 从全豁免改为按文件名，`docs/index.md` 补 frontmatter。
 
 ### 2026-12-01 · v2.09.0：双栏布局，窗口不再又长又窄
