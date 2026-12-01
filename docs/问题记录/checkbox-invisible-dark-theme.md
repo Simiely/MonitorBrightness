@@ -24,3 +24,5 @@
 - **踩到的坑**：`style.layout` 里给 `Checkbutton.label` 传 `padding` 会报
   `TclError: Invalid -children value`；间距要用文档里的 `-indicatormargin`（左 上 右 下）。
 - **预防**：新增控件视觉前，先在**放大截图/像素图**上确认状态可辨，别只看缩略图。
+
+- 知识点：[[K-0028]]
