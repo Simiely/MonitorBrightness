@@ -16,6 +16,13 @@ import inspect
 import core.paths as paths_mod
 
 
+def _walk_widgets(widget):
+    """深度遍历 Tk 控件树，供「找到某个 Spinbox」这类断言用。"""
+    yield widget
+    for child in widget.winfo_children():
+        yield from _walk_widgets(child)
+
+
 class UiDecisionTest(unittest.TestCase):
     """v2.03.0 P2：从 App 抽出的界面决策纯函数（不碰 Tk，可独立测）。"""
 
@@ -138,6 +145,43 @@ class UiSmokeTest(unittest.TestCase):
         try:
             self.assertEqual(len(sheet.preset_spins), 3)
             self.assertIsNotNone(fake._remember_btn)
+        finally:
+            sheet.destroy()
+
+    def test_restore_delay_spinbox_saves_on_typing(self):
+        """打字后直接点 × 关窗也要保存：靠 <FocusOut> 会丢（Toplevel 销毁不派发）。"""
+        calls = []
+        fake = types.SimpleNamespace(
+            root=self.root, cfg=dict(mb.default_config(), restore_delay=3),
+            _remember_btn=None,
+            remember_layout=lambda: None,
+            apply_setting=lambda k, v: calls.append((k, v)),
+            apply_autostart=lambda *a, **k: None,
+            apply_off_method=lambda *a, **k: None,
+            apply_presets_from_settings=lambda *a, **k: None,
+            export_diag=lambda: None,
+            open_log_dir=lambda: None,
+        )
+        with unittest.mock.patch.object(ui_sheets_mod, "get_autostart",
+                                        return_value=(False, "")), \
+                unittest.mock.patch.object(mb.SettingsSheet, "show",
+                                           lambda self: None):
+            sheet = mb.SettingsSheet(fake)
+        sheet.deiconify()                          # 不映射的话 Tk 会丢掉生成的按键事件
+        self.root.update()
+        try:
+            spins = [w for w in _walk_widgets(sheet) if w.winfo_class() == "TSpinbox"]
+            target = [s for s in spins if str(s.cget("to")) == "120"][-1]
+            self.assertEqual(target.get(), "3")
+            target.focus_force()
+            self.root.update()
+            target.delete(0, "end")
+            self.root.update()
+            self.assertEqual(calls, [])            # 清空途中不写默认值
+            target.insert(0, "9")
+            target.event_generate("<KeyRelease>", when="now")
+            self.root.update()
+            self.assertEqual(calls, [("restore_delay", 9)])
         finally:
             sheet.destroy()
 

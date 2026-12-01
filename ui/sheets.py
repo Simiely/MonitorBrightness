@@ -544,9 +544,19 @@ class SettingsSheet(Sheet):
             spin.pack()
 
             def cb(_e=None):
-                app.apply_setting("restore_delay", _safe_int(spin.get(), 3))
+                # 清空重打时先别写：否则删到空会被当成默认值写进去
+                text = spin.get().strip()
+                if not text:
+                    return
+                app.apply_setting("restore_delay", _safe_int(text, 3))
+            # 点箭头走 command/<<Increment>>；打字走 <KeyRelease>。
+            # 不能只靠 <FocusOut>：点 × 关掉设置窗口时 Toplevel 直接销毁，
+            # FocusOut 不会派发，输入的数字就丢了（用户看到的就是"改不了"）。
+            spin.configure(command=cb)
             spin.bind("<<Increment>>", cb)
             spin.bind("<<Decrement>>", cb)
+            spin.bind("<KeyRelease>", cb)
+            spin.bind("<Return>", cb)
             spin.bind("<FocusOut>", cb)
 
         self.row(off, "恢复双屏倒计时",
