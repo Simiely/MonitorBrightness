@@ -310,6 +310,11 @@ def _topo_off_apply_and_verify(u32, paths, cur_modes, pc, cur_mc, anchors,
         return False, [(-1, "SetDisplayConfig 失败 rc=%d（拓扑未改动）" % rc)]
     ok_off = _ccd_wait_state(anchors, False, allow_vdd=allow_vdd)
     ok_heir = (not heir_anchor) or _ccd_wait_state([heir_anchor], True, allow_vdd=True)
+    if not (ok_off and ok_heir):
+        # 锁屏/VDD 回读可能慢半拍：再确认一轮，别把"还没读到"当"断开失败"。
+        ok_off = _ccd_wait_state(anchors, False, allow_vdd=allow_vdd)
+        ok_heir = ((not heir_anchor)
+                   or _ccd_wait_state([heir_anchor], True, allow_vdd=True))
     if ok_off and ok_heir:
         return True, []
     back = _ccd_restore_from_bytes(u32, snap)
@@ -579,8 +584,12 @@ def topology_on(anchors, cfg=None, allow_vdd=False):
         rc = _ccd_apply(u32, paths, cur_modes, pc, cur_mc)
         if rc == 0:
             if not _ccd_wait_state(restored, True, allow_vdd=allow_vdd):
-                dlog("topo.on.fail", tier=mode, stage="verify", restored=restored)
-                return [], [(-1, "接回后 2 秒内回读未确认 ACTIVE；亮度未写")], []
+                # 锁屏/VDD 的回读可能慢半拍：再等一轮，仍不确认才报错。
+                if not _ccd_wait_state(restored, True, allow_vdd=allow_vdd):
+                    dlog("topo.on.fail", tier=mode, stage="verify",
+                         restored=restored)
+                    return [], [(-1, "接回后回读未确认 ACTIVE（已重试）；"
+                                     "亮度未写，请检测")], []
             dlog("topo.on.done", tier=mode, restored=restored, mc=cur_mc)
             return topology_indices_for_anchors(restored), [], restored
         last_err = "SetDisplayConfig 失败 rc=%d（拓扑未改动）" % rc

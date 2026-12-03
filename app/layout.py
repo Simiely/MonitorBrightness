@@ -274,7 +274,7 @@ def restore_default_layout(snap=None):
         dlog("app.restore_default.fail", stage="apply", rc=rc)
         return restore_all_monitors_default()
     ok = _verify_restored_layout(snap)
-    return None if ok else "布局已写回，但 2 秒内没读到确认，请「检测」看结果"
+    return None if ok else "布局已写回，但回读未确认，请「检测」看结果"
 
 
 class _LayoutActions:

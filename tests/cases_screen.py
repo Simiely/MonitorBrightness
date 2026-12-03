@@ -1012,3 +1012,26 @@ class SnapshotMigrationTest(unittest.TestCase):
         self.assertEqual(len(rows[0]["id"]), 8)
         again = _coerce_snapshot_schedules(rows)
         self.assertEqual(again[0]["id"], rows[0]["id"])
+
+
+class SnapshotPositionVerifyTest(unittest.TestCase):
+    """锁屏/VDD 下位置回读超时不能把已写回的位置判成失败。"""
+
+    def _call(self, wait_ok):
+        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "_ccd_query_raw",
+                                  return_value=([], [], 0, 0, [])), \
+                mock.patch.object(snapshots, "_ccd_apply", return_value=0), \
+                mock.patch.object(snapshots, "_ccd_wait_state",
+                                  return_value=wait_ok) as wait:
+            err = snapshots._apply_positions({"V": [0, 0, 1920, 1080]})
+        return err, wait
+
+    def test_position_verify_allows_vdd(self):
+        err, wait = self._call(True)
+        self.assertEqual(err, "")
+        wait.assert_called_once_with(["V"], True, allow_vdd=True)
+
+    def test_position_timeout_is_not_error(self):
+        err, _wait = self._call(False)
+        self.assertEqual(err, "", "位置已写回，回读超时只记日志，不判失败")

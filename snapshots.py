@@ -187,8 +187,10 @@ def _apply_positions(positions):
     rc = _ccd_apply(u32, paths, modes, pc, mc)
     if rc != 0:
         return "位置写回失败：SetDisplayConfig rc=%d" % rc
-    if not _ccd_wait_state(list(positions), True):
-        return "位置已写回，但 2 秒内没读到确认"
+    if not _ccd_wait_state(list(positions), True, allow_vdd=True):
+        # 位置已经写回；回读超时只是"没确认"，不是"写失败"。
+        # 不把任务整体判失败，避免锁屏/VDD 下出现"明明已切好却报错"。
+        dlog("snapshot.positions.unverified", positions=positions)
     return ""
 
 

@@ -117,7 +117,7 @@ _CCD_APPLY_FLAGS = (_SDC_USE_SUPPLIED | _SDC_APPLY | _SDC_SAVE_TO_DATABASE |
 
 _CCD_MODE_IDX_INVALID = 0xFFFFFFFF
 
-TOPO_VERIFY_TIMEOUT = 2.0          # D3：接回回读有界轮询 ≤2s
+TOPO_VERIFY_TIMEOUT = 5.0          # D3：接回回读有界轮询 ≤5s（锁屏/VDD 回读慢，2s 误报多）
 
 # ---- 声明式接回（v2.01.0）------------------------------------------------
 # ⚠️ 设计纠偏：接回**不再恢复"断开前的历史快照"**。
