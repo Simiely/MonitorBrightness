@@ -170,11 +170,11 @@ class TemplateEditor(Sheet):
 
 
 class ScheduleEditor(Sheet):
-    """计划：选模板 + 时间 + 重复星期。"""
+    """定时恢复：选模板 + 时间 + 重复星期。"""
 
     def __init__(self, app, schedule, templates, on_save):
-        super().__init__(app, "编辑计划",
-                         "计划只决定“什么时候执行”，执行内容来自所选模板。",
+        super().__init__(app, "编辑定时恢复",
+                         "定时恢复只决定“什么时候执行”，执行内容来自所选模板。",
                          width=430)
         self.schedule = dict(schedule)
         self._templates = list(templates or [])
@@ -203,13 +203,13 @@ class ScheduleEditor(Sheet):
         self.days_picker = WeekdayPicker(box, schedule.get("days"))
         self.days_picker.pack(anchor="w", pady=(4, 10))
 
-        self.ok_btn.set_text("保存计划")
+        self.ok_btn.set_text("保存定时恢复")
         self.ok_btn._command = self._do_save
         self.show()
 
     def _do_save(self):
         if not self._templates:
-            self.app.msg.showerror("没有可用模板", "先抓取一个布局模板，再建计划。")
+            self.app.msg.showerror("没有可用模板", "先抓取一个布局模板，再建定时恢复。")
             return
         t = self.time_field.get_time()
         if not t:

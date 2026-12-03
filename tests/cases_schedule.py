@@ -666,7 +666,7 @@ class SnapshotScheduleTest(TempConfigCase):
         self.assertEqual(snap_mod.task_status_text({"enabled": False}), "快照任务未启用")
         self.assertEqual(snap_mod.task_status_text({"enabled": True,
                                                     "snapshot_schedules": []}),
-                         "还没有计划")
+                         "还没有定时恢复")
 
 
 class SnapshotTaskStatusTest(unittest.TestCase):

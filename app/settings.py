@@ -26,7 +26,7 @@ def tray_tooltip_text(cfg, last_verdict, title):
         return "%s\n快照任务未启用" % title
     tasks = cfg.get("snapshot_schedules") or []
     if not tasks:
-        return "%s\n快照：还没有计划" % title
+        return "%s\n快照：还没有定时恢复" % title
     names = {t.get("id"): (t.get("name") or "模板")
              for t in (cfg.get("snapshot_templates") or [])}
     brief = "  ".join("%s %s" % (s.get("time"), names.get(s.get("template"), "模板"))

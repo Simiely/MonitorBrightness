@@ -318,7 +318,7 @@ def task_status_text(cfg, now=None):
     if not cfg.get("enabled"):
         return "快照任务未启用"
     if not tasks:
-        return "还没有计划"
+        return "还没有定时恢复"
     nxt = _next_trigger(tasks, now)
     if nxt is None:
         return "已启用 %d 个计划，暂无下次触发" % len(tasks)

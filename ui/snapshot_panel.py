@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""快照面板（v2.06）：上半是「布局模板」，下半是「计划」。
+"""快照面板（v2.06）：上半是「布局模板」，下半是「定时恢复」。
 
-模板 = 屏幕状态（可复用）；计划 = 时间 + 星期 + 选一个模板。
+模板 = 屏幕状态（可复用）；定时恢复 = 时间 + 星期 + 选一个模板。
 以前一条任务同时绑定"布局 + 时间"，换个时间要重抓一次；现在一个模板可以挂多个时间。
 """
 import tkinter as tk
@@ -26,7 +26,7 @@ class SnapshotPanel:
         self._plan_texts = {}
         self._plan_loading = False
         self._plan_status_lbls = {}
-        SectionTitle(parent, "快照：布局模板 + 计划").pack(
+        SectionTitle(parent, "快照：布局模板 + 定时恢复").pack(
             anchor="w", padx=26, pady=(14, 6))
 
         # ---- 布局模板 ----
@@ -38,7 +38,7 @@ class SnapshotPanel:
         self.switch = Switch(head, bool(cfg.get("enabled", False)),
                              self._on_toggle)
         self.switch.pack(side="left")
-        Label(head, "启用计划", size=9, bg=UI["card"]).pack(
+        Label(head, "启用定时恢复", size=9, bg=UI["card"]).pack(
             side="left", padx=(8, 0))
         self.count_lbl = Label(head, "", size=8, color=UI["text3"],
                                bg=UI["card"])
@@ -50,12 +50,12 @@ class SnapshotPanel:
         self.list_box = tk.Frame(self.inner, bg=UI["card"])
         self.list_box.pack(fill="x", pady=(4, 0))
 
-        # ---- 计划 ----
-        SectionTitle(parent, "计划").pack(anchor="w", padx=26, pady=(14, 6))
+        # ---- 定时恢复 ----
+        SectionTitle(parent, "定时恢复").pack(anchor="w", padx=26, pady=(14, 6))
         plan = Card(parent)
         plan.pack(fill="x", padx=14)
         self.plan_inner = plan.inner
-        self.add_plan_btn = Button(self.plan_inner, "＋ 新建计划",
+        self.add_plan_btn = Button(self.plan_inner, "＋ 新建定时恢复",
                                    self.app.new_snapshot_schedule, kind="link",
                                    height=26, pad_bg=UI["card"])
         self.add_plan_btn.pack(anchor="w")
@@ -80,7 +80,7 @@ class SnapshotPanel:
         templates = list(self.app.cfg.get("snapshot_templates") or [])
         schedules = list(self.app.cfg.get("snapshot_schedules") or [])
         self.count_lbl.config(
-            text="%d 模板 / %d 计划" % (len(templates), len(schedules)))
+            text="%d 模板 / %d 条定时恢复" % (len(templates), len(schedules)))
         self._render_templates(templates)
         self._render_schedules(schedules, templates)
 
@@ -112,7 +112,7 @@ class SnapshotPanel:
     def _render_schedules(self, schedules, templates):
         self._plan_status_lbls = {}
         if not schedules:
-            Label(self.plan_box, "还没有计划；点上面“新建计划”选个模板和时间。",
+            Label(self.plan_box, "还没有定时恢复；点上面“新建定时恢复”选个模板和时间。",
                   size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=4)
             return
         names = {t.get("id"): (t.get("name") or "布局模板") for t in templates}

@@ -225,7 +225,6 @@ def _topo_off_capture_positions(cfg, shift, anchors, paths, modes, mc, raw_rows)
     # **已有记录不覆盖**（v2.01.11）。交接主屏会把接班屏挪到桌面原点，
     # 于是"断开那一刻的位置"已经不是用户摆的位置了；照它记下来，
     # 下次接回就会把副屏丢到右边去（实测：两块屏的记录都被写成 (0,0)）。
-    # 用户真想更新布局，用设置里的「记住当前显示器布局」。
     for a, v in pos.items():
         merged.setdefault(a, v)
     cfg["monitor_positions"] = _coerce_positions(merged)
