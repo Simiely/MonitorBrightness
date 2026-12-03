@@ -14,7 +14,7 @@ from core.config import save_config
 from core.logging import dlog
 from hw.ccd import (
     _ccd_api, _ccd_apply, _ccd_query_raw,
-    _ccd_wait_state, ccd_probe_topology,
+    _ccd_wait_state, ccd_probe_topology, ccd_rc_hint,
 )
 from hw.ccd_structs import _CCD_MODE_IDX_INVALID
 import hw.display_mode as display_mode
@@ -186,7 +186,9 @@ def _apply_positions(positions):
         sm.position.x, sm.position.y = int(pos[0]), int(pos[1])
     rc = _ccd_apply(u32, paths, modes, pc, mc)
     if rc != 0:
-        return "位置写回失败：SetDisplayConfig rc=%d" % rc
+        hint = ccd_rc_hint(rc)
+        return "位置写回失败：SetDisplayConfig rc=%d%s" % (
+            rc, "：" + hint if hint else "")
     if not _ccd_wait_state(list(positions), True, allow_vdd=True):
         # 位置已经写回；回读超时只是"没确认"，不是"写失败"。
         # 不把任务整体判失败，避免锁屏/VDD 下出现"明明已切好却报错"。

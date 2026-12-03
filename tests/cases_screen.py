@@ -885,3 +885,22 @@ class SnapshotPositionVerifyTest(unittest.TestCase):
     def test_position_timeout_is_not_error(self):
         err, _wait = self._call(False)
         self.assertEqual(err, "", "位置已写回，回读超时只记日志，不判失败")
+
+
+class CcdRcHintTest(unittest.TestCase):
+    """P2：rc=5 是 Windows 在锁屏/非控制台会话下的真拒绝，提示要能行动。"""
+
+    def test_access_denied_mentions_lock_screen_and_retry(self):
+        from hw.ccd import ccd_rc_hint
+        text = ccd_rc_hint(5)
+        self.assertIn("锁屏", text)
+        self.assertIn("解锁", text)
+
+    def test_success_and_unknown_have_no_hint(self):
+        from hw.ccd import ccd_rc_hint
+        self.assertEqual(ccd_rc_hint(0), "")
+        self.assertEqual(ccd_rc_hint(12345), "")
+
+    def test_invalid_parameter_has_hint(self):
+        from hw.ccd import ccd_rc_hint
+        self.assertIn("参数无效", ccd_rc_hint(87))

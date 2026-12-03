@@ -319,6 +319,77 @@ def _ccd_make_snapshot(paths, modes, pc, mc, target_anchors):
         "targetAnchors": list(target_anchors),
     }
 
+# SetDisplayConfig 常见返回码 → 用户能行动的说明（rc=0 与未知码不展开）。
+_CCD_RC_HINTS = {
+    5: "Windows 拒绝访问：当前是锁屏/安全桌面或非控制台会话",
+    31: "显示模式不受支持（设备返回失效）",
+    87: "参数无效（拓扑数据被系统判为非法）",
+    1168: "找不到对应的显示设备",
+}
+
+
+def ccd_rc_hint(rc):
+    """把 SetDisplayConfig 返回码翻成一句提示；正常/未知码返回空串。
+
+    rc=5（ERROR_ACCESS_DENIED）不是程序误报：锁屏安全桌面、远程会话或
+    非控制台会话下，Windows 不允许改显示拓扑。解锁回到桌面后重试即可。
+    """
+    rc = int(rc or 0)
+    hint = _CCD_RC_HINTS.get(rc, "")
+    if rc == 5:
+        hint += "；解锁回到桌面后重试"
+    return hint
+
+
+def _ccd_obj_name(u32, handle):
+    """取窗口站/桌面对象名；取不到返回空串。"""
+    if not handle:
+        return ""
+    need = wintypes.DWORD()
+    try:
+        u32.GetUserObjectInformationW(handle, 2, None, 0, ctypes.byref(need))
+        buf = ctypes.create_unicode_buffer(max(2, int(need.value) // 2 + 1))
+        if not u32.GetUserObjectInformationW(
+                handle, 2, buf, ctypes.sizeof(buf), ctypes.byref(need)):
+            return ""
+        return buf.value
+    except Exception:
+        return ""
+
+
+def ccd_session_info():
+    """rc=5 时记录会话上下文：进程 session / 窗口站 / 桌面 / 活动控制台 session。
+
+    只用于诊断日志——说明“是锁屏安全桌面还是远程会话”，不参与任何决策。
+    任何一步取不到就跳过，绝不抛异常。
+    """
+    info = {}
+    if os.name != "nt":
+        return info
+    try:
+        k32 = ctypes.windll.kernel32
+        u32 = ctypes.windll.user32
+        sid = wintypes.DWORD()
+        if u32.ProcessIdToSessionId(k32.GetCurrentProcessId(),
+                                    ctypes.byref(sid)):
+            info["session"] = int(sid.value)
+        console = int(k32.WTSGetActiveConsoleSessionId())
+        info["console_session"] = ("none" if console == 0xFFFFFFFF else console)
+        u32.GetProcessWindowStation.restype = wintypes.HANDLE
+        u32.GetThreadDesktop.argtypes = [wintypes.DWORD]
+        u32.GetThreadDesktop.restype = wintypes.HANDLE
+        u32.GetUserObjectInformationW.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+            wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        u32.GetUserObjectInformationW.restype = wintypes.BOOL
+        info["window_station"] = _ccd_obj_name(u32, u32.GetProcessWindowStation())
+        info["desktop"] = _ccd_obj_name(
+            u32, u32.GetThreadDesktop(k32.GetCurrentThreadId()))
+    except Exception as e:              # pragma: no cover - 仅诊断
+        info["probe_error"] = str(e)
+    return info
+
+
 def _ccd_apply(u32, paths, modes, pc, mc):
     """提交拓扑变更（带 SAVE_TO_DATABASE），原样返回 Windows 错误码。"""
     u32.SetDisplayConfig.argtypes = [
@@ -327,6 +398,8 @@ def _ccd_apply(u32, paths, modes, pc, mc):
     rc = u32.SetDisplayConfig(pc, ctypes.byref(paths), mc, ctypes.byref(modes),
                               _CCD_APPLY_FLAGS)
     dlog("ccd.apply", pc=pc, mc=mc, flags="0x%08X" % _CCD_APPLY_FLAGS, rc=rc)
+    if rc == 5:
+        dlog("ccd.apply.denied", session=ccd_session_info())
     return rc
 
 def _ccd_restore_from_bytes(u32, snap):

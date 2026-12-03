@@ -12,7 +12,7 @@ from domain.decisions import _short_dev
 from hw.ccd import (
     _ccd_api, _ccd_apply, _ccd_make_snapshot, _ccd_mode_entries,
     _ccd_pick_mode, _ccd_query_raw, _ccd_restore_from_bytes,
-    _ccd_wait_state, ccd_probe_topology,
+    _ccd_wait_state, ccd_probe_topology, ccd_rc_hint,
 )
 from hw.ccd_structs import (
     _CCD_APPLY_FLAGS, _CCD_MODE_IDX_INVALID, _CCD_PATH_ACTIVE,
@@ -307,7 +307,9 @@ def _topo_off_apply_and_verify(u32, paths, cur_modes, pc, cur_mc, anchors,
     rc = _ccd_apply(u32, paths, cur_modes, pc, cur_mc)
     if rc != 0:
         dlog("topo.off.fail", stage="apply", rc=rc)
-        return False, [(-1, "SetDisplayConfig 失败 rc=%d（拓扑未改动）" % rc)]
+        hint = ccd_rc_hint(rc)
+        return False, [(-1, "SetDisplayConfig 失败 rc=%d%s（拓扑未改动）"
+                        % (rc, "：" + hint if hint else ""))]
     ok_off = _ccd_wait_state(anchors, False, allow_vdd=allow_vdd)
     ok_heir = (not heir_anchor) or _ccd_wait_state([heir_anchor], True, allow_vdd=True)
     if not (ok_off and ok_heir):
@@ -592,8 +594,15 @@ def topology_on(anchors, cfg=None, allow_vdd=False):
                                      "亮度未写，请检测")], []
             dlog("topo.on.done", tier=mode, restored=restored, mc=cur_mc)
             return topology_indices_for_anchors(restored), [], restored
-        last_err = "SetDisplayConfig 失败 rc=%d（拓扑未改动）" % rc
+        hint = ccd_rc_hint(rc)
+        last_err = "SetDisplayConfig 失败 rc=%d%s（拓扑未改动）" % (
+            rc, "：" + hint if hint else "")
         dlog("topo.on.fail", tier=mode, stage="apply", rc=rc, mc=cur_mc, pc=pc)
+        if rc == 5:
+            # 锁屏/非控制台会话：换一套参数也不会放行，直接停，别让用户等三遍。
+            _write_event_log("接回显示器：Windows 拒绝访问（锁屏或非控制台会话），"
+                             "请在桌面上重试")
+            break
         if n + 1 < len(tries):
             # 降级是用户能感知的（结果一样但过程换了路），说人话，别甩参数名
             _write_event_log("接回显示器：第一套参数被 Windows 拒绝（rc=%d），"

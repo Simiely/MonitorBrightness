@@ -298,6 +298,24 @@ class TopologyActionTest(_TopoFixture):
         bright.assert_not_called()
 
 
+    def test_on_access_denied_stops_retrying_tiers(self):
+        """锁屏/非控制台会话 rc=5：换参数不会放行，只提交一次并给可行动提示。"""
+        cfg = self._cfg(screen_off_method="topology")
+        with patch_any("_ccd_api", return_value=object()), \
+                patch_any("_ccd_query_raw",
+                                           side_effect=lambda *a, **k: self._off_raw()), \
+                patch_any("_ccd_apply", return_value=5) as apply, \
+                patch_any("_write_event_log") as event_log, \
+                patch_any("set_brightness_many") as bright:
+            ok, errs = mb.screen_on_cfg(cfg, [1])
+        self.assertEqual(ok, [])
+        self.assertEqual(apply.call_count, 1, "rc=5 不该把三档参数都试一遍")
+        self.assertIn("锁屏", errs[0][1])
+        self.assertIn("解锁", errs[0][1])
+        self.assertTrue(any("拒绝访问" in str(c) for c in event_log.call_args_list))
+        bright.assert_not_called()
+
+
 class TopologySubmitShapeTest(_TopoFixture):
     """v2.01.1：钉住"提交什么形状"，这是 rc=87 的唯一开关。
 
