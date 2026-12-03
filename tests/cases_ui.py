@@ -632,9 +632,10 @@ class SnapshotPanelStatusTest(unittest.TestCase):
                                        "time": "21:00", "days": [1, 2]}]}
         app = types.SimpleNamespace(
             body=tk.Frame(self.root), cfg=cfg,
-            new_snapshot_template=noop, new_snapshot_schedule=noop,
+            new_snapshot_schedule=noop,
             toggle_snapshot_tasks=noop, delete_snapshot_template=noop,
             edit_snapshot_template=noop, apply_snapshot_now=noop,
+            open_snapshot_restore=noop,
             delete_snapshot_schedule=noop, edit_snapshot_schedule=noop,
             apply_snapshot_schedule_now=noop)
         return SnapshotPanel(app, cfg)
@@ -676,18 +677,11 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         self.assertIn("编辑", texts)
         self.assertIn("删除", texts)
 
-    def test_each_template_row_has_restore_button(self):
-        """旧「恢复双屏」删除后，模板行用「立即恢复」承担手动恢复。"""
+    def test_restore_button_in_header(self):
+        """恢复是单独的按钮：标题行「恢复布局」，弹窗里选模板 + 倒计时。"""
         panel = self._panel()
-        texts, queue = [], list(panel.list_box.winfo_children())
-        while queue:
-            w = queue.pop(0)
-            if getattr(w, "_text", None):
-                texts.append(w._text)
-            queue.extend(w.winfo_children())
-        self.assertIn("立即恢复", texts)
-        self.assertIn("编辑", texts)
-        self.assertIn("删除", texts)
+        self.assertTrue(panel.restore_btn._enabled)
+        self.assertEqual(panel.restore_btn._text, "恢复布局")
 
 
 class ProgramIconTest(unittest.TestCase):
@@ -807,9 +801,10 @@ class TwoColumnLayoutTest(unittest.TestCase):
             refresh_monitors=self._noop, select_none=self._noop,
             select_all=self._noop, on_monitor_toggle=self._noop,
             screen_off=self._noop, screen_on=self._noop, probe_screens=self._noop,
-            new_snapshot_template=self._noop, new_snapshot_schedule=self._noop,
+            new_snapshot_schedule=self._noop,
             toggle_snapshot_tasks=self._noop, delete_snapshot_template=self._noop,
             edit_snapshot_template=self._noop, apply_snapshot_now=self._noop,
+            open_snapshot_restore=self._noop,
             delete_snapshot_schedule=self._noop, edit_snapshot_schedule=self._noop,
             apply_snapshot_schedule_now=self._noop)
 

@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import uuid
 from datetime import datetime
+from core.util import stable_anchor
 
 from core import state as _state
 from core.logging import _write_event_log, diag_set_enabled
@@ -446,6 +447,23 @@ def _backup_bad_config(reason):
         return "配置文件读取失败（%s）。备份失败，本次使用默认值。" % reason
 
 
+def _migrate_anchor_luid(cfg):
+    """v2.11.1：锚点去掉 adapter LUID 前缀。
+
+    LUID 是会话级的，登录/驱动重启后会变；旧配置/旧模板在这里一次性归一化，
+    否则执行会报“锚点不存在”。
+    """
+    cfg["monitor_anchors"] = [stable_anchor(a)
+                              for a in (cfg.get("monitor_anchors") or [])]
+    cfg["monitor_positions"] = {
+        stable_anchor(k): v
+        for k, v in (cfg.get("monitor_positions") or {}).items()}
+    for tpl in cfg.get("snapshot_templates") or []:
+        for s in tpl.get("screens") or []:
+            s["anchor"] = stable_anchor(s.get("anchor"))
+    return cfg
+
+
 def load_config():
     """读取配置；兼容 v1.0.0 的单选字段 monitor（int）→ v2 的 monitors（list）。
 
@@ -490,6 +508,8 @@ def load_config():
         for key in SETTING_BY_KEY:
             if key in raw:
                 cfg[key] = coerce_setting(key, raw[key])
+        # v2.11.1：锚点去掉 adapter LUID 前缀（详见 _migrate_anchor_luid）。
+        cfg = _migrate_anchor_luid(cfg)
         # 计划引用了不存在的模板（手改配置/迁移残缺）→ 丢掉，避免注册空任务
         tpl_ids = {x["id"] for x in cfg.get("snapshot_templates") or []}
         cfg["snapshot_schedules"] = [s for s in (cfg.get("snapshot_schedules") or [])

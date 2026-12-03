@@ -292,3 +292,27 @@ class SessionEventsTest(TempConfigCase):
         self.assertIs(mb._CAPS_CACHE, _core_state.caps_cache())
         self.assertIs(cfg_mod._CAPS_CACHE, _core_state.caps_cache())
         self.assertIs(mb._SESSION_EVENTS, _core_state.session_events())
+
+
+class AnchorMigrationTest(TempConfigCase):
+    """v2.11.1：旧锚点带 adapter LUID，load_config 时统一归一化。"""
+
+    OLD = "00010CBD:00000000/AE30/68C7/1"
+
+    def test_load_config_strips_luid_from_everywhere(self):
+        cfg = mb.default_config()
+        cfg["monitor_anchors"] = [self.OLD]
+        cfg["monitor_positions"] = {self.OLD: [0, 0, 2560, 1440]}
+        cfg["snapshot_templates"] = [{
+            "id": "t1", "name": "双屏", "screens": [
+                {"anchor": self.OLD, "active": True, "primary": True,
+                 "level": 60, "w": 2560, "h": 1440, "side": "right",
+                 "align": "top"}],
+        }]
+        mb.save_config(cfg)
+        loaded = mb.load_config()
+        self.assertEqual(loaded["monitor_anchors"], ["AE30/68C7/1"])
+        self.assertIn("AE30/68C7/1", loaded["monitor_positions"])
+        self.assertEqual(
+            loaded["snapshot_templates"][0]["screens"][0]["anchor"],
+            "AE30/68C7/1")

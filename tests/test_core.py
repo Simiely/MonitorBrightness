@@ -16,6 +16,7 @@ from tests.cases_config import (  # noqa: F401
     DiagLogTest,
     DiagExportTest,
     SessionEventsTest,
+    AnchorMigrationTest,
 )
 
 from tests.cases_schedule import (  # noqa: F401
@@ -51,6 +52,9 @@ from tests.cases_screen import (  # noqa: F401
     SnapshotVirtualScreenTest,
     SnapshotEditorTitleTest,
     SnapshotMigrationTest,
+    SnapshotPositionVerifyTest,
+    CcdRcHintTest,
+    RestoreCountdownTest,
 )
 
 from tests.cases_ui import (  # noqa: F401

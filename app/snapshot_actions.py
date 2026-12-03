@@ -15,7 +15,7 @@ from snapshot_schedule import (
     sync_snapshot_tasks, task_status_text,
 )
 from snapshots import (
-    apply_snapshot_task, capture_snapshot, save_schedule, save_template,
+    apply_snapshot_task, save_schedule, save_template,
 )
 
 
@@ -34,13 +34,6 @@ class _SnapshotActions:
         return "布局模板"
 
     # ---------- 模板 ----------
-    def new_snapshot_template(self):
-        tpl, err = capture_snapshot(name="布局模板")
-        if err:
-            self.msg.showerror("抓取失败", err)
-            return
-        self._open_template_editor(tpl, None)
-
     def edit_snapshot_template(self, index):
         rows = self._templates()
         if not (0 <= index < len(rows)):
@@ -94,6 +87,52 @@ class _SnapshotActions:
             return
         self.sch_panel.render()
         self._register_snapshot_async()
+
+    # ---------- 恢复（选模板 + 倒计时） ----------
+    def open_snapshot_restore(self):
+        templates = self._templates()
+        if not templates:
+            self.msg.showwarning("没有布局模板", "配置里还没有可用的布局模板。")
+            return
+        from ui.snapshot_editor import RestoreSheet
+        self._restore_sheet = RestoreSheet(
+            self, templates,
+            lambda idx, sec: self._start_restore_countdown(idx, sec))
+
+    def _start_restore_countdown(self, index, seconds):
+        self._cancel_restore_countdown()
+        if not (0 <= index < len(self._templates())):
+            return
+        if seconds <= 0:
+            self.apply_snapshot_now(index)
+            return
+        self._restore_index = int(index)
+        self._restore_left = int(seconds)
+        self.status_var.set("%d 秒后恢复布局…" % self._restore_left)
+        self._restore_after = self.root.after(
+            1000, self._tick_restore_countdown)
+
+    def _tick_restore_countdown(self):
+        self._restore_left -= 1
+        if self._restore_left > 0:
+            self.status_var.set("%d 秒后恢复布局…" % self._restore_left)
+            self._restore_after = self.root.after(
+                1000, self._tick_restore_countdown)
+            return
+        index = self._restore_index
+        self._cancel_restore_countdown()
+        self.apply_snapshot_now(index)
+
+    def _cancel_restore_countdown(self):
+        after = getattr(self, "_restore_after", None)
+        if after is not None:
+            try:
+                self.root.after_cancel(after)
+            except Exception:
+                pass
+        self._restore_after = None
+        self._restore_index = None
+        self._restore_left = 0
 
     def apply_snapshot_now(self, index):
         rows = self._templates()

@@ -41,6 +41,20 @@ def _err(msg):
         pass
 
 
+def stable_anchor(anchor):
+    """去掉 CCD 锚点的 adapter LUID 前缀，得到跨会话稳定的键。
+
+    锚点形如 `00010CBD:00000000/AE30/68C7/1`；LUID 是适配器会话 id，
+    登录 / 驱动重启后会变，但 EDID + 连接器实例（`AE30/68C7/1`）不变。
+    不带 LUID 的锚点（测试数据 / 旧配置）原样返回。
+    """
+    s = str(anchor or "")
+    head, sep, rest = s.partition("/")
+    if sep and ":" in head:
+        return rest
+    return s
+
+
 def _ensure_utf8_stdio():
     """把 stdout/stderr 统一成 UTF-8（errors='replace'）。
 

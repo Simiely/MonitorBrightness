@@ -12,6 +12,7 @@ import re
 import tkinter as tk
 from tkinter import ttk
 
+from core.util import _safe_int
 from ui.sheets import Sheet
 from ui.theme import UI
 from ui.widgets import Label, Segmented, TimeField, WeekdayPicker
@@ -167,6 +168,42 @@ class TemplateEditor(Sheet):
                        "name": self.name_var.get().strip() or "布局模板",
                        "screens": screens})
         self.close()
+
+
+class RestoreSheet(Sheet):
+    """恢复布局：选模板 + 倒计时秒数（0 = 立即）。"""
+
+    def __init__(self, app, templates, on_confirm):
+        super().__init__(app, "恢复布局",
+                         "选一份布局模板，倒计时结束后自动恢复。", width=420)
+        self._on_confirm = on_confirm
+        box = tk.Frame(self.body, bg=UI["card"])
+        box.pack(fill="x", pady=(4, 0))
+        Label(box, "布局模板", size=9, color=UI["text2"],
+              bg=UI["card"]).pack(anchor="w")
+        self.tpl_box = ttk.Combobox(
+            box, state="readonly",
+            values=[t.get("name") or "布局模板" for t in templates])
+        self.tpl_box.current(0)
+        self.tpl_box.pack(fill="x", pady=(4, 10), ipady=3)
+        Label(box, "倒计时（秒）", size=9, color=UI["text2"],
+              bg=UI["card"]).pack(anchor="w")
+        self.sec_spin = ttk.Spinbox(box, from_=0, to=60, width=8,
+                                    justify="center")
+        self.sec_spin.set(3)
+        self.sec_spin.pack(anchor="w", pady=(4, 0))
+        Label(box, "0 = 立即恢复；倒计时期间状态栏显示剩余秒数。",
+              size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=(4, 0))
+        self.ok_btn.set_text("开始倒计时")
+        self.ok_btn.configure(command=self._submit)
+
+    def _submit(self):
+        idx = self.tpl_box.current()
+        if idx < 0:
+            return
+        sec = max(0, min(60, _safe_int(self.sec_spin.get(), 3)))
+        self.close()
+        self._on_confirm(idx, sec)
 
 
 class ScheduleEditor(Sheet):

@@ -961,3 +961,36 @@ class CcdRcHintTest(unittest.TestCase):
     def test_invalid_parameter_has_hint(self):
         from hw.ccd import ccd_rc_hint
         self.assertIn("参数无效", ccd_rc_hint(87))
+
+
+class RestoreCountdownTest(unittest.TestCase):
+    """恢复布局：选模板后倒计时，到点执行；0 秒立即执行。"""
+
+    def _fake(self, calls):
+        fake = types.SimpleNamespace()
+        fake.status_var = types.SimpleNamespace(set=lambda text: None)
+        fake._templates = lambda: [{"id": "t1"}, {"id": "t2"}]
+        fake.apply_snapshot_now = lambda index: calls.append(index)
+        fake.root = types.SimpleNamespace(
+            after=lambda ms, fn: "job",
+            after_cancel=lambda job: None)
+        fake._cancel_restore_countdown = lambda: (
+            snap_actions_mod._SnapshotActions._cancel_restore_countdown(fake))
+        fake._tick_restore_countdown = lambda: (
+            snap_actions_mod._SnapshotActions._tick_restore_countdown(fake))
+        return fake
+
+    def test_countdown_then_apply(self):
+        calls = []
+        fake = self._fake(calls)
+        snap_actions_mod._SnapshotActions._start_restore_countdown(fake, 1, 2)
+        fake._tick_restore_countdown()
+        self.assertEqual(calls, [])
+        fake._tick_restore_countdown()
+        self.assertEqual(calls, [1])
+
+    def test_zero_seconds_applies_now(self):
+        calls = []
+        fake = self._fake(calls)
+        snap_actions_mod._SnapshotActions._start_restore_countdown(fake, 0, 0)
+        self.assertEqual(calls, [0])

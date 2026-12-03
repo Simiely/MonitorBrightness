@@ -72,14 +72,14 @@ def _ccd_rows_from_paths(u32, paths, modes):
         sname.header.id = p.sourceInfo.id
         u32.DisplayConfigGetDeviceInfo(ctypes.byref(sname.header))
 
-        luid = "%08X:%08X" % (p.sourceInfo.adapterId.LowPart & 0xFFFFFFFF,
-                              p.sourceInfo.adapterId.HighPart & 0xFFFFFFFF)
+        # v2.11.1：锚点不带 adapter LUID —— LUID 是会话级的，登录/驱动重启后
+        # 会变，旧模板/旧配置会全部“锚点不存在”。EDID + 连接器实例足够区分同型号屏。
         if tname.flags & _CCD_EDID_IDS_VALID:
-            anchor = "%s/%04X/%04X/%d" % (luid, tname.edidManufactureId,
-                                          tname.edidProductCodeId,
-                                          tname.connectorInstance)
+            anchor = "%04X/%04X/%d" % (tname.edidManufactureId,
+                                       tname.edidProductCodeId,
+                                       tname.connectorInstance)
         else:
-            anchor = "%s/name=%s" % (luid, tname.monitorFriendlyDeviceName)
+            anchor = "name=%s" % tname.monitorFriendlyDeviceName
         pos = size = ""
         smi = p.sourceInfo.modeInfoIdx >> 16
         if smi != 0xFFFF and smi < len(modes):
@@ -259,14 +259,13 @@ def _ccd_query_rows(u32, paths):
         if u32.DisplayConfigGetDeviceInfo(ctypes.byref(tname.header)) != 0:
             rows.append(item)
             continue
-        luid = "%08X:%08X" % (p.sourceInfo.adapterId.LowPart & 0xFFFFFFFF,
-                              p.sourceInfo.adapterId.HighPart & 0xFFFFFFFF)
+        # v2.11.1：同 _ccd_probe_declared，锚点不带 adapter LUID（会话级、会变）。
         if tname.flags & _CCD_EDID_IDS_VALID:
-            item["anchor"] = "%s/%04X/%04X/%d" % (
-                luid, tname.edidManufactureId, tname.edidProductCodeId,
+            item["anchor"] = "%04X/%04X/%d" % (
+                tname.edidManufactureId, tname.edidProductCodeId,
                 tname.connectorInstance)
         else:
-            item["anchor"] = "%s/name=%s" % (luid, tname.monitorFriendlyDeviceName)
+            item["anchor"] = "name=%s" % tname.monitorFriendlyDeviceName
         item["friendly"] = tname.monitorFriendlyDeviceName
         item["vdd"] = any(k in (tname.monitorFriendlyDeviceName or "").lower()
                           for k in ("vdd", "virtual", "iddcx"))

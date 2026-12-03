@@ -43,12 +43,12 @@ class SnapshotPanel:
         self.count_lbl = Label(head, "", size=8, color=UI["text3"],
                                bg=UI["card"])
         self.count_lbl.pack(side="right")
-        self.add_btn = Button(self.inner, "＋ 记住当前布局",
-                              self.app.new_snapshot_template, kind="link",
-                              height=26, pad_bg=UI["card"])
-        self.add_btn.pack(anchor="w", pady=(6, 0))
+        self.restore_btn = Button(head, "恢复布局",
+                                  self.app.open_snapshot_restore,
+                                  kind="primary", height=26, width=76)
+        self.restore_btn.pack(side="right", padx=(0, 10))
         self.list_box = tk.Frame(self.inner, bg=UI["card"])
-        self.list_box.pack(fill="x", pady=(4, 0))
+        self.list_box.pack(fill="x", pady=(8, 0))
 
         # ---- 定时恢复 ----
         SectionTitle(parent, "定时恢复").pack(anchor="w", padx=26, pady=(14, 6))
@@ -86,8 +86,8 @@ class SnapshotPanel:
 
     def _render_templates(self, templates):
         if not templates:
-            Label(self.list_box, "还没有记住的布局；点上面「记住当前布局」。",
-                  size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=4)
+            Label(self.list_box, "还没有布局模板。", size=8,
+                  color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=4)
             return
         for i, t in enumerate(templates):
             row = tk.Frame(self.list_box, bg=UI["card"])
@@ -97,9 +97,6 @@ class SnapshotPanel:
                    font_size=8).pack(side="right")
             Button(row, "编辑", lambda i=i: self.app.edit_snapshot_template(i),
                    kind="link", height=20, width=36, pad_bg=UI["card"],
-                   font_size=8).pack(side="right", padx=(0, 4))
-            Button(row, "立即恢复", lambda i=i: self.app.apply_snapshot_now(i),
-                   kind="link", height=20, width=64, pad_bg=UI["card"],
                    font_size=8).pack(side="right", padx=(0, 4))
             txt = tk.Frame(row, bg=UI["card"])
             txt.pack(side="left", fill="x", expand=True)
