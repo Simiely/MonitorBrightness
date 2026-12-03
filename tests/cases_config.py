@@ -47,34 +47,6 @@ class ConfigTest(TempConfigCase):
         self.assertEqual([s["time"] for s in cfg["slots"]], ["09:00", "20:00"])
         self.assertEqual([s["level"] for s in cfg["slots"]], [80, 30])
 
-    def test_restore_delay_default_is_3(self):
-        self.assertEqual(mb.default_config()["restore_delay"], 3)
-        self.assertEqual(mb.coerce_setting("restore_delay", "abc"), 3)
-
-    def test_restore_delay_old_default_migrates_to_3(self):
-        """v2.10.0：旧配置里的 10 秒是漏保存分支留下的默认值，迁移时改成 3。"""
-        with open(mb.CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump({"version": 11, "restore_delay": 10}, f)
-        self.assertEqual(mb.load_config()["restore_delay"], 3)
-
-    def test_restore_delay_user_value_survives(self):
-        with open(mb.CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump({"version": 12, "restore_delay": 8}, f)
-        self.assertEqual(mb.load_config()["restore_delay"], 8)
-
-    def test_apply_setting_restore_delay_saves(self):
-        """设置弹层的回调必须真的落盘：此前 apply_setting 漏了这个分支。"""
-        import app.settings as app_settings
-        obj = app_settings._SettingsActions()
-        obj.cfg = mb.default_config()
-        obj.msg = mock.Mock()
-        obj.status_var = mock.Mock()
-        with mock.patch.object(app_settings, "save_config") as save:
-            obj.apply_setting("restore_delay", 7)
-        self.assertEqual(obj.cfg["restore_delay"], 7)
-        save.assert_called_once()
-        obj.msg.showerror.assert_not_called()
-
     def test_topology_only_config_schema(self):
         """v2.04：熄灭方式固定拓扑；旧方式键被丢弃，不再迁移也不再写回。"""
         cfg = mb.default_config()

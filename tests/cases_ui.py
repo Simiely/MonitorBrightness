@@ -128,8 +128,6 @@ class UiSmokeTest(unittest.TestCase):
         """P1-8：设置弹层能完整装配；show() 打桩，避免 grab/wait 卡住测试。"""
         fake = types.SimpleNamespace(
             root=self.root, cfg=mb.default_config(),
-            _remember_btn=None,
-            remember_layout=lambda: None,
             apply_setting=lambda *a, **k: None,
             apply_autostart=lambda *a, **k: None,
             apply_off_method=lambda *a, **k: None,
@@ -144,47 +142,6 @@ class UiSmokeTest(unittest.TestCase):
             sheet = mb.SettingsSheet(fake)
         try:
             self.assertEqual(len(sheet.preset_spins), 3)
-            self.assertIsNotNone(fake._remember_btn)
-        finally:
-            sheet.destroy()
-
-    def test_restore_delay_spinbox_saves_on_typing(self):
-        """打字后直接点 × 关窗也要保存：靠 <FocusOut> 会丢（Toplevel 销毁不派发）。"""
-        calls = []
-        fake = types.SimpleNamespace(
-            root=self.root, cfg=dict(mb.default_config(), restore_delay=3),
-            _remember_btn=None,
-            remember_layout=lambda: None,
-            apply_setting=lambda k, v: calls.append((k, v)),
-            apply_autostart=lambda *a, **k: None,
-            apply_off_method=lambda *a, **k: None,
-            apply_presets_from_settings=lambda *a, **k: None,
-            export_diag=lambda: None,
-            open_log_dir=lambda: None,
-        )
-        with unittest.mock.patch.object(ui_sheets_mod, "get_autostart",
-                                        return_value=(False, "")), \
-                unittest.mock.patch.object(mb.SettingsSheet, "show",
-                                           lambda self: None):
-            sheet = mb.SettingsSheet(fake)
-        sheet.deiconify()                          # 不映射的话 Tk 会丢掉生成的按键事件
-        self.root.update()
-        try:
-            spins = [w for w in _walk_widgets(sheet) if w.winfo_class() == "TSpinbox"]
-            target = [s for s in spins if str(s.cget("to")) == "120"][-1]
-            self.assertEqual(target.get(), "3")
-            target.focus_force()
-            self.root.update()
-            target.delete(0, "end")
-            self.root.update()
-            self.assertEqual(calls, [])            # 清空途中不写默认值
-            target.insert(0, "9")
-            target.event_generate("<KeyRelease>", when="now")
-            self.root.update()
-            self.assertEqual(calls, [("restore_delay", 9)])
-            texts = [w.cget("text") for w in _walk_widgets(sheet)
-                     if w.winfo_class() == "Label"]
-            self.assertIn("已保存 ✓", texts)      # 行内回执：模态弹层盖住了状态栏
         finally:
             sheet.destroy()
 
@@ -194,8 +151,6 @@ class UiSmokeTest(unittest.TestCase):
         fake = types.SimpleNamespace(
             root=self.root, cfg=dict(mb.default_config(),
                                      presets=[0, 75, 100]),
-            _remember_btn=None,
-            remember_layout=lambda: None,
             apply_setting=lambda k, v: calls.append((k, v)),
             apply_autostart=lambda *a, **k: None,
             apply_off_method=lambda *a, **k: None,
@@ -215,7 +170,7 @@ class UiSmokeTest(unittest.TestCase):
                      if w.winfo_class() == "TSpinbox"
                      and str(w.cget("to")) == "100"]
             self.assertEqual(len(spins), 3)
-            for spin, value in zip(spins, ("10", "20", "30")):
+            for spin, value in zip(spins, ("10", "20", "30"), strict=False):
                 spin.delete(0, "end")
                 spin.insert(0, value)
             spins[-1].focus_force()
@@ -247,10 +202,8 @@ class UiSmokeTest(unittest.TestCase):
         """R4-4：调度/布局类与布局辅助函数再导出仍在，_finish_apply 已归位。"""
         self.assertIs(mb._ScheduleActions, app_schedule_mod._ScheduleActions)
         self.assertIs(mb._LayoutActions, app_layout_mod._LayoutActions)
-        for name in ("topology_heir_candidates", "remember_layout_snapshot",
-                     "save_default_layout", "load_default_layout",
-                     "restore_default_layout", "DEFAULT_LAYOUT_FILE"):
-            self.assertIs(getattr(mb, name), getattr(app_layout_mod, name))
+        self.assertIs(mb.topology_heir_candidates,
+                      app_layout_mod.topology_heir_candidates)
         self.assertTrue(hasattr(app_schedule_mod._ScheduleActions, "_finish_apply"))
         self.assertFalse(hasattr(app_power_mod._ScreenPowerActions, "_finish_apply"))
 
@@ -473,30 +426,6 @@ class TooltipTest(unittest.TestCase):
         finally:
             root.destroy()
 
-    def test_remember_btn_flashes_result(self):
-        """v2.01.25：设置弹层挡住主窗口状态卡，「记住」必须在按钮上给回执。"""
-        try:
-            import tkinter as tk
-            root = tk.Tk()
-            root.withdraw()
-        except Exception as e:                       # pragma: no cover
-            self.skipTest("没有可用显示：%s" % e)
-        try:
-            btn = mb.Button(root, "记住", None, kind="link",
-                            height=22, font_size=8)
-            fake = types.SimpleNamespace(_remember_btn=btn)
-            self.assertEqual(btn.text(), "记住")
-            mb.App._flash_remember_btn(fake, "已记住 ✓")
-            self.assertEqual(btn.text(), "已记住 ✓")
-            mb.App._restore_remember_btn(fake, btn)
-            self.assertEqual(btn.text(), "记住")
-            # 弹层先关（按钮已销毁）时静默跳过，不能抛
-            btn.destroy()
-            mb.App._flash_remember_btn(fake, "已记住 ✓")
-            mb.App._restore_remember_btn(fake, btn)
-        finally:
-            root.destroy()
-
     def test_row_tip_hides_sub(self):
         """row 传了 tip 就不显示 sub 文字；不传 tip 的 HeirSheet 行为不变。"""
         try:
@@ -526,70 +455,6 @@ class TooltipTest(unittest.TestCase):
             sheet.destroy()
         finally:
             root.destroy()
-
-
-class RememberLayoutTest(TempConfigCase):
-    """「记住当前显示器布局」—— 位置记录的唯一主动更新入口。
-
-    背景（17:36 的日志）：交接主屏会把接班屏挪到桌面原点，之后每次断开都
-    把"那一刻的位置"记进去，两块屏的记录全被写成 (0,0)，原布局丢失。
-    """
-
-    def setUp(self):
-        super().setUp()
-        self.cfg = mb.default_config()
-        self.cfg["monitor_positions"] = {}
-        self.saved = []
-
-        def _fake_save(c):
-            self.saved.append(dict(c))
-            return True, ""
-
-        self._saves = set_any("save_config", _fake_save)
-
-    def tearDown(self):
-        restore_any(self._saves)
-        super().tearDown()
-
-    def _topo(self):
-        """两块屏的最小拓扑：A1 在 (0,0)，A2 在 (-2560,0)。"""
-        rows = [
-            {"pathIndex": 0, "index": 0, "anchor": "A1", "active": True,
-             "connected": True, "gdi": "\\\\.\\DISPLAY1", "friendly": "P1",
-             "vdd": False, "srcId": 0, "tgtId": 100},
-            {"pathIndex": 1, "index": 1, "anchor": "A2", "active": True,
-             "connected": True, "gdi": "\\\\.\\DISPLAY2", "friendly": "P2",
-             "vdd": False, "srcId": 1, "tgtId": 200},
-        ]
-        paths = (mb._CcdPathInfo * 2)()
-        modes = (mb._CcdModeInfo * 4)()
-        paths[0].sourceInfo.modeInfoIdx = (0 << 16) | 0xFFFF
-        modes[0].sourceMode.width = 2560
-        modes[0].sourceMode.height = 1440
-        paths[1].sourceInfo.modeInfoIdx = (3 << 16) | 0xFFFF
-        modes[3].sourceMode.width = 2560
-        modes[3].sourceMode.height = 1440
-        modes[3].sourceMode.position.x = -2560
-        return paths, modes, 2, 4, rows
-
-    def test_records_current_layout(self):
-        paths, modes, pc, mc, rows = self._topo()
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
-                                           return_value=(paths, modes, pc, mc, rows)):
-            layout, err = mb.remember_layout_snapshot(self.cfg)
-        self.assertEqual(err, None)
-        self.assertEqual(layout["A1"], [0, 0, 2560, 1440])
-        self.assertEqual(layout["A2"], [-2560, 0, 2560, 1440])
-        self.assertEqual(self.saved, [self.cfg])
-
-    def test_reports_when_nothing_active(self):
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
-                                           side_effect=lambda *a: (None, None, 0, 0, [])):
-            layout, err = mb.remember_layout_snapshot(self.cfg)
-        self.assertIsNone(layout)
-        self.assertIn("没有活动", err)
 
 
 class AppMethodTest(TempConfigCase):
@@ -826,7 +691,20 @@ class SnapshotPanelStatusTest(unittest.TestCase):
             if getattr(w, "_text", None):
                 texts.append(w._text)
             queue.extend(w.winfo_children())
-        self.assertIn("执行", texts)
+        self.assertIn("立即执行", texts)
+        self.assertIn("编辑", texts)
+        self.assertIn("删除", texts)
+
+    def test_each_template_row_has_restore_button(self):
+        """旧「恢复双屏」删除后，模板行用「立即恢复」承担手动恢复。"""
+        panel = self._panel()
+        texts, queue = [], list(panel.list_box.winfo_children())
+        while queue:
+            w = queue.pop(0)
+            if getattr(w, "_text", None):
+                texts.append(w._text)
+            queue.extend(w.winfo_children())
+        self.assertIn("立即恢复", texts)
         self.assertIn("编辑", texts)
         self.assertIn("删除", texts)
 
@@ -947,7 +825,6 @@ class TwoColumnLayoutTest(unittest.TestCase):
             cfg={"snapshot_templates": [], "snapshot_schedules": []},
             refresh_monitors=self._noop, select_none=self._noop,
             select_all=self._noop, on_monitor_toggle=self._noop,
-            ask_restore_default=self._noop, cancel_restore_default=self._noop,
             screen_off=self._noop, screen_on=self._noop, probe_screens=self._noop,
             new_snapshot_template=self._noop, new_snapshot_schedule=self._noop,
             toggle_snapshot_tasks=self._noop, delete_snapshot_template=self._noop,

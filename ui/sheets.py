@@ -461,19 +461,6 @@ class HelpSheet(Sheet):
 class SettingsSheet(Sheet):
     """设置：托盘 / 自启 / 熄灭方式 / 预设 / 关于（都是"不常改"的东西）。"""
 
-    def _build_remember_btn(self, parent, app):
-        """「记住」按钮 + 结果回执（v2.01.25）。
-
-        走查反馈：点完没有任何可见反馈。根因不是没写状态栏——`remember_layout`
-        写了——而是**设置弹层是模态的、盖住主窗口的状态卡**，用户看不见。
-        所以在按钮自己身上给回执：成功变「已记住 ✓」，2 秒后复原。
-        """
-        btn = Button(parent, "记住", app.remember_layout, kind="link",
-                     height=22, font_size=8)
-        btn.pack()
-        app._remember_btn = btn
-        return btn
-
     def __init__(self, app):
         super().__init__(app, "设置", "不常用的开关都在这里，主界面只留日常操作", width=480)
         self.app = app
@@ -532,49 +519,6 @@ class SettingsSheet(Sheet):
                  tip="拓扑变化后把应用窗口搬回原来那块屏；关掉则完全交给 Windows",
                  builder=lambda p: Switch(p, bool(cfg.get("window_follow", True)),
                                           lambda v: app.apply_setting("window_follow", v)).pack())
-        # 位置记录不会自动覆盖（交接会把屏挪来挪去，那一刻的位置不是用户摆的），
-        # 所以给一个主动更新的入口 —— 这是"记住布局"的唯一途径
-        self.row(off, "记住当前显示器布局",
-                 tip="断开/接回都按这份位置摆放；自己挪过屏之后点一次",
-                 builder=lambda p: self._build_remember_btn(p, app))
-
-        def _restore_delay(p):
-            line = tk.Frame(p, bg=p.cget("bg"))
-            line.pack()
-            # 落盘回执放输入框左边：设置弹层是模态的，盖住了主窗口状态栏，
-            # 只能在行内反馈；左边紧邻输入框，视线不用来回跳
-            hint = Label(line, "", size=8, color=UI["green"], width=6)
-            hint.pack(side="left", padx=(0, 6))
-            spin = ttk.Spinbox(line, from_=0, to=120, width=5, justify="center")
-            spin.set(cfg.get("restore_delay", 3))
-            spin.pack(side="left")
-
-            def _flash():
-                hint.configure(text="已保存 ✓")
-                hint.after(1200, lambda: hint.winfo_exists()
-                           and hint.configure(text=""))
-
-            def cb(_e=None):
-                # 清空重打时先别写：否则删到空会被当成默认值写进去
-                text = spin.get().strip()
-                if not text:
-                    return
-                app.apply_setting("restore_delay", _safe_int(text, 3))
-                _flash()
-            # 点箭头走 command/<<Increment>>；打字走 <KeyRelease>。
-            # 不能只靠 <FocusOut>：点 × 关掉设置窗口时 Toplevel 直接销毁，
-            # FocusOut 不会派发，输入的数字就丢了（用户看到的就是"改不了"）。
-            spin.configure(command=cb)
-            spin.bind("<<Increment>>", cb)
-            spin.bind("<<Decrement>>", cb)
-            spin.bind("<KeyRelease>", cb)
-            spin.bind("<Return>", cb)
-            spin.bind("<FocusOut>", cb)
-
-        self.row(off, "恢复双屏倒计时",
-                 tip="点「恢复双屏」后等几秒再执行；0 = 立即恢复",
-                 builder=_restore_delay)
-
 
     def _build_presets(self, app, cfg):
         pre = self.section("亮度预设")

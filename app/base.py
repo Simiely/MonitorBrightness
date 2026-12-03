@@ -412,9 +412,6 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
 
     def _on_close(self):
         if self.tray is not None:
-            # 倒计时中进行时最小化：不让它在用户看不到界面时偷偷恢复
-            if getattr(self, "_restore_after", None) is not None:
-                self.cancel_restore_default()
             self.root.withdraw()
             self.status_var.set("已最小化到托盘（右下角图标，右键可退出）")
             return

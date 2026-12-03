@@ -98,8 +98,8 @@ class SnapshotPanel:
             Button(row, "编辑", lambda i=i: self.app.edit_snapshot_template(i),
                    kind="link", height=20, width=36, pad_bg=UI["card"],
                    font_size=8).pack(side="right", padx=(0, 4))
-            Button(row, "执行", lambda i=i: self.app.apply_snapshot_now(i),
-                   kind="link", height=20, width=36, pad_bg=UI["card"],
+            Button(row, "立即恢复", lambda i=i: self.app.apply_snapshot_now(i),
+                   kind="link", height=20, width=64, pad_bg=UI["card"],
                    font_size=8).pack(side="right", padx=(0, 4))
             txt = tk.Frame(row, bg=UI["card"])
             txt.pack(side="left", fill="x", expand=True)
@@ -125,8 +125,8 @@ class SnapshotPanel:
             Button(row, "编辑", lambda i=i: self.app.edit_snapshot_schedule(i),
                    kind="link", height=20, width=36, pad_bg=UI["card"],
                    font_size=8).pack(side="right", padx=(0, 4))
-            Button(row, "执行", lambda i=i: self.app.apply_snapshot_schedule_now(i),
-                   kind="link", height=20, width=36, pad_bg=UI["card"],
+            Button(row, "立即执行", lambda i=i: self.app.apply_snapshot_schedule_now(i),
+                   kind="link", height=20, width=64, pad_bg=UI["card"],
                    font_size=8).pack(side="right", padx=(0, 4))
             txt = tk.Frame(row, bg=UI["card"])
             txt.pack(side="left", fill="x", expand=True)

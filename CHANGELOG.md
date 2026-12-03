@@ -5,6 +5,38 @@
 
 ## [Unreleased]
 
+### 2026-12-03 · v2.11.0：预设改完即存、滑块跟随读数、去掉旧「记住/恢复双屏」
+
+**亮度预设改不了**
+三个预设输入框只绑了 `<FocusOut>`，点 × 关窗时 Toplevel 直接销毁、事件不派发，
+手打数字再关窗等于没改。改为 `command` + `<<Increment>>` / `<<Decrement>>` /
+`<KeyRelease>` / `<Return>` / `<FocusOut>` 全部保存（三值都非空才写），行内提示
+「已保存 ✓」。标签从“快捷键”改为“三个亮度预设按钮的值”。
+
+**亮度滑块不跟实际读数**
+`_render_states` 只更新“当前亮度”文字，没动滑块。现在每次刷新取选中屏（无选中取
+全部屏）的读数调用 `set_level`；`set_level` 只移滑块和标签、不触发写回，不会形成
+“刷新→写亮度”的循环。
+
+**删除「记住/恢复双屏」**
+该路径与快照系统重叠，且反复出现“快照与硬件不符 / 倒计时到点失败”的问题。
+- 删除 `remember_layout` / `save_default_layout` / `load_default_layout` /
+  `restore_default_layout` / `restore_delay` 配置项与迁移、恢复按钮和倒计时 UI、
+  `DisplaySwitch` 兜底、`ask_restore_default` / `cancel_restore_default`。
+- 定时恢复统一走「布局模板 + 计划」：模板行按钮改为「立即恢复」，计划行改为
+  「立即执行」，计划编辑器里的「使用模板」下拉保持只读可选。
+- `monitor_positions` 保留：它服务的是拓扑接回“摆回原位”，不是默认布局快照。
+
+**接回/快照回读误报**
+- `TOPO_VERIFY_TIMEOUT` 2.0 → 5.0s：锁屏 / VDD 场景回读慢，2 秒经常误判失败。
+- `snapshots._apply_positions` 改用 `allow_vdd=True`：目标含虚拟屏时，原来
+  `allow_vdd=False` 把 VDD 行过滤掉，回读永远等不到确认，必然误报。
+- 位置回读超时只记 `snapshot.positions.unverified`，不再把“没确认”当“写失败”；
+  拓扑接回保留安全线（未确认 ACTIVE 不写亮度），只加一次重试。
+
+**测试**：新增预设即时保存、滑块跟随/选中优先/回退全部、VDD 位置确认、位置超时
+不算错误等用例；删除旧恢复路径的测试。全量 340 条通过。
+
 ### 2026-12-01 · v2.10.0：恢复双屏倒计时可以改了，默认 3 秒
 
 设置里的「恢复双屏倒计时」以前怎么改都回到 10 秒——`App.apply_setting` 里没有

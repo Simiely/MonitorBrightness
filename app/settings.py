@@ -94,9 +94,6 @@ class _SettingsActions:
                 save_config(self.cfg)
                 self.status_var.set("改显示器时" + ("会" if value else "不会")
                                     + "把窗口搬回原屏")
-            elif key == "restore_delay":
-                self.cfg[key] = coerce_setting("restore_delay", value)
-                save_config(self.cfg)
             elif key == "presets":
                 self.cfg[key] = coerce_setting("presets", value)
                 save_config(self.cfg)

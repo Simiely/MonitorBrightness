@@ -498,19 +498,6 @@ class StatusCard(Card):
                                                image=self._dot_on)
         self.title_lbl = Label(row, "屏幕亮着", size=13, bold=True, bg=UI["card"])
         self.title_lbl.pack(side="left", padx=(9, 0))
-        # 恢复双屏放在标题行右侧、检测按钮上方；用主按钮配色，避免藏在底部。
-        self.restore_btn = Button(row, "恢复双屏", app.ask_restore_default,
-                                  kind="primary", width=92, height=28,
-                                  pad_bg=UI["card"], font_size=9)
-        self.restore_btn.pack(side="right", padx=(8, 0))
-        self.cancel_lbl_slot = tk.Frame(row, bg=UI["card"])
-        self.cancel_lbl_slot.pack(side="right", padx=(8, 0))
-        self.restore_cancel = Button(self.cancel_lbl_slot, "取消",
-                                     app.cancel_restore_default, kind="link",
-                                     width=36, height=28, pad_bg=UI["card"],
-                                     font_size=8)
-        self.restore_cancel.pack(side="left")
-        self.restore_cancel.pack_forget()
         self.meta_lbl = Label(row, "", size=8, color=UI["text3"], bg=UI["card"])
         self.meta_lbl.pack(side="right", padx=(8, 0))
 
@@ -535,18 +522,6 @@ class StatusCard(Card):
         self._flash_until = 0.0
         self._flash_after = None
         self._unknown = False
-
-    def set_restore_countdown(self, left):
-        """恢复双屏倒计时 UI：left=None 复位；否则显示剩余秒并亮出「取消」。"""
-        if left is None:
-            self.restore_btn.set_text("恢复双屏")
-            self.restore_btn.set_enabled(True)
-            self.restore_cancel.pack_forget()
-            return
-        self.restore_btn.set_text("恢复中 %ds" % left)
-        self.restore_btn.set_enabled(False)
-        if not self.restore_cancel.winfo_ismapped():
-            self.restore_cancel.pack(side="left")
 
     def set_hint_default(self, text):
         """常驻提示：检测后写一次；有临时消息在展示时不打断。"""
