@@ -631,6 +631,26 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         self.assertEqual(panel.sec_spin.get(), "3")
         self.assertEqual(list(panel.tpl_box.cget("values")), ["双屏"])
 
+    def test_template_card_keeps_height_after_render(self):
+        """v2.11.1：render() 先清空再重建后，卡片不能停在中间高度。
+
+        旧守卫拿 winfo_height() 比，configure 还没生效时是旧值，最后一次放大
+        被跳过，列表底部的「＋ 新建模板」会被 Canvas 裁掉、点不到。
+        """
+        panel = self._panel()
+        panel.app.cfg["snapshot_templates"] = [
+            {"id": "t1", "name": "双屏", "screens": []},
+            {"id": "t2", "name": "单屏", "screens": []},
+            {"id": "t3", "name": "虚拟屏", "screens": []},
+        ]
+        panel.render()
+        panel.render()                     # 模拟保存模板后的重建
+        self.root.update()
+        card = panel.inner.master
+        # 用 reqheight：测试里 root 是 withdraw 的，winfo_height 不会分配真实尺寸
+        self.assertGreaterEqual(card.winfo_reqheight(),
+                                panel.inner.winfo_reqheight() + card._pad * 2)
+
     def test_enable_switch_lives_in_schedule_area(self):
         """「启用定时恢复」开关属于定时区域，不在模板卡标题行。"""
         panel = self._panel()

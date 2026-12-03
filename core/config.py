@@ -22,7 +22,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.11.1"     # 快照面板交互修复、模板新建入口、设置页清理、删除每日定时死 UI
+APP_VERSION = "2.11.2"     # 修 Card 重建后高度不刷新：新建模板按钮被裁掉、保存模板后错位
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）

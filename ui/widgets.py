@@ -92,15 +92,19 @@ class Card(tk.Canvas):
         self._img = None
         self._win = self.create_window(pad, pad, window=self.inner, anchor="nw")
         self._painted = None   # (w, h) 已渲染尺寸；尺寸没变就绝不重画
+        self._req = None       # 上一次 configure 请求的尺寸（不能用 winfo_ 判重）
         self.inner.bind("<Configure>", lambda e: self._resize())
         self.bind("<Configure>", lambda e: self._paint())
 
     def _resize(self):
-        # 值没变就不 configure：configure 会再触发 <Configure>，
-        # 守卫不住就和 _paint 互相喂事件（布局抖动的来源）
+        # 只和“上次请求的尺寸”比，不能和 winfo_width/height 比：
+        # Tk 的 configure 要等几何管理器空闲才生效，winfo_ 在重建过程中是旧值。
+        # 旧写法在 render() 先清空再重建时会漏掉最后这次放大，卡片停在中间高度，
+        # 列表底部（如「＋ 新建模板」）被 Canvas 裁掉（v2.11.1 用户实测）。
         w = self.inner.winfo_reqwidth() + self._pad * 2
         h = self.inner.winfo_reqheight() + self._pad * 2
-        if (w, h) != (self.winfo_width(), self.winfo_height()):
+        if (w, h) != self._req:
+            self._req = (w, h)
             self.configure(width=w, height=h)
 
     def _paint(self):
