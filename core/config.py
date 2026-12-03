@@ -53,7 +53,6 @@ SETTINGS = (
     {"key": "snapshot_schedules", "kind": "snapshot_schedules", "default": []},
     {"key": "enabled", "kind": "flag", "default": False},
     {"key": "catch_up_on_logon", "kind": "flag", "default": True},
-    {"key": "screen_auto_relight_min", "kind": "level", "default": 0},    # 熄灭后 N 分钟自动点亮（0=关）
     {"key": "tray_enabled", "kind": "flag", "default": True},             # 托盘开关（关 = 点 X 直接退出）
     # ⚠️ v2.01.0 删除了 screen_state / screen_state_at / screen_off_tick：
     # 程序不再维护"屏幕现在亮还是灭"的状态账。拓扑才是唯一事实源，
@@ -475,6 +474,7 @@ def load_config():
         if "monitors" not in raw and "monitor" in raw:
             raw = dict(raw, monitors=[raw["monitor"]])
         # v2.04：旧配置里的 screen_off_method / ddc_allow_undeclared / wake_*
+        # v2.11.0：screen_auto_relight_min（熄灭后自动点亮）已删除
         # 不再迁移，也不再写回；它们不在 SETTING_BY_KEY 里，会自动被丢弃。
         # 能力串缓存播种（静态固件属性，避免每次熄灭前重读 3s/台）。
         # v1.9.0 起 key 里带 EDID 短哈希（dev#uid），旧 dev-only 键不再播种：

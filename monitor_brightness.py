@@ -65,7 +65,7 @@ from ui.sheets import DarkBox, HelpSheet, HeirSheet, SettingsSheet, Sheet, SlotE
 from ui.panels import BrightnessPanel, MonitorPanel, SchedulePanel, StatusCard
 from app.diag import _DiagActions
 from app.settings import TRAY_OK, _SettingsActions, _TrayIcon, _TrayItem, _TrayMenu, tray_tooltip_text
-from app.common import auto_relight_minutes, row_action_blocker, selection_payload, status_payload
+from app.common import row_action_blocker, selection_payload, status_payload
 from app.brightness import _BrightnessActions
 from app.screen_power import _ScreenPowerActions
 from app.schedule import _ScheduleActions

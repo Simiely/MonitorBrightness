@@ -113,17 +113,6 @@ class WalkthroughRound2Test(TempConfigCase):
                 continue
         self.assertEqual(parsed, {1: "OK"})
 
-    def test_cancel_relight_timer(self):
-        """E1-05：手动点亮要取消尚未触发的自动复亮 timer。"""
-        fake = type("F", (), {})()
-        timer = unittest.mock.Mock()
-        fake._relight_timer = timer
-        fake._relight_pending = True
-        mb.App._cancel_relight_timer(fake)
-        timer.cancel.assert_called_once()
-        self.assertFalse(fake._relight_pending)
-        self.assertIsNone(fake._relight_timer)
-
     def test_poll_reentry_guard(self):
         """E1-03：重复轮询不得重入内层，避免累积 after 链。"""
         calls = []

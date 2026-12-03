@@ -47,12 +47,6 @@ class UiDecisionTest(unittest.TestCase):
         self.assertEqual(mb.restore_selection([9], 2), [0, 1])
         self.assertEqual(mb.restore_selection(None, 2), [0, 1])
 
-    def test_auto_relight_minutes_clamps(self):
-        for raw, want in ((0, 0), (45, 45), (120, 120), (500, 120), (-3, 0),
-                          ("x", 0), (None, 0)):
-            self.assertEqual(mb.auto_relight_minutes(
-                {"screen_auto_relight_min": raw}), want, repr(raw))
-
     def test_tray_tooltip_text(self):
         cfg = mb.default_config()
         cfg["enabled"] = False
@@ -193,7 +187,7 @@ class UiSmokeTest(unittest.TestCase):
     def test_screen_action_split(self):
         """R4-3：共用纯函数再导出仍在，App 仍同时混入两个屏幕控制器。"""
         for name in ("status_payload", "row_action_blocker",
-                     "auto_relight_minutes", "selection_payload"):
+                     "selection_payload"):
             self.assertIs(getattr(mb, name), getattr(app_common_mod, name))
         self.assertTrue(issubclass(mb.App, app_bright_mod._BrightnessActions))
         self.assertTrue(issubclass(mb.App, app_power_mod._ScreenPowerActions))
@@ -486,13 +480,6 @@ class AppMethodTest(TempConfigCase):
         self.assertEqual(mb.App.selected_indices(fake), [0, 1])
         fake.mon_panel = types.SimpleNamespace(selected=lambda: [])
         self.assertEqual(mb.App.selected_indices(fake), [])
-
-    def test_auto_relight_minutes_clamps(self):
-        for raw, want in ((0, 0), (30, 30), (120, 120), (200, 120), (-5, 0),
-                          ("abc", 0), (None, 0)):
-            fake = self._fake()
-            fake.cfg["screen_auto_relight_min"] = raw
-            self.assertEqual(mb.App._auto_relight_minutes(fake), want, repr(raw))
 
     def test_monitor_on_starts_background_job(self):
         calls = []

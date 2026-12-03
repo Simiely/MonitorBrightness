@@ -141,8 +141,6 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._pending_screen = None   # 忙时最后一次点击，结束后补执行一次
         self._pending_anchor = None   # 「显示」按钮排队时保留具体锚点
         self._task_querying = False
-        self._relight_pending = False
-        self._relight_timer = None       # 走查 E1-05：自动复亮 timer 句柄（可取消）
         # 启动时**不猜**屏幕状态：unknown 直到第一次「检测」拿到真实读数。
         # v2.01.0：以前这里从配置里读 screen_state，等于把上次的记账当成当前事实。
         self._last_verdict = {"state": "unknown", "detail": ""}
@@ -371,7 +369,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
                 # 忙时排队的屏幕请求：当前动作一结束就补执行（只一次）
                 if busy:
                     self._dispatch_pending_screen()
-        if self._bg_tasks > 0 or self._relight_pending:
+        if self._bg_tasks > 0:
             self.root.after(150, self._poll_read_queue)
 
 

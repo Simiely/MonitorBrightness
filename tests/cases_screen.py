@@ -82,7 +82,6 @@ class BusyQueueTest(TempConfigCase):
         fake._busy = True
         fake._busy_action = "on"
         fake._pending_screen = "off"
-        fake._relight_pending = False
         fake.root = type("R", (), {"after": lambda *a, **k: None})()
         fake._set_actions_enabled = lambda enabled: None
         fake.screen_off = lambda: order.append("replay-off")

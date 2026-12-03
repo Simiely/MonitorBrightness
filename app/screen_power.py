@@ -5,8 +5,6 @@
 _ScheduleActions 时一并归到 app/schedule.py。其它 self.xxx 仍由 App
 多继承解析，跨 Mixin 调用不需要 import。
 """
-import threading
-
 from core.config import save_config
 from core.logging import _write_event_log, dlog
 from schedule import _as_ok_errs
@@ -14,11 +12,11 @@ from service import (
     anchor_is_vdd, screen_off_cfg, screen_on_cfg, screen_on_row,
     selection_anchors,
 )
-from app.common import auto_relight_minutes, row_action_blocker
+from app.common import row_action_blocker
 
 
 class _ScreenPowerActions:
-    """熄灭 / 点亮、逐台动作、忙时请求排队与自动复亮。"""
+    """熄灭 / 点亮、逐台动作与忙时请求排队。"""
 
     def _row_action_blocker(self):
         """转发到模块级纯函数（v2.03.0 P2）。"""
@@ -134,15 +132,6 @@ class _ScreenPowerActions:
         if errs:
             self.msg.showwarning("熄灭失败", "\n".join(
                 ("显示器 %d：%s" % (i, e)) if i >= 0 else e for i, e in errs))
-        mins = self._auto_relight_minutes()
-        if ok and mins > 0:
-            self._relight_pending = True
-            # 走查 E1-05：必须持有 timer 句柄，手动点亮/再次熄灭时取消旧的，
-            # 否则残留 timer 会在用户已手动点亮后触发一次"无缘无故的点亮"。
-            self._cancel_relight_timer()
-            self._relight_timer = threading.Timer(
-                mins * 60, lambda: self._read_queue.put(("screen_action", "on", None)))
-            self._relight_timer.start()
         # 断开后副屏从 enumerate_targets 消失，重刷列表把它灰显列出来
         self.refresh_monitors()
         self.probe_screens()
@@ -161,21 +150,9 @@ class _ScreenPowerActions:
         self.run_bg(lambda: screen_on_cfg(self.cfg, targets),
                     self._finish_screen_on, busy=True)
 
-    def _cancel_relight_timer(self):
-        """走查 E1-05：取消尚未触发的自动复亮 timer，并同步轮询标志。"""
-        timer = getattr(self, "_relight_timer", None)
-        if timer is not None:
-            try:
-                timer.cancel()
-            except Exception:
-                pass
-        self._relight_timer = None
-        self._relight_pending = False
-
     def _finish_screen_on(self, result):
         row_action, self._row_action = getattr(self, "_row_action", False), False
         ok, errs = _as_ok_errs(result)
-        self._cancel_relight_timer()
         if ok:
             if not row_action:
                 self._remember_selection()
@@ -190,7 +167,3 @@ class _ScreenPowerActions:
         # 接回后副屏重新出现，刷新列表把灰显行去掉
         self.refresh_monitors()
         self.probe_screens()
-
-    def _auto_relight_minutes(self):
-        """转发到模块级纯函数（v2.03.0 P2）。"""
-        return auto_relight_minutes(self.cfg)

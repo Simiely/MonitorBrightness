@@ -79,9 +79,6 @@ class _SettingsActions:
                 else:
                     self._stop_tray()
                     self.status_var.set("托盘图标已关闭（点 × 直接退出）")
-            elif key == "screen_auto_relight_min":
-                self.cfg[key] = max(0, min(120, int(value)))
-                save_config(self.cfg)
             elif key == "diag_log":
                 self.cfg[key] = bool(value)
                 save_config(self.cfg)

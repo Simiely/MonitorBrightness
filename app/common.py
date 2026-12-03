@@ -16,14 +16,6 @@ def row_action_blocker(cfg, busy):
     return ""
 
 
-def auto_relight_minutes(cfg):
-    """熄灭后自动点亮的分钟数；非法值一律当 0（不自动）。"""
-    try:
-        return max(0, min(120, int(cfg.get("screen_auto_relight_min", 0))))
-    except Exception:
-        return 0
-
-
 def selection_payload(indices, targets=None):
     """把界面勾选结果变成 (monitors, monitor_ids) 两份配置值。
 

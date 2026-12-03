@@ -502,18 +502,6 @@ class SettingsSheet(Sheet):
         self._build_off_behavior(off, app, cfg)
 
     def _build_off_behavior(self, off, app, cfg):
-        def _relight(p):
-            spin = ttk.Spinbox(p, from_=0, to=120, width=5, justify="center")
-            spin.set(cfg.get("screen_auto_relight_min", 0))
-            spin.pack()
-            cb = lambda e: app.apply_setting(
-                "screen_auto_relight_min", _safe_int(spin.get(), 0))
-            spin.bind("<<Increment>>", cb)
-            spin.bind("<<Decrement>>", cb)
-            spin.bind("<FocusOut>", cb)
-
-        self.row(off, "熄灭后自动点亮", tip="0 = 不自动；远程时建议设个值", builder=_relight)
-
         # 交接主屏会把所有屏平移，Windows 会顺手把应用窗口挤到一起且不搬回来
         self.row(off, "改显示器时窗口跟着屏走",
                  tip="拓扑变化后把应用窗口搬回原来那块屏；关掉则完全交给 Windows",
