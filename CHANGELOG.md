@@ -53,6 +53,8 @@
 - 修正 `topology_plan_on` 的 `allow_vdd` 过时注释；README FAQ 去掉“自动复亮”。
 - 测试收集修复：`BrightnessSliderSyncTest` 补挂到 `test_core.py`，P0 的 3 条滑块
   用例从“写了没跑”变为实际执行。
+- 快照面板文案统一为「定时恢复」：标题、开关、新建/编辑/保存按钮与空态同步更新，
+  避免与已删除的旧「恢复双屏」混淆。
 - 走查文档：`docs/walkthrough/capabilities.md`（v2.11.0）、`scenarios-v2.11.md`、
   `report-v2.11.md`。
 
