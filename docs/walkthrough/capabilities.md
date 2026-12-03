@@ -1,134 +1,71 @@
-# 场景走查 · 能力清单（步骤 1）
+# MonitorBrightness 能力清单（v2.11.0）
 
-> ⚠️ 历史文档：基线 v2.00.1，含已被 v2.04 删除的 ddc/system 熄灭能力。请仅作为当时走查记录阅读。
-
-> 方法来源：`workbuddy-skills/skills/scenario-walkthrough/SKILL.md` v3。
-> 生成日期：2026-11-27。基线：v2.00.1（main，本地领先 origin 10 提交）。
-> 铁律：素材里出现本清单外的功能 = 素材错误。
+> 基线：2026-12-03 / commit `81dc028`。C-ID 沿用 v2.05 编号：删除的能力保留编号并标注，
+> 新增能力从 C-31 起排，不重排，避免历史报告引用错位。
 >
-> ⚠️ 行号是 v2.00.1 的，已被后续版本改动；新能力见
-> `report.md` 第 2 轮报告（S-31~S-39：恢复双屏 / 首次检测 / 配置迁移 /
-> 悬停说明 / 交接候选 / VDD 名称）。
+> 入口列：`GUI` = 主界面，`设置` = 设置弹层，`CLI` = 命令行，`任务` = Windows 计划任务，
+> `托盘` = 托盘菜单。
 
-主实现：`monitor_brightness.py`（5995 行）。所有行号默认指该文件。
+## 亮度
 
-## 1. 配置与状态底座
-
-| C-ID | 能力 | 入口 | 状态/数据 | 关键位置 |
-|---|---|---|---|---|
-| C-01 | 设置项唯一声明表 + 类型规整 | 内部 | `SETTINGS` 18 键 | `SETTINGS:159-196`、`coerce_setting:200-246` |
-| C-02 | 配置加载与迁移 | 启动 / 每个 CLI | `config.json` | `load_config:411-464`（含反向恢复 `:438-461`） |
-| C-03 | 原子保存 | 所有设置出口 | `version=6` | `save_config:484-495`、`_atomic_write_text:467-481` |
-| C-04 | 显示器三层身份 | GUI 勾选 / 保存定时 | `monitors`/`monitor_ids`/`monitor_anchors` | `resolve_monitors:2325-2356`、`selection_anchors:2296-2322`、`selection_payload:2359-2376` |
-| C-05 | 屏幕状态软件记账 | 所有熄/亮 | `screen_state`/`screen_state_at`/`screen_off_tick` | `mark_screen_state:1034-1041` |
-| C-06 | 旁路日志 | 旁路 | `events.log`/`error.log` | `_write_event_log:323-341`、`_report_tk_error:5509-5526` |
-
-## 2. 亮度调节
-
-| C-ID | 能力 | 入口 | 关键位置 |
+| ID | 能力 | 入口 | 备注 |
 |---|---|---|---|
-| C-07 | 唯一显示器枚举源 | 内部 + `--list` | `enumerate_targets:653-711` |
-| C-08 | 批量写亮度 | 滑块/预设/CLI/定时 | `set_brightness_many:916-933` |
-| C-09 | 批量读亮度 | 刷新/检测/`--probe` | `get_brightness_many:936-955` |
-| C-10 | CLI 立即调亮度 | `--set` | `cli_set:3099-3115`（严格解析） |
-| C-11 | 滑块 + 三预设 | GUI | `apply_now:5115-5122`、`apply_preset:5136-5146` |
-| C-12 | N 档判档（两套实现） | 定时/自检 | `active_slot:2255`、`active_slot_dict:2269` |
-| C-13 | 档位自检 | `--selftest` | `cli_selftest:3260-3271` |
+| C-01 | 读取实际亮度并移动滑块 | GUI / CLI `--get` | v2.11.0：选中屏优先，无选中取全部屏；只移 UI 不写回 |
+| C-02 | 拖滑块调亮度 | GUI 滑块「应用」 | 写选中屏；无选中 = 全部屏 |
+| C-03 | 三个预设按钮（0/75/100） | GUI 底部 | 可自定义，点击立即写亮度 |
+| C-04 | 修改三个预设值 | 设置 →「三个亮度预设按钮的值」 | v2.11.0：打字/箭头/回车/失焦即时保存，点 × 关窗也保存 |
+| C-05 | 逐台亮度行 | GUI 显示器列表 | 每行滑块 + 应用 |
 
-## 3. 熄屏 / 点亮
+## 显示器电源 / 拓扑
 
-统一分派 `screen_off_cfg:1982-1994` / `screen_on_cfg:1997-2013` / `screen_wake_entry:2202-2220`。
-硬件红线：绝不写 `0xD6=4/5`；`0xD6=2` 需确认。
+| ID | 能力 | 入口 | 备注 |
+|---|---|---|---|
+| C-06 | 检测显示器状态 | GUI「检测」/ CLI `--probe` | unknown 直到第一次检测，不猜 |
+| C-07 | 逐台熄灭 | GUI 行「熄灭」 | `screen_on_row` / 单屏拓扑断开 |
+| C-08 | 逐台点亮 | GUI 行「点亮」 | 单屏接回 + 写亮度 |
+| C-09 | 整组熄灭 | GUI / CLI `--screen off` | 拓扑断开，自动选接班屏 |
+| C-10 | 整组点亮 | GUI / CLI `--screen on` | 拓扑接回 + 写亮度；回读未确认 ACTIVE 不写亮度 |
+| C-11 | 主屏交接选择 | 熄灭主屏时 HeirSheet | 候选按下标排序，VDD 规则见 C-14 |
+| C-12 | 窗口跟随 | 设置开关 `window_follow` | 拓扑平移后搬窗口；失败只记日志 |
+| C-13 | 锁屏 / 非控制台会话提示 | 任意拓扑操作 | v2.11.0：rc=5 明确提示并停止三档重试；日志含 session/窗口站/桌面 |
 
-| C-ID | 能力 | 关键位置 |
-|---|---|---|
-| C-14 | system 整组熄/亮 | `screen_off_system:1762`、`screen_on_system:1767` |
-| C-15 | ddc 熄灭（0xD6=2） | `screen_off_many:1891-1920` |
-| C-16 | ddc 分级点亮 | `_wake_one:1817-1877`、`screen_wake_many:1923-1964` |
-| C-17 | 0x60 快速点亮 | `screen_wake_flip:2143-2199` |
-| C-18 | 点亮统一入口（三重门） | `screen_wake_entry:2202-2220` |
-| C-19 | CLI 熄/亮 | `cli_screen:5919-5937` |
-| C-20 | 记账落盘 | `mark_screen_state` 6 处调用 |
-| C-21 | 熄灭后自动复亮 | `_auto_relight_minutes:5373-5377`、Timer `:5302` |
+## 已删除（历史 C-ID 保留）
 
-## 4. 拓扑模式
+| ID | 原能力 | 删除版本 | 替代 |
+|---|---|---|---|
+| C-14 | 自动复亮（熄灭后 N 分钟） | v2.11.0 | 快照模板 + 计划 |
+| C-15 | 恢复双屏 / 默认布局快照 | v2.11.0 | 模板行「立即恢复」 |
+| C-16 | 布局记忆（记住当前布局） | v2.11.0 | 快照抓取 + 模板 |
+| C-17 | 全局热键 | v2.01.13 | 无 |
+| C-18 | DDC 待机 / 系统级关屏 | v2.04 | 拓扑断开 |
 
-| C-ID | 能力 | 关键位置 |
-|---|---|---|
-| C-22 | CCD 只读探测 | `ccd_probe_topology:1142-1244` |
-| C-23 | 拓扑状态折叠 | `topology_state_for:1247-1272` |
-| C-24 | 亮灭一句话结论（优先级反转） | `screen_verdict:1275-1342` |
-| C-25 | 断开计划护栏 | `topology_plan_off:1518-1564` |
-| C-26 | 断开 + 回滚 | `topology_off:1582-1643` |
-| C-27 | 接回 | `topology_on:1699-1721` |
-| C-28 | 接回后写亮度 | `topology_indices_for_anchors:1676-1696` |
-| C-29 | GUI 断开屏行 + 启用按钮 | `topology_inactive_rows:1646-1660`、`MonitorPanel.rebuild:4160-4176`、`App.topology_enable:5309-5320` |
-| C-30 | 快照（单文件覆盖） | `TOPO_SNAPSHOT_FILE:1361`、`_ccd_save_snapshot:1464-1467` |
+## 快照模板与计划
 
-## 5. 定时计划
+| ID | 能力 | 入口 | 备注 |
+|---|---|---|---|
+| C-31 | 抓取当前布局为模板 | GUI 快照面板「抓取当前布局」 | 记录 active 屏、亮度、位置、主屏 |
+| C-32 | 模板立即恢复 | 模板行「立即恢复」/ CLI `--apply-snapshot <i>` | 接回 → 位置 → 亮度 → 熄灭多余屏 |
+| C-33 | 模板编辑 | 模板行「编辑」/ TemplateEditor | 屏勾选、亮度、主屏、分辨率/刷新率；「使用模板」下拉 |
+| C-34 | 模板删除 | 模板行「删除」 | 自定义模板可删，默认模板不可删 |
+| C-35 | 计划新增/编辑 | 计划行「新增/编辑」/ ScheduleEditor | 时间、星期、启用、模板下拉（readonly） |
+| C-36 | 计划立即执行 | 计划行「立即执行」/ CLI `--apply-snapshot-schedule <id>` | 顺序执行该模板，返回已接回锚点 |
+| C-37 | 计划删除 | 计划行「删除」 | 删除后计划任务可能在下次每日对账时回收 |
+| C-38 | 计划任务开关 | 快照面板开关 | 注册/注销 Windows 计划任务 |
+| C-39 | 计划任务对账 | GUI / CLI `--ensure-snapshot-schedule` | 清理本安装的孤儿任务；每日 04:17 兜底 |
 
-| C-ID | 能力 | 关键位置 |
-|---|---|---|
-| C-31 | 到点应用档位 | `apply_schedule:2385-2420` |
-| C-32 | 任务注册脚本 | `build_register_script:2492-2578` |
-| C-33 | 注册/自愈 | `register_tasks:2581`、`ensure_task_registration:2658` |
-| C-34 | 任务状态查询双路 | `query_task_status_local:2762`、`query_task_status:2795` |
-| C-35 | 重建确认报告 | `_rebuild_report:2902-2927`、`_announce_rebuilt:5667-5674` |
-| C-36 | **6 个任务写入入口** | 启动自检/CLI/防抖/开关/应用/托盘 |
-| C-37 | 注销 | `cancel_schedule:5704-5709`、`_finish_unregister:5718` |
-| C-38 | 状态 → 文案 | `task_summary:5769-5821` |
+## 设置 / 系统
 
-## 6. GUI / 交互
+| ID | 能力 | 入口 | 备注 |
+|---|---|---|---|
+| C-40 | 设置持久化 | 设置弹层任意项 | 写入程序目录 `config.json`；未知旧键自动丢弃 |
+| C-41 | 开机自启 | 设置开关 | 写注册表 Run |
+| C-42 | 托盘 | 设置开关 / 关闭窗口 | 托盘菜单：显示、熄灭、点亮、退出 |
+| C-43 | 单实例 | 启动 | 二次启动唤起已运行窗口 |
+| C-44 | 诊断日志 | 设置开关 / `--diag` | `dlog` JSONL + 事件日志 |
+| C-45 | CLI | `monitor_brightness.py` | 亮度、扫描、预设、屏幕、快照、计划、诊断 |
 
-| C-ID | 能力 | 关键位置 |
-|---|---|---|
-| C-39 | 异步编排 | `run_bg:4998`、`_poll_read_queue:5014` |
-| C-40 | 忙时排队 | `_queue_screen_action:5242`、`_dispatch_pending_screen:5262` |
-| C-41 | 显示器勾选 | `MonitorPanel:4098-4186` |
-| C-42 | 状态卡 | `StatusCard:3996-4095` |
-| C-43 | 定时面板 | `SchedulePanel:4418-4606` |
-| C-44 | 设置/说明 | `SettingsSheet:4609-4680`、`apply_off_method:4905-4933` |
-| C-45 | 热键 | `_start_hotkey_listener:5387-5411` |
-| C-46 | 托盘 | `_create_tray:5450-5464` |
-| C-47 | 单实例 + 自启 | `acquire_single_instance:5871-5891` |
+## 覆盖说明
 
-## 7. 日志 / 诊断
-
-| C-ID | 能力 | 关键位置 |
-|---|---|---|
-| C-48 | `--diag` 五段只读报告 | `cli_diag:3169-3244` |
-| C-49 | `--probe` | `cli_probe:3151-3166` |
-| C-50 | `--selftest`/`--list`/`--ensure-schedule` | `:3260`/`:3133`/`:3247` |
-| C-51 | 事件日志 | `_write_event_log:323` |
-| C-52 | 错误日志 | `_report_tk_error:5509` |
-
-## 8. 状态机（走查重点）
-
-- **屏幕状态 5 源并存**：`cfg.screen_state`（磁盘）/ 拓扑 ACTIVE / DDC 回读 / `_FAST_FLIP_AT` / `App._last_verdict`。
-- **忙时排队**：`_busy` → `_pending_screen`（只留最后一次）→ 完成后补执行一次。
-- **定时启用/禁用 6 入口 4 种失败处理**：回滚策略互不相同。
-- **拓扑断开/接回**：快照→提交→回读→一次回滚；接回→恢复→回读→写亮度。
-- **失败分支**：静默吞掉（约 12 处）/ 弹窗 / 回滚兜底 / 仅状态栏。
-
-## 9. 结构性问题候选（走查输入）
-
-| # | 类型 | 怀疑点 |
-|---|---|---|
-| S-01 | 整份重复实现 | `monitor_brightness_qt.py` 自带旧 schema 配置读写，共用同一 config.json |
-| S-02 | 同名不同义 | 模块级 `apply_schedule`（套档）vs `App.apply_schedule`（重建任务） |
-| S-03 | 别名 | `_refresh_task_status = refresh_task_status` 两个名字混用 |
-| S-04 | 迁移缺失 | D5 承诺"首次保存迁移 monitor_anchors"，`load_config` 无迁移块 |
-| S-05 | 同职责两套实现 | `active_slot` vs `active_slot_dict` 回绕写法不同 |
-| S-06 | 同状态多写者 | 19 处 `save_config`，内存 cfg 与磁盘互覆盖 |
-| S-07 | 同动作多入口 | 注册任务 6 入口，3 处直接 register 绕过自愈比对 |
-| S-08 | 同状态三套账 | 拓扑 ACTIVE / `screen_state` / `_status_payload` 三处口径 |
-| S-09 | 同动作传参不同 | `topology_enable_anchor` 传 `[]` = 全部屏，不是目标锚点那台 |
-| S-10 | 两套快照命名 | 主程序单文件 vs 脚本时间戳多文件 |
-| S-11 | 多层嵌套 | 点亮 4 层嵌套 + 三次回退 |
-| S-12 | 同职责两处选源 | `pick_flip_source` vs `_switch_input_roundtrip` 排序口径不同 |
-| S-13 | 补丁叠补丁 | `load_config` 反向恢复；`ddc_allow_undeclared` 三次变更 |
-| S-14 | 补丁叠补丁 | `allow_recycle` / 三重门 / 排队 / Timer 塞热键队列 |
-| S-15 | 补丁叠补丁 | `build_register_script` legacy 清理 + Set 优先 + 回退 + CATCHUP 独立 try |
-| S-16 | 文案重复计算 | 亮度/亮灭文案各写 2-3 遍 |
-| S-17 | GUI 直调设备层 | 8 处直接调 DDC，无服务层 |
-| S-18 | 未受控全局缓存 | `_CAPS_CACHE`/`_MAX_LUM`/`_EDID_CACHE` 无锁 |
+- 本次走查重点：C-01~C-04、C-09~C-13、C-31~C-39（v2.11.0 改动链）。
+- 快速回归：C-06、C-40~C-45。
+- 不碰真机破坏性操作；拓扑相关结论来自代码路径与 mock 复现。

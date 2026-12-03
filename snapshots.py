@@ -242,8 +242,14 @@ def apply_snapshot_task(task, cfg):
     errs = []
     if extra:
         idxs = topology_indices_for_anchors(extra, allow_vdd=True)
-        _ok, e = topology_off(idxs, cfg, allow_vdd=True)
-        errs.extend(e)
+        if idxs:
+            _ok, e = topology_off(idxs, cfg, allow_vdd=True)
+            errs.extend(e)
+        else:
+            # 空列表在 topology_off 里等于“全部屏”，映射失败时绝不能传进去。
+            dlog("snapshot.extra.unmapped", extra=extra)
+            errs.append((-1, "多余屏未找到对应显示器：%s（已跳过断开）"
+                         % ", ".join(extra)))
     cfg2 = dict(cfg)
     cfg2["monitor_positions"] = {a: list(v) for a, v in positions.items()}
     _ok, e, _restored = topology_on(wanted, cfg2, allow_vdd=True)

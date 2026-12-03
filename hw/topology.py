@@ -133,8 +133,8 @@ def topology_plan_on(anchors, rows, mode_entries, allow_vdd=False):
     以及 `makeSourceMode`（True 表示 sourceModeIdx 为 None，需要现造）。
     target/desktop 可能为 None，表示交给 Windows 定。
 
-    `allow_vdd=True` 只给验证脚本用：VDD 是"连着但整块不在拓扑里"的现成样本，
-    拿它跑一次真接回就能验完整条链路，而不会碰到任何物理屏。产品路径永不传。
+    `allow_vdd=True` 目前用于两处：快照/模板执行（模板里可能含 VDD）、
+    GUI 手动启用虚拟屏；默认 False 时 VDD 不作接回目标。
     """
     wanted = [str(a) for a in (anchors or []) if a]
     rows = list(rows or [])

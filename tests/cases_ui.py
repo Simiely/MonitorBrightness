@@ -124,8 +124,6 @@ class UiSmokeTest(unittest.TestCase):
             root=self.root, cfg=mb.default_config(),
             apply_setting=lambda *a, **k: None,
             apply_autostart=lambda *a, **k: None,
-            apply_off_method=lambda *a, **k: None,
-            apply_presets_from_settings=lambda *a, **k: None,
             export_diag=lambda: None,
             open_log_dir=lambda: None,
         )
@@ -147,8 +145,6 @@ class UiSmokeTest(unittest.TestCase):
                                      presets=[0, 75, 100]),
             apply_setting=lambda k, v: calls.append((k, v)),
             apply_autostart=lambda *a, **k: None,
-            apply_off_method=lambda *a, **k: None,
-            apply_presets_from_settings=lambda *a, **k: None,
             export_diag=lambda: None,
             open_log_dir=lambda: None,
         )

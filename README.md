@@ -103,7 +103,7 @@ pyinstaller --onefile --windowed --name MonitorBrightness monitor_brightness.py
 **界面点了没反应？** v1.9.1 起所有 Tk 回调异常都会写程序目录的 `error.log`（不可写时
 回退 `%APPDATA%\MonitorBrightness`），并在状态栏显示「界面异常：…」。把该日志发回即可定位。
 
-> 完整 FAQ（多屏识别、拓扑接回、远程操作选型、自动复亮）
+> 完整 FAQ（多屏识别、拓扑接回、远程操作选型、快照模板与计划）
 > 见 **[docs/使用指南.md](docs/使用指南.md)**。
 
 ## 测试

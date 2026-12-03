@@ -146,20 +146,6 @@ class BrightnessActionsTest(unittest.TestCase):
         got = br_mod._BrightnessActions._status_payload(fake, "on", "提示")
         self.assertEqual(got, common_mod.status_payload(fake.cfg, "on", "提示"))
 
-    def test_presets_from_settings_when_sheet_present(self):
-        fake = self._fake()
-
-        class FakeSheet:
-            preset_spins = [types.SimpleNamespace(get=lambda: "10"),
-                            types.SimpleNamespace(get=lambda: "75"),
-                            types.SimpleNamespace(get=lambda: "100")]
-
-        sheet = FakeSheet()
-        fake.root = types.SimpleNamespace(winfo_children=lambda: [object(), sheet])
-        with mock.patch.object(br_mod, "SettingsSheet", FakeSheet):
-            br_mod._BrightnessActions.apply_presets_from_settings(fake)
-        fake.apply_setting.assert_called_once_with("presets", [10, 75, 100])
-
     def test_selection_shortcuts(self):
         fake = self._fake()
         br_mod._BrightnessActions.select_all(fake)

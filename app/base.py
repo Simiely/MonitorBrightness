@@ -156,8 +156,6 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._fit_pending = False
         self._fitted_h = -1
         self._schedule_reg_timer = None
-        self._restore_after = None       # 恢复双屏倒计时 timer 句柄（可取消）
-        self._restore_deadline = 0.0
         self._auto_checked = False
         self._snapshot_checked = False
 

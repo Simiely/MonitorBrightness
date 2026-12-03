@@ -3,7 +3,6 @@
 
 self.xxx 仍指向最终的 App 实例；跨 Mixin 回调由 App 多继承解析。
 """
-from core.util import _safe_int
 from domain.decisions import _short_dev
 from domain.timeutil import clamp_level
 from hw.ccd import ccd_probe_topology
@@ -13,23 +12,11 @@ from hw.ddc import (
 )
 from hw.topology import topology_inactive_rows
 from schedule import _as_ok_errs
-from ui.sheets import SettingsSheet
 from app.common import status_payload
 
 
 class _BrightnessActions:
     """显示器选择、亮度下发、快捷预设与状态探测。"""
-
-    def apply_presets_from_settings(self):
-        """预设数值：从设置弹层里的三个输入框读回来（失焦时触发）。"""
-        sheet = None
-        for w in self.root.winfo_children():
-            if isinstance(w, SettingsSheet):
-                sheet = w
-        if sheet is None:
-            return
-        vals = [_safe_int(sp.get(), 50) for sp in sheet.preset_spins]
-        self.apply_setting("presets", vals)
 
     def select_all(self):
         self.mon_panel.set_all(True)

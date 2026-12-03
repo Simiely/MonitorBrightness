@@ -42,6 +42,15 @@
   用于区分“锁屏安全桌面”和“远程/非控制台会话”。
 - 新增 `ccd_rc_hint`：rc=31 / 87 / 1168 也给出中文原因，不再是光秃秃的数字。
 
+**场景走查修复（v2.11.0）**
+- 快照执行时多余屏映射不到下标，不再把空列表传给 `topology_off`（空 = 全部屏），
+  改为记 `snapshot.extra.unmapped` 并跳过断开；新增回归测试。
+- 删除死代码 `apply_presets_from_settings`（P0 后无调用者）与
+  `_restore_after` / `_restore_deadline`（旧恢复双屏残留）。
+- 修正 `topology_plan_on` 的 `allow_vdd` 过时注释；README FAQ 去掉“自动复亮”。
+- 走查文档：`docs/walkthrough/capabilities.md`（v2.11.0）、`scenarios-v2.11.md`、
+  `report-v2.11.md`。
+
 **仓库整理**
 - 一次性重构脚本 `tools/split_*.py` / `plan_r*.py` 移入 `tools/archive/`；`tools/`
   只留活跃工具（`check_missing_names.py`、`make_icon.py`、`update-repo-kit.ps1`）。

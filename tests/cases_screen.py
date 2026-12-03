@@ -788,6 +788,27 @@ class SnapshotVirtualScreenTest(TempConfigCase):
                          "虚拟屏要按快照写入分辨率/刷新率")
         self.assertEqual(bright, [([0], 60)], "只给物理屏写亮度，虚拟屏必须跳过")
 
+    def test_unmapped_extra_never_off_all_screens(self):
+        """P-03：多余屏映射不到下标时，空列表绝不能传给 topology_off（= 全部屏）。"""
+        task = {"name": "t", "time": "22:00", "days": [], "screens": [
+            {"anchor": "P", "active": True, "primary": True, "vdd": False,
+             "level": 60, "dev": "\\\\.\\DISPLAY1", "w": 2560, "h": 1440, "hz": 0},
+        ]}
+        rows = [dict(r) for r in self.ROWS]
+        rows[1]["active"] = True            # 虚拟屏也亮着，且不在模板里
+        with mock.patch.object(snapshots, "ccd_probe_topology", return_value=rows), \
+                mock.patch.object(snapshots, "topology_off") as off, \
+                mock.patch.object(snapshots, "topology_on",
+                                  return_value=([0], [], ["P"])), \
+                mock.patch.object(snapshots, "topology_indices_for_anchors",
+                                  return_value=[]), \
+                mock.patch.object(snapshots, "_apply_positions", return_value=""), \
+                mock.patch.object(snapshots, "set_brightness_many",
+                                  return_value=([], [])):
+            _ok, errs = snapshots.apply_snapshot_task(task, mb.default_config())
+        off.assert_not_called()
+        self.assertTrue(any("未找到对应显示器" in e[1] for e in errs), errs)
+
     def test_coercion_keeps_vdd_fields_and_clamps_hz(self):
         tasks = _coerce_snapshot_templates([{"screens": [
             {"anchor": "V", "vdd": True, "dev": "\\\\.\\DISPLAY92",
