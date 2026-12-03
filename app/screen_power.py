@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
 """逐台开关屏 / 忙时排队控制器（R4-3，从 _ScreenActions 逐字拆出）。
 
-`_finish_apply` 实质是任务重建完成回调，暂留本模块，R4-4 迁
-_ScheduleActions 时一并归到 app/schedule.py。其它 self.xxx 仍由 App
-多继承解析，跨 Mixin 调用不需要 import。
+其它 self.xxx 仍由 App 多继承解析，跨 Mixin 调用不需要 import。
 """
 from core.config import save_config
 from core.logging import _write_event_log, dlog

@@ -189,13 +189,11 @@ class UiSmokeTest(unittest.TestCase):
         self.assertTrue(issubclass(mb.App, app_power_mod._ScreenPowerActions))
 
     def test_schedule_layout_split(self):
-        """R4-4：调度/布局类与布局辅助函数再导出仍在，_finish_apply 已归位。"""
+        """R4-4：布局类与布局辅助函数再导出仍在（每日定时 UI 已移除）。"""
         self.assertIs(mb._ScheduleActions, app_schedule_mod._ScheduleActions)
         self.assertIs(mb._LayoutActions, app_layout_mod._LayoutActions)
         self.assertIs(mb.topology_heir_candidates,
                       app_layout_mod.topology_heir_candidates)
-        self.assertTrue(hasattr(app_schedule_mod._ScheduleActions, "_finish_apply"))
-        self.assertFalse(hasattr(app_power_mod._ScreenPowerActions, "_finish_apply"))
 
     def test_widgets_construct(self):
         """每个自绘控件都要能建出来且能正常销毁。"""
@@ -508,60 +506,8 @@ class AppMethodTest(TempConfigCase):
         self.assertEqual(len(started), 1)
         self.assertTrue(started[0][2])
 
-    def test_on_slots_changed_saves_and_defers_rebuild(self):
-        """时间段改了：立刻落盘；已启用时 500ms 防抖后重建任务（不逐次重建）。"""
-        seen = []
-
-        def after(ms, fn):
-            seen.append(("after", ms))
-            return "timer-1"
-
-        fake = self._fake(root=types.SimpleNamespace(
-            after=after, after_cancel=lambda t: seen.append(("cancel", t))))
-        fake._schedule_reg_timer = None
-        fake._register_after_edit = lambda: None
-        fake.cfg["enabled"] = False
-        with patch_any("save_config", return_value=(True, "")):
-            mb.App.on_slots_changed(fake, [{"time": "07:00", "level": 40,
-                                            "screen": "", "days": []}])
-        self.assertEqual(fake.cfg["slots"][0]["time"], "07:00")
-        self.assertEqual(seen, [], "未启用时不该重建任务")
-
-        fake.cfg["enabled"] = True
-        with patch_any("save_config", return_value=(True, "")):
-            mb.App.on_slots_changed(fake, [{"time": "08:00", "level": 50,
-                                            "screen": "", "days": []}])
-        self.assertEqual(seen, [("after", 500)])
-        self.assertEqual(fake._schedule_reg_timer, "timer-1")
-
-    def test_on_slots_changed_reports_save_failure(self):
-        """落盘失败必须报错并中止，不能"看起来保存成功、其实没写"。"""
-        errors = []
-        fake = self._fake(msg=types.SimpleNamespace(
-            showerror=lambda t, m: errors.append((t, m)),
-            showinfo=lambda *a: None, askyesno=lambda *a: True))
-        fake._schedule_reg_timer = None
-        fake.cfg["enabled"] = True
-        with patch_any("save_config",
-                                        return_value=(False, "磁盘只读")):
-            mb.App.on_slots_changed(fake, [{"time": "07:00", "level": 40,
-                                            "screen": "", "days": []}])
-        self.assertEqual(len(errors), 1)
-        self.assertIn("磁盘只读", errors[0][1])
-        self.assertIsNone(fake._schedule_reg_timer, "失败不能排重建")
-
-
 class ApplyCallbackTest(unittest.TestCase):
-    """回归：App 曾有两个 _finish_apply，亮度回调被任务回调覆盖 → TypeError。"""
-
-    def test_brightness_and_task_callbacks_have_distinct_names(self):
-        self.assertTrue(callable(mb.App._finish_apply_level))
-        self.assertTrue(callable(mb.App._finish_apply))
-        sig_level = __import__("inspect").signature(mb.App._finish_apply_level)
-        sig_task = __import__("inspect").signature(mb.App._finish_apply)
-        self.assertIn("level", sig_level.parameters)
-        self.assertIn("before_xml", sig_task.parameters)
-        self.assertNotEqual(sig_level, sig_task)
+    """亮度「应用」回调仍走独立命名，不会被已删除的任务回调覆盖。"""
 
     def test_apply_now_uses_brightness_callback(self):
         fake = type("F", (), {})()

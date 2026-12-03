@@ -14,10 +14,6 @@ from core.config import APP_VERSION, get_autostart
 from core.paths import CONFIG_DIR
 from core.util import _safe_int
 
-from domain.screen_actions import (
-    SCREEN_ACTIONS, SCREEN_LABEL_BY_VALUE, SCREEN_VALUE_BY_LABEL,
-)
-from domain.timeutil import days_label
 from ui.theme import UI, _aa_rounded, _ui_font, apply_dark_titlebar
 from ui.widgets import (
     Button, Card, Label, SectionTitle, Segmented, Switch, TimeField, Tooltip,
@@ -304,80 +300,6 @@ class Sheet(tk.Toplevel):
         sep = tk.Frame(parent, bg=UI["sep"], height=1)
         sep.pack(fill="x", padx=14)
         return row
-
-
-class SlotEditor(Sheet):
-    """单个时间段的编辑弹层（时间 / 亮度 / 到点是否熄屏点亮）。"""
-
-    def __init__(self, app, slot, on_save, on_delete=None):
-        super().__init__(app, "时间段", "到点自动切到该亮度", width=380)
-        self._slot = dict(slot)
-        self._on_save = on_save
-        self._on_delete = on_delete
-
-        box = tk.Frame(self.body, bg=UI["card"])
-        box.pack(fill="x", pady=(4, 0))
-
-        Label(box, "时间", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
-        self.time_field = TimeField(box, slot.get("time", "12:00"), bg=UI["card"])
-        self.time_field.pack(anchor="w", pady=(4, 10))
-
-        Label(box, "亮度", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
-        self.level_spin = ttk.Spinbox(box, from_=0, to=100, width=6, justify="center")
-        self.level_spin.set(slot.get("level", 50))
-        self.level_spin.pack(anchor="w", pady=(4, 10))
-
-        Label(box, "到点时屏幕", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
-        labels = [lab for _v, lab in SCREEN_ACTIONS]
-        cur = SCREEN_LABEL_BY_VALUE.get(slot.get("screen", ""), "不变")
-        self.screen_seg = Segmented(box, labels, index=labels.index(cur))
-        self.screen_seg.pack(fill="x", pady=(4, 10))
-
-        # v2.02.0：这一档只在勾选的星期生效；一个都不勾 = 每天
-        Label(box, "重复", size=9, color=UI["text2"], bg=UI["card"]).pack(anchor="w")
-        # 先建 hint 再建 picker：picker 构造时就会触发一次 on_change 回调
-        self.days_hint = Label(box, "", size=8, color=UI["text3"], bg=UI["card"])
-        self.days_picker = WeekdayPicker(box, slot.get("days"),
-                                         on_change=self._refresh_days_hint)
-        self.days_picker.pack(anchor="w", pady=(4, 0))
-        self.days_hint.pack(anchor="w", pady=(4, 0))
-        self._refresh_days_hint()
-
-        if on_delete is not None:
-            del_btn = Button(box, "删除这个时间段", self._do_delete, kind="secondary",
-                             height=32, pad_bg=UI["card"])
-            del_btn.pack(fill="x", pady=(16, 0))
-
-        self.ok_btn.set_text("保存")
-        self.ok_btn._command = self._do_save
-        self.show()
-
-    def _refresh_days_hint(self):
-        """把当前星期选择翻成一句话（每天 / 工作日 / 周一,三,五）。"""
-        hint = getattr(self, "days_hint", None)
-        if hint is None:
-            return
-        hint.configure(text="生效于：" + days_label(self.days_picker.get()))
-
-    def _do_save(self):
-        t = self.time_field.get_time()
-        if not t:
-            self.app.msg.showerror("格式不对", "时间需要写成 HH:MM，例如 09:00。")
-            return
-        try:
-            lv = max(0, min(100, int(float(self.level_spin.get()))))
-        except Exception:
-            lv = 50
-        idx = self.screen_seg.get()
-        self._on_save({"time": t, "level": lv,
-                       "days": self.days_picker.get(),
-                       "screen": SCREEN_VALUE_BY_LABEL.get(
-                           [lab for _v, lab in SCREEN_ACTIONS][idx], "")})
-        self.close()
-
-    def _do_delete(self):
-        self._on_delete()
-        self.close()
 
 
 class HeirSheet(Sheet):

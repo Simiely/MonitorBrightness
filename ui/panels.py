@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """面板（v2.03.0 U4，从 monitor_brightness.py 逐字搬出）。
 
-依赖：widgets + sheets（SlotEditor）+ theme + domain。
+依赖：widgets + theme + domain。
 面板持有 `self.app`（鸭子类型），**不 import App** —— 否则与主文件循环。
 """
 import re
@@ -14,9 +14,8 @@ from domain.timeutil import clamp_level, parse_hhmm
 from ui.theme import UI, _aa_circle, _aa_rounded, _ui_font
 from ui.widgets import (
     Button, Card, Label, ScrollArea, SectionTitle, Segmented, Slider, Switch,
-    Tooltip, _SlotRow,
+    Tooltip,
 )
-from ui.sheets import SlotEditor
 
 
 def _short_display(text):
@@ -274,213 +273,6 @@ class BrightnessPanel:
     def set_actions_enabled(self, enabled):
         # 滑块误触由 App._busy 兜底；忙期间把预设点击禁掉即可
         self.presets._command = self._on_preset if enabled else None
-
-
-class SchedulePanel:
-    """定时：开关 + 时间段列表 + 任务计划实测状态。"""
-
-    def __init__(self, app, cfg):
-        self.app = app
-        SectionTitle(app.body, "定时").pack(anchor="w", padx=26, pady=(14, 6))
-        card = Card(app.body)
-        card.pack(fill="x", padx=14)
-        self.inner = card.inner
-        self.slots = [dict(x) for x in cfg.get("slots", [])]
-        self._rows = []
-        self._build_toggle(cfg)
-        self._build_list()
-        self._build_status()
-        self.render()
-
-    def _build_toggle(self, cfg):
-        """开关 + 档数：切换即保存/注册，没有单独的大按钮。"""
-        head = tk.Frame(self.inner, bg=UI["card"])
-        head.pack(fill="x")
-        self.enabled_var = tk.BooleanVar(value=bool(cfg.get("enabled", False)))
-        self.enabled_switch = Switch(head, bool(cfg.get("enabled", False)),
-                                     self._on_toggle)
-        self.enabled_switch.pack(side="left")
-        Label(head, "启用每日定时", size=9, bg=UI["card"]).pack(
-            side="left", padx=(8, 0))
-        self.count_lbl = Label(head, "", size=8, color=UI["text3"], bg=UI["card"])
-        self.count_lbl.pack(side="right")
-
-    def _build_list(self):
-        self.list_box = tk.Frame(self.inner, bg=UI["card"])
-        self.list_box.pack(fill="x", pady=(4, 0))
-        add = tk.Frame(self.inner, bg=UI["card"])
-        add.pack(fill="x", pady=(6, 0))
-        self.add_btn = Button(add, "＋ 添加时间段", self.add_row, kind="link",
-                              height=26, pad_bg=UI["card"])
-        self.add_btn.pack(side="left")
-
-    def _build_status(self):
-        """任务计划实测状态：圆点 + 结论 + 细节 + 下次 + 检测。"""
-        tk.Frame(self.inner, bg=UI["sep"], height=1).pack(fill="x", pady=(10, 0))
-        st = tk.Frame(self.inner, bg=UI["card"])
-        st.pack(fill="x", pady=(8, 0))
-        self.dot = tk.Canvas(st, width=8, height=8, bg=UI["card"],
-                             highlightthickness=0, bd=0)
-        self.dot.pack(side="left", pady=2)
-        self._dot_colors = {}
-        self._dot = self.dot.create_image(0, 0, anchor="nw",
-                                          image=_aa_circle(8, UI["text3"]))
-        self.task_title = Label(st, "任务计划：读取中…", size=9, bg=UI["card"])
-        self.task_title.pack(side="left", padx=(8, 0))
-        # 先放「检测」（贴最右），再放「下次」，顺序才对
-        self.probe_task_btn = Button(st, "检测", self.app.refresh_task_status,
-                                     kind="link", width=40, height=22,
-                                     pad_bg=UI["card"])
-        self.probe_task_btn.pack(side="right")
-        # 显式重建入口：v1.9.2 之前只有改开关/改时间段才会写任务，
-        # 用户想"按现在配置再来一遍"时没有按钮可点。
-        self.apply_btn = Button(st, "应用", self.app.rebuild_schedule_tasks,
-                                kind="secondary", width=52, height=22,
-                                pad_bg=UI["card"])
-        self.apply_btn.pack(side="right", padx=(0, 6))
-        self.task_next = Label(st, "", size=8, color=UI["text3"], bg=UI["card"])
-        self.task_next.pack(side="right", padx=(0, 8))
-        self.task_sub = Label(self.inner, "", size=8, color=UI["text3"],
-                              bg=UI["card"], justify="left", wraplength=360)
-        self.task_sub.pack(fill="x", pady=(2, 0))
-        # 事件（任务重建 / 配置恢复 / 降级重试）：**只放本次运行产生的**。
-        # 创建时不 pack —— 没有事件就不占位，否则底部会留一条空白线。
-        self.event_lbl = Label(self.inner, "", size=8, color=UI["text3"],
-                               bg=UI["card"], justify="left", wraplength=360)
-
-    # ---- 渲染 ----
-    def render(self):
-        for w in self.list_box.winfo_children():
-            w.destroy()
-        self._rows = []
-        on = bool(self.enabled_var.get())
-        for slot in sorted(self.slots, key=lambda x: parse_hhmm(x.get("time"), (0, 0))):
-            self._rows.append(self._build_slot_row(slot))
-        self.count_lbl.config(text="%d 档" % len(self.slots))
-        for r in self._rows:
-            r.set_dim(not on)
-        # ⚠️ 「添加」永远可点：编辑时间段是纯本地操作，不需要先启用定时。
-        # v1.8.5 把它和开关绑在一起，默认关闭时按钮点了没反应（用户反馈）。
-        self.add_btn.set_enabled(True)
-
-    def _on_toggle(self, value):
-        """开关切换 = 立即注册 / 注销任务计划（不再有单独的保存按钮）。"""
-        self.enabled_var.set(bool(value))
-        self.render()
-        self.app.schedule_toggled(bool(value))
-
-    def _build_slot_row(self, slot):
-        row = _SlotRow(self.list_box, slot, lambda s=slot: self._edit(s),
-                       pad_bg=UI["card"])
-        row.pack(fill="x")
-        return row
-
-    def _edit(self, slot):
-        def save(new):
-            self.slots = [s for s in self.slots if s is not slot]
-            if any(s.get("time") == new["time"] for s in self.slots):
-                self.app.msg.showerror("时间重复", "同一时刻 %s 只能有一档。" % new["time"])
-                self.slots.append(slot)
-                return
-            self.slots.append(new)
-            self.slots.sort(key=lambda x: parse_hhmm(x.get("time"), (0, 0)))
-            self.render()
-            self._notify_changed()
-
-        def delete():
-            if len(self.slots) <= 1:
-                self.app.msg.showinfo("提示", "至少保留一个时间段。")
-                return
-            self.slots = [s for s in self.slots if s is not slot]
-            self.render()
-            self._notify_changed()
-
-        self._editor = SlotEditor(self.app, slot, save, delete)
-
-    def add_row(self):
-        used = {s.get("time") for s in self.slots}
-        t = "12:00"
-        while t in used:
-            m = parse_hhmm(t, (12, 0))
-            m = (m + 60) % (24 * 60)
-            t = "%02d:%02d" % (m // 60, m % 60)
-
-        def save(new):
-            if any(s.get("time") == new["time"] for s in self.slots):
-                self.app.msg.showerror("时间重复", "同一时刻 %s 只能有一档。" % new["time"])
-                return
-            self.slots.append(new)
-            self.slots.sort(key=lambda x: parse_hhmm(x.get("time"), (0, 0)))
-            self.render()
-            self._notify_changed()
-
-        self._editor = SlotEditor(self.app, {"time": t, "level": 50, "screen": "",
-                                             "days": []}, save)
-
-    def _notify_changed(self):
-        """时间段增删改后立刻落盘；定时已启用时由 App 去重写任务计划。
-
-        v1.8.5 只有开关切换才保存，用户改完时间不关开关 => 任务触发器还是旧的，
-        表现同样是"到点没执行"。
-        """
-        try:
-            self.app.on_slots_changed([dict(s) for s in self.slots])
-        except Exception as e:
-            self.app.status_var.set("保存定时设置失败：%s" % e)
-
-    # ---- App 用到的接口 ----
-    def schedule_enabled(self):
-        return bool(self.enabled_var.get())
-
-    def set_enabled_flag(self, value):
-        self.enabled_var.set(bool(value))
-        self.render()
-
-    def read_slots(self):
-        if not self.slots:
-            self.app.msg.showinfo("提示", "至少保留一个时间段。")
-            return None
-        return sorted([dict(s) for s in self.slots],
-                      key=lambda x: parse_hhmm(x.get("time"), (0, 0)))
-
-    def set_task_status(self, info):
-        """info: {"state": registered|missing|error|loading, "next": "...",
-                  "detail": "...", "triggers": n, "mismatch": n}"""
-        state = info.get("state")
-        color = {"ok": UI["green"], "warn": UI["orange"],
-                 "error": UI["orange"]}.get(state, UI["text3"])
-        if color not in self._dot_colors:
-            self._dot_colors[color] = _aa_circle(8, color)
-        self.dot.itemconfigure(self._dot, image=self._dot_colors[color])
-        self.task_title.config(text=info.get("title", "任务计划"))
-        self.task_next.config(text=info.get("next", ""))
-        self.task_sub.config(text=info.get("detail", ""))
-
-    def set_events(self, lines):
-        """显示**本次运行**产生的事件（任务重建 / 配置恢复 / 降级重试）。
-
-        没有事件就把这一行收起来 —— 以前这里读的是 events.log 的历史，
-        开机就把上周的排障记录摆出来，用户以为"程序一直在报错"。
-
-        正常事件用辅助灰（与 task_sub 同色）；含失败/异常字样时保留橙色，
-        避免把告警一起灰掉。
-        """
-        lines = list(lines or [])
-        if not lines:
-            self.event_lbl.pack_forget()
-            self.event_lbl.config(text="")
-            return
-        text = "\n".join(lines)
-        bad = any(k in text for k in ("失败", "错误", "异常", "未就绪"))
-        self.event_lbl.config(text=text, fg=UI["orange"] if bad else UI["text3"])
-        if not self.event_lbl.winfo_ismapped():
-            self.event_lbl.pack(fill="x", pady=(2, 0))
-
-    def set_actions_enabled(self, enabled):
-        # 添加/编辑是本地操作，只受"正在执行"影响，不受定时开关影响
-        self.add_btn.set_enabled(enabled)
-        self.probe_task_btn.set_enabled(enabled)
-        self.apply_btn.set_enabled(enabled)
 
 
 class StatusCard(Card):

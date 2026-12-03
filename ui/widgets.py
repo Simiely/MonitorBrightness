@@ -4,7 +4,7 @@
 依赖方向：widgets → theme（配色/字体/位图）+ domain.timeutil（时间/星期）。
 **禁止** widgets 反向 import 主文件或 App —— 那会形成循环。
 
-搬移顺序按继承关系：Button 必须在 _SlotRow 之前，基类必须先定义。
+搬移顺序按继承关系：基类必须先定义。
 """
 import tkinter as tk
 import tkinter.font as tkfont
@@ -597,58 +597,3 @@ class TimeField(tk.Frame):
 
     def get_time(self):
         return normalize_time_input(self.var.get())
-
-
-class _SlotRow(Button):
-    """时间段行：在 Button 底色之上自绘 时间 / 亮度 / chip。
-
-    为什么是 Button 的子类：hover 时 Button._draw 会 delete("all") 重画底色，
-    旧版把行内容"额外"画上去，鼠标一扫文字就被抹掉（用户实测）。重写 _draw
-    让底色和内容同一次绘制，hover 重画天然完整。
-    """
-
-    def __init__(self, parent, slot, command, pad_bg):
-        self._slot = dict(slot)
-        self._dim = False
-        super().__init__(parent, "", command, kind="ghost",
-                         height=34, pad_bg=pad_bg)
-
-    def set_slot(self, slot):
-        self._slot = dict(slot)
-        self._draw()
-
-    def set_dim(self, dim):
-        """定时未启用时整行文字变暗。"""
-        self._dim = bool(dim)
-        self._draw()
-
-    def _draw(self):
-        Button._draw(self)          # 底色（含 hover 态）
-        cv = self
-        w = max(cv.winfo_width(), 2)
-        h = 34
-        slot = self._slot
-        t_fg = UI["text3"] if self._dim else UI["text"]
-        s_fg = UI["text3"] if self._dim else UI["text2"]
-        cv.create_text(14, h / 2, text=slot.get("time", "--:--"), anchor="w",
-                       fill=t_fg, font=_ui_font(11, bold=True))
-        cv.create_text(78, h / 2, text="%d%%" % clamp_level(slot.get("level", 0)),
-                       anchor="w", fill=s_fg, font=_ui_font(9))
-        # v2.02.0：只在"不是每天"时才标出来——每天都标一遍纯属噪音
-        days = normalize_days(slot.get("days"))
-        if days:
-            cv.create_text(132, h / 2, text=days_label(days), anchor="w",
-                           fill=s_fg, font=_ui_font(8))
-        act = slot.get("screen", "")
-        if act:
-            label = "同时熄灭" if act == "off" else "同时点亮"
-            fill = UI["accent_soft"]
-        else:
-            label, fill = "不变", UI["fill"]
-        tw = int(tkfont.Font(font=_ui_font(8)).measure(label)) + 16
-        cv.create_image(w - 14 - tw, 9, anchor="nw",
-                        image=_aa_rounded(tw, 16, 8, fill))
-        cv.create_text(w - 14 - tw / 2, 17, text=label, anchor="c",
-                       fill=UI["accent"] if act else UI["text3"],
-                       font=_ui_font(8))
-

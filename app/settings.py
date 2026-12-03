@@ -17,7 +17,6 @@ except Exception:
 from core.config import APP_TITLE, coerce_setting, save_config, set_autostart
 from core.logging import dlog, diag_set_enabled
 from schedule import task_target
-from app.schedule import _finish_enable_register
 
 
 def tray_tooltip_text(cfg, last_verdict, title):
@@ -168,10 +167,6 @@ class _SettingsActions:
         self.refresh_monitors()
         self.probe_screens()
         self.status_var.set("就绪")
-
-    def _finish_tray_register(self, result):
-        # 托盘开关与界面开关共用同一套“失败回滚 + 成功刷新”收尾。
-        _finish_enable_register(self, result)
 
     def _tray_quit(self):
         self._stop_tray()

@@ -128,33 +128,6 @@ class StartupCheckTest(TempConfigCase):
         self.assertTrue(ok)
         self.assertEqual(msg, "")
         self.assertEqual(calls, [], "配置一致时不得重建任务")
-        # 启动自检链路里不能出现任何执行档位/熄屏的函数
-        self.assertNotIn("screen_off", mb.App._start_auto_checks.__code__.co_names)
-
-    def test_finish_auto_checks_reports_ready_only(self):
-        class Fake:
-            status_var = None
-            cfg = None
-
-        fake = Fake()
-        import tkinter as tk
-        try:
-            probe = tk.Tk()
-            probe.withdraw()
-        except Exception as e:               # pragma: no cover
-            self.skipTest("没有可用显示：%s" % e)
-        try:
-            fake.status_var = tk.StringVar()
-            fake.cfg = self.make_cfg()
-            fake._refresh_events = lambda: None
-            fake.refresh_task_status = lambda: None
-            mb.App._finish_auto_checks(fake, {"task": (True, "")})
-            text = fake.status_var.get()
-        finally:
-            probe.destroy()
-        self.assertIn("定时任务已就绪", text)
-        self.assertIn("下次运行", text)
-
 
 class DiagLogTest(TempConfigCase):
     """诊断日志（临时模块 v2.01.4）：模块删掉时这组测试一起删。"""

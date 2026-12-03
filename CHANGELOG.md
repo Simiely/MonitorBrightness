@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### 2026-12-03 · 每日定时 UI 死代码清理
+
+- 删除未挂载的每日定时界面：`ui/panels.py::SchedulePanel`、
+  `ui/sheets.py::SlotEditor`、`ui/widgets.py::_SlotRow`、
+  `domain/screen_actions.py`（只被 SlotEditor 使用）。
+- `_ScheduleActions` 缩减为托盘入口 `_tray_toggle_schedule`；删除
+  `_start_auto_checks` / `_finish_auto_checks` / `on_slots_changed` /
+  `rebuild_schedule_tasks` / `_set_schedule_enabled` / `_rollback_schedule` /
+  `refresh_task_status` 等无入口方法，以及 `_finish_enable_register`、
+  `_finish_tray_register`。
+- 保留 `schedule.py`、`--apply-schedule` / `--ensure-schedule`：快照任务注册
+  与命令行仍在复用，不在本次删除范围。
+- 测试：删除 13 条只覆盖已删 UI 的用例，全量 **343 条通过**。
+
 ### 2026-12-03 · 设置页与过时文案清理
 
 **设置页**

@@ -154,11 +154,10 @@ def tearDownModule():
 def pump_ui(root, rounds=2):
     """跑固定轮数的 Tk 事件循环，把 UI 回归用例从墙钟时间上摘下来。
 
-    实测（2026-11-27）：两个回归场景的弹窗都不需要等待真实时间——
-      1. `SchedulePanel.add_row` 在点击调用内**同步**创建 Toplevel，1 次 update 即 mapped；
-      2. `_announce_rebuilt` 用 `root.after(0, ...)` 投递通知，下一轮 update 即 mapped。
-    所以旧写法 `time.time() + 0.3` 只是给慢机器留余量，却把「跑得快」写成了
-    「必须 300ms 内」——在 2 核 CI runner 上（Tk 初始化实测 810ms）就是 flake 源。
+    弹层在点击调用内**同步**创建 Toplevel，1 次 update 即 mapped；后台回调
+    走 `root.after(0, ...)` 投递，下一轮 update 即执行。固定轮数比
+    `time.time() + 0.3` 稳定：后者只是给慢机器留余量，却把「跑得快」写成了
+    「必须 300ms 内」——在 2 核 CI runner 上就是 flake 源。
     """
     for _ in range(rounds):
         root.update()

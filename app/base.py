@@ -140,7 +140,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._busy_action = None      # 当前忙任务对应的屏幕动作（"on"/"off"/None）
         self._pending_screen = None   # 忙时最后一次点击，结束后补执行一次
         self._pending_anchor = None   # 「显示」按钮排队时保留具体锚点
-        self._task_querying = False
+
         # 启动时**不猜**屏幕状态：unknown 直到第一次「检测」拿到真实读数。
         # v2.01.0：以前这里从配置里读 screen_state，等于把上次的记账当成当前事实。
         self._last_verdict = {"state": "unknown", "detail": ""}
@@ -155,8 +155,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._brighting = False
         self._fit_pending = False
         self._fitted_h = -1
-        self._schedule_reg_timer = None
-        self._auto_checked = False
+
         self._snapshot_checked = False
 
 
@@ -214,7 +213,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         启动优化（不升版号）：`refresh_monitors` 会同步枚举 DDC + CCD，
         原来在 mainloop 之前跑，窗口要等它做完才可见。
         现在用 after(50) 把首屏探测挪到第一帧之后，窗口先出、列表晚一点填。
-        `refresh_task_status` 本来就走后台，保持在前面不占首屏。
+        `refresh_snapshot_status` 本来就走后台，保持在前面不占首屏。
         """
         self.root.after(50, self._start_probe)
         self.refresh_snapshot_status()

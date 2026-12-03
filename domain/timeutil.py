@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """时间与星期的纯工具函数（v2.03.0 U2 前置，从 monitor_brightness.py 逐字搬出）。
 
-为什么单独成模块：`TimeField` / `WeekdayPicker` / `_SlotRow` 这些**控件**
+为什么单独成模块：`TimeField` / `WeekdayPicker` 这些**控件**
 要用它们。控件搬到 `ui/widgets.py` 后若还 `from monitor_brightness import ...`，
 就形成 ui → 主文件 → ui 的循环。放到 domain 这一层，依赖方向才单向。
 """

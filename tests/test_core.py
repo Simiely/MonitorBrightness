@@ -21,8 +21,6 @@ from tests.cases_config import (  # noqa: F401
 
 from tests.cases_schedule import (  # noqa: F401
     TaskTest,
-    AddButtonRegression,
-    RebuildNoticeRegression,
     RegisterScriptTest,
     PowerShellGuardTest,
     ScheduleSubprocessTest,

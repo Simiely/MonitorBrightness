@@ -187,42 +187,7 @@ class WalkthroughFixTest(TempConfigCase):
         fake.msg = types.SimpleNamespace(
             showerror=lambda *a: None, showinfo=lambda *a: None,
             showwarning=lambda *a: None)
-        fake._set_schedule_enabled = types.MethodType(mb.App._set_schedule_enabled, fake)
-        fake._rollback_schedule = types.MethodType(mb.App._rollback_schedule, fake)
         return fake, fake_save, saved
-
-    def test_schedule_enabled_single_writer_persists(self):
-        fake, fake_save, saved = self._app_stub()
-        with patch_any("save_config", side_effect=fake_save):
-            ok = mb.App._set_schedule_enabled(fake, False, persist=True)
-        self.assertTrue(ok)
-        self.assertFalse(fake.cfg["enabled"])
-        self.assertEqual(fake.flags, [False])
-        self.assertEqual(saved[-1]["enabled"], False)   # 落盘了（P-01）
-
-    def test_schedule_enabled_persist_failure_rolls_back_memory(self):
-        fake, fake_save, _ = self._app_stub(enabled=True, save_ok=False)
-        with patch_any("save_config", side_effect=fake_save):
-            ok = mb.App._set_schedule_enabled(fake, False, persist=True)
-        self.assertFalse(ok)
-        self.assertTrue(fake.cfg["enabled"])            # 内存回滚
-        self.assertEqual(fake.flags, [])                # 界面没说谎
-
-    def test_tray_register_failure_uses_unified_rollback(self):
-        fake, fake_save, saved = self._app_stub(enabled=True)
-        with patch_any("save_config", side_effect=fake_save):
-            mb.App._finish_tray_register(fake, (False, "boom"))
-        self.assertFalse(fake.cfg["enabled"])
-        self.assertEqual(fake.flags, [False])
-        self.assertTrue(any(not c["enabled"] for c in saved))  # P-01 修复
-
-    def test_cancel_failure_restores_enabled(self):
-        fake, fake_save, saved = self._app_stub(enabled=True)
-        fake.refresh_task_status = lambda: None
-        with patch_any("save_config", side_effect=fake_save):
-            mb.App._finish_unregister(fake, (False, "still running"))
-        self.assertTrue(fake.cfg["enabled"])     # P-02：失败后配置与任务一致
-        self.assertEqual(fake.flags, [True])
 
     def test_cli_apply_schedule_skips_when_disabled(self):
         cfg = mb.default_config()
@@ -255,11 +220,6 @@ class WalkthroughFixTest(TempConfigCase):
             mb.App._render_states(fake, ([{"index": 0}], {}))
         self.assertNotIn("screen_state", fake.cfg)
         self.assertEqual(saved, [])              # 一次都不许落盘
-
-    def test_rebuild_name_is_distinct_from_module_apply(self):
-        self.assertTrue(callable(mb.App.rebuild_schedule_tasks))
-        self.assertFalse(hasattr(mb.App, "apply_schedule"))  # P-05：不再同名
-
 
 class CliOutputEncodingTest(unittest.TestCase):
     """v2.06.1：输出编码 —— 编不下也不许整行消失。
