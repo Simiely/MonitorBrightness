@@ -53,6 +53,7 @@ from tests.cases_screen import (  # noqa: F401
     SnapshotPositionVerifyTest,
     CcdRcHintTest,
     RestoreCountdownTest,
+    TemplateHealthTest,
 )
 
 from tests.cases_ui import (  # noqa: F401

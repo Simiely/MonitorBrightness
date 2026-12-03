@@ -676,6 +676,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         fake.flags = []
         fake.sch_panel = types.SimpleNamespace(
             set_task_status=lambda t: None,
+            set_template_health=lambda p: None,
             render=lambda: None,
             set_enabled_flag=lambda v: fake.flags.append(v))
         fake.run_bg = lambda job, done, busy=False: done(job())
@@ -942,6 +943,33 @@ class SnapshotPositionVerifyTest(unittest.TestCase):
     def test_position_timeout_is_not_error(self):
         err, _wait = self._call(False)
         self.assertEqual(err, "", "位置已写回，回读超时只记日志，不判失败")
+
+
+class TemplateHealthTest(unittest.TestCase):
+    """v2.12.0：模板锚点不在当前拓扑才算失效；inactive 但 connected 不算。"""
+
+    def test_missing_anchor_flagged(self):
+        rows = [{"anchor": "A", "connected": True, "active": False}]
+        templates = [
+            {"id": "t1", "name": "双屏",
+             "screens": [{"anchor": "A"}, {"anchor": "B"}]},
+            {"id": "t2", "name": "单屏", "screens": [{"anchor": "A"}]},
+        ]
+        self.assertEqual(
+            snapshots.template_problems(templates, rows),
+            [{"id": "t1", "name": "双屏", "missing": ["B"]}],
+            "只关着但仍在拓扑里的屏不应判失效")
+
+    def test_disconnected_anchor_flagged_and_empty_skipped(self):
+        rows = [{"anchor": "A", "connected": False}]
+        templates = [
+            {"id": "t1", "name": "旧接口",
+             "screens": [{"anchor": "A"}]},
+            {"id": "t2", "name": "空模板", "screens": []},
+        ]
+        self.assertEqual(
+            snapshots.template_problems(templates, rows),
+            [{"id": "t1", "name": "旧接口", "missing": ["A"]}])
 
 
 class CcdRcHintTest(unittest.TestCase):

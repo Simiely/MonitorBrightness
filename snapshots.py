@@ -25,6 +25,27 @@ from hw.topology import (
 )
 
 
+def template_problems(templates, rows=None):
+    """模板有效性（只读）：模板锚点是否还存在于当前拓扑。
+
+    返回 `[{"id", "name", "missing": [anchor, ...]}]`。
+    只认 `connected`：inactive 但 targetAvailable 的屏仍算“在”，模板可以把它
+    接回来；锚点整个消失（换接口/拔线/VDD 未启动）才算失效。
+    """
+    rows = rows if rows is not None else ccd_probe_topology()
+    present = {r.get("anchor") for r in (rows or [])
+               if r.get("anchor") and r.get("connected", True)}
+    out = []
+    for t in templates or []:
+        missing = [s.get("anchor") for s in (t.get("screens") or [])
+                   if s.get("anchor") and s.get("anchor") not in present]
+        if missing:
+            out.append({"id": t.get("id"),
+                        "name": t.get("name") or "布局模板",
+                        "missing": missing})
+    return out
+
+
 def _active_rows(rows=None):
     rows = rows if rows is not None else ccd_probe_topology()
     return [r for r in rows

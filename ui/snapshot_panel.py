@@ -9,7 +9,7 @@ from tkinter import ttk
 
 from core.util import _safe_int
 from ui.theme import UI
-from ui.widgets import Button, Card, Label, SectionTitle, Switch
+from ui.widgets import Button, Card, Label, SectionTitle, Switch, Tooltip
 
 
 def _days_text(days):
@@ -28,6 +28,9 @@ class SnapshotPanel:
         self._plan_texts = {}
         self._plan_loading = False
         self._plan_status_lbls = {}
+        # 模板有效性：{模板 id: {"name","missing"}}，由 app 层只读校验后回填
+        self._template_problems = {}
+        self._health_dismissed = False
         SectionTitle(parent, "布局模板 + 定时恢复").pack(
             anchor="w", padx=26, pady=(14, 6))
 
@@ -38,6 +41,7 @@ class SnapshotPanel:
         head = tk.Frame(self.inner, bg=UI["card"])
         head.pack(fill="x")
         self._build_restore_head(head)
+        self._build_health_banner()
         self.list_box = tk.Frame(self.inner, bg=UI["card"])
         self.list_box.pack(fill="x", pady=(8, 0))
         self.add_tpl_btn = Button(self.inner, "＋ 新建模板",
@@ -114,6 +118,7 @@ class SnapshotPanel:
             self.tpl_box.set("")
         self._render_templates(templates)
         self._render_schedules(schedules, templates)
+        self._sync_health_banner()
 
     def _render_templates(self, templates):
         if not templates:
@@ -134,10 +139,21 @@ class SnapshotPanel:
                    font_size=8).pack(side="right", padx=(0, 4))
             txt = tk.Frame(row, bg=UI["card"])
             txt.pack(side="left", fill="x", expand=True)
-            Label(txt, t.get("name") or "布局模板", size=9,
-                  bg=UI["card"]).pack(anchor="w")
+            title_row = tk.Frame(txt, bg=UI["card"])
+            title_row.pack(anchor="w")
+            Label(title_row, t.get("name") or "布局模板", size=9,
+                  bg=UI["card"]).pack(side="left")
+            problem = self._template_problems.get(t.get("id"))
+            if problem:
+                bad = Label(title_row,
+                            "缺少 %d 块屏" % len(problem.get("missing") or []),
+                            size=8, color=UI["orange"], bg=UI["card"])
+                bad.pack(side="left", padx=(6, 0))
+                Tooltip(bad, "当前拓扑缺少锚点：%s"
+                        % "、".join(problem.get("missing") or []))
             on = sum(1 for s in t.get("screens", []) if s.get("active"))
-            Label(txt, "%d 块点亮 / %d 块记录" % (on, len(t.get("screens", []))),
+            Label(txt, "%d 块点亮 / %d 块记录"
+                  % (on, len(t.get("screens", []))),
                   size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
 
     def _render_schedules(self, schedules, templates):
@@ -195,6 +211,48 @@ class SnapshotPanel:
             else:
                 lbl.config(text=self._plan_texts.get(
                     sid, "未注册（保存一次或点开关会重建）"))
+
+    def _build_health_banner(self):
+        """模板失效横幅：非模态，有锚点对不上时才 pack 到列表上方。"""
+        self.health_box = tk.Frame(self.inner, bg=UI["card"])
+        self.health_lbl = Label(self.health_box, "", size=8,
+                                color=UI["orange"], bg=UI["card"],
+                                wraplength=205)
+        self.health_lbl.pack(side="left", fill="x", expand=True)
+        self.health_dismiss = Button(self.health_box, "知道了",
+                                     self._dismiss_health, kind="link",
+                                     height=20, width=52, pad_bg=UI["card"],
+                                     font_size=8)
+        self.health_dismiss.pack(side="right")
+
+    # ---------- 模板有效性 ----------
+    def set_template_health(self, problems):
+        """回填模板有效性；None = 查询失败，保持现状（不弹窗）。"""
+        if problems is None:
+            return
+        self._template_problems = {
+            p.get("id"): p for p in problems if p.get("id")}
+        self._health_dismissed = False
+        self.render()
+
+    def _sync_health_banner(self):
+        problems = list(self._template_problems.values())
+        if not problems or self._health_dismissed:
+            self.health_box.pack_forget()
+            return
+        names = "」「".join((p.get("name") or "布局模板")
+                            for p in problems[:2])
+        if len(problems) > 2:
+            head = "「%s」等 %d 个模板" % (names, len(problems))
+        else:
+            head = "「%s」模板" % names
+        self.health_lbl.config(
+            text="%s与当前屏幕不匹配，可能换了接口或显示器未接。" % head)
+        self.health_box.pack(fill="x", pady=(6, 0), before=self.list_box)
+
+    def _dismiss_health(self):
+        self._health_dismissed = True
+        self.health_box.pack_forget()
 
     def set_actions_enabled(self, enabled):
         self._actions_enabled = bool(enabled)

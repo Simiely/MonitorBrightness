@@ -16,6 +16,7 @@ from snapshot_schedule import (
 )
 from snapshots import (
     apply_snapshot_task, capture_snapshot, save_schedule, save_template,
+    template_problems,
 )
 
 
@@ -68,6 +69,7 @@ class _SnapshotActions:
             return
         dlog("snapshot.template.save", name=tpl.get("name"), index=index)
         self.sch_panel.render()
+        self.refresh_template_health()
         # 模板改了，引用它的计划要重新注册（描述/内容都取自模板）
         self._register_snapshot_async()
 
@@ -94,6 +96,7 @@ class _SnapshotActions:
             self.msg.showerror("保存失败", msg)
             return
         self.sch_panel.render()
+        self.refresh_template_health()
         self._register_snapshot_async()
 
     # ---------- 恢复（选模板 + 倒计时） ----------
@@ -394,6 +397,26 @@ class _SnapshotActions:
         # 汇总那句是配置算出来的；每条计划的真实执行状态得问 Windows（后台）
         self.refresh_snapshot_task_status()
 
+    # ---------- 模板有效性（只读） ----------
+    def refresh_template_health(self):
+        """校验模板锚点是否还在当前拓扑；结果回填面板，不弹窗。"""
+        if getattr(self, "_health_busy", False):
+            return
+        self._health_busy = True
+        self.run_bg(lambda: template_problems(self._templates()),
+                    self._finish_template_health)
+
+    def _finish_template_health(self, result):
+        self._health_busy = False
+        if isinstance(result, Exception):
+            _write_event_log("模板有效性检查失败：%s: %s"
+                             % (type(result).__name__, result))
+            return
+        try:
+            self.sch_panel.set_template_health(result)
+        except Exception:
+            pass
+
     def _start_snapshot_auto_checks(self):
         """启动对齐：只补不缺，**绝不注销**（v2.08.1）。
 
@@ -419,6 +442,8 @@ class _SnapshotActions:
         （见 docs/问题记录/catchup-task-register-denied.md），每次开机弹一个
         模态框会直接糊脸；用户要排障时看状态栏和 events.log 就够。
         """
+        # 模板有效性是只读检查，与任务对齐结果无关，先跑（不弹窗）。
+        self.refresh_template_health()
         if isinstance(result, Exception):
             detail = "%s: %s" % (type(result).__name__, result)
             self.status_var.set("计划任务自检失败：%s" % detail)

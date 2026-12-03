@@ -651,6 +651,25 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         self.assertGreaterEqual(card.winfo_reqheight(),
                                 panel.inner.winfo_reqheight() + card._pad * 2)
 
+    def test_template_health_banner_and_row_marker(self):
+        """v2.12.0：模板锚点缺失时，顶部横幅 + 行内标记都要出现。"""
+        panel = self._panel()
+        panel.set_template_health(
+            [{"id": "t1", "name": "双屏", "missing": ["AE30/68C7/2"]}])
+        self.root.update()
+        self.assertIn("不匹配", panel.health_lbl.cget("text"))
+        texts = [str(w.cget("text")) for w in _walk_widgets(panel.list_box)
+                 if w.winfo_class() == "Label"]
+        self.assertTrue(any("缺少 1 块屏" in t for t in texts), texts)
+
+    def test_template_health_banner_dismissible(self):
+        panel = self._panel()
+        panel.set_template_health(
+            [{"id": "t1", "name": "双屏", "missing": ["AE30/68C7/2"]}])
+        self.assertNotEqual(panel.health_box.winfo_manager(), "")
+        panel._dismiss_health()
+        self.assertEqual(panel.health_box.winfo_manager(), "")
+
     def test_enable_switch_lives_in_schedule_area(self):
         """「启用定时恢复」开关属于定时区域，不在模板卡标题行。"""
         panel = self._panel()
