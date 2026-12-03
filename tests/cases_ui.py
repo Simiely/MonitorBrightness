@@ -188,6 +188,47 @@ class UiSmokeTest(unittest.TestCase):
         finally:
             sheet.destroy()
 
+    def test_preset_spinboxes_save_on_typing(self):
+        """三个亮度预设也要打字即保存；只靠 <FocusOut> 会在点 × 时丢值。"""
+        calls = []
+        fake = types.SimpleNamespace(
+            root=self.root, cfg=dict(mb.default_config(),
+                                     presets=[0, 75, 100]),
+            _remember_btn=None,
+            remember_layout=lambda: None,
+            apply_setting=lambda k, v: calls.append((k, v)),
+            apply_autostart=lambda *a, **k: None,
+            apply_off_method=lambda *a, **k: None,
+            apply_presets_from_settings=lambda *a, **k: None,
+            export_diag=lambda: None,
+            open_log_dir=lambda: None,
+        )
+        with unittest.mock.patch.object(ui_sheets_mod, "get_autostart",
+                                        return_value=(False, "")), \
+                unittest.mock.patch.object(mb.SettingsSheet, "show",
+                                           lambda self: None):
+            sheet = mb.SettingsSheet(fake)
+        sheet.deiconify()
+        self.root.update()
+        try:
+            spins = [w for w in _walk_widgets(sheet)
+                     if w.winfo_class() == "TSpinbox"
+                     and str(w.cget("to")) == "100"]
+            self.assertEqual(len(spins), 3)
+            for spin, value in zip(spins, ("10", "20", "30")):
+                spin.delete(0, "end")
+                spin.insert(0, value)
+            spins[-1].focus_force()
+            self.root.update()
+            spins[-1].event_generate("<KeyRelease>", when="now")
+            self.root.update()
+            self.assertEqual(calls, [("presets", [10, 20, 30])])
+            texts = [w.cget("text") for w in _walk_widgets(sheet)
+                     if w.winfo_class() == "Label"]
+            self.assertIn("已保存 ✓", texts)
+        finally:
+            sheet.destroy()
+
     def test_app_controller_reexports(self):
         """R4-2：设置/托盘/诊断控制器迁到 app/ 后，主文件再导出不能断。"""
         self.assertIs(mb._SettingsActions, app_settings_mod._SettingsActions)

@@ -581,17 +581,43 @@ class SettingsSheet(Sheet):
         pbg = pre.cget("bg")
         prow = tk.Frame(pre, bg=pbg)
         prow.pack(fill="x", padx=14, pady=9)
-        lbl = Label(prow, "三个快捷按钮的值", size=9, bg=pbg)
+        lbl = Label(prow, "三个亮度预设按钮的值", size=9, bg=pbg)
         lbl.pack(anchor="w")
         Tooltip(lbl, "主界面亮度卡片下面三个快捷按钮对应的百分比")
         spins = tk.Frame(prow, bg=pbg)
         spins.pack(anchor="w", pady=(6, 0))
         self.preset_spins = []
+        hint = Label(prow, "修改后自动保存", size=8,
+                     color=UI["text3"], bg=pbg)
+        hint.pack(anchor="w", pady=(4, 0))
+
+        def _flash():
+            hint.configure(text="已保存 ✓")
+            hint.after(1200, lambda: hint.winfo_exists()
+                       and hint.configure(text="修改后自动保存"))
+
+        def cb(_e=None):
+            # 三个值都填了才写；清空重打途中不把默认值写进去。
+            texts = [sp.get().strip() for sp in self.preset_spins]
+            if any(not t for t in texts):
+                return
+            app.apply_setting(
+                "presets", [_safe_int(t, 50) for t in texts])
+            _flash()
+
         for v in cfg.get("presets", [0, 75, 100]):
-            sp = ttk.Spinbox(spins, from_=0, to=100, width=5, justify="center")
+            sp = ttk.Spinbox(spins, from_=0, to=100, width=5,
+                             justify="center", command=cb)
             sp.set(v)
             sp.pack(side="left", padx=(0, 8))
-            sp.bind("<FocusOut>", lambda e: app.apply_presets_from_settings())
+            # 点箭头走 command/<<Increment>>；打字走 <KeyRelease>。
+            # 不能只靠 <FocusOut>：点 × 关掉设置窗口时 Toplevel 直接销毁，
+            # FocusOut 不会派发，输入的数字就丢了（用户看到的就是"改不了"）。
+            sp.bind("<<Increment>>", cb)
+            sp.bind("<<Decrement>>", cb)
+            sp.bind("<KeyRelease>", cb)
+            sp.bind("<Return>", cb)
+            sp.bind("<FocusOut>", cb)
             self.preset_spins.append(sp)
 
 
