@@ -42,6 +42,11 @@
   用于区分“锁屏安全桌面”和“远程/非控制台会话”。
 - 新增 `ccd_rc_hint`：rc=31 / 87 / 1168 也给出中文原因，不再是光秃秃的数字。
 
+**仓库整理**
+- 一次性重构脚本 `tools/split_*.py` / `plan_r*.py` 移入 `tools/archive/`；`tools/`
+  只留活跃工具（`check_missing_names.py`、`make_icon.py`、`update-repo-kit.ps1`）。
+- 测试里已失效的 `screen_off_method` / `_hotkeys_on` 残留删除。
+
 **测试**：新增预设即时保存、滑块跟随/选中优先/回退全部、VDD 位置确认、位置超时
 不算错误、rc=5 提示与只提交一次等用例；删除旧恢复路径的测试。全量 342 条通过。
 
