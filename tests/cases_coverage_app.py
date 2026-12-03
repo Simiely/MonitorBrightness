@@ -114,7 +114,7 @@ class BrightnessActionsTest(unittest.TestCase):
     def _fake(self):
         var, seen = _var()
         return types.SimpleNamespace(
-            cfg={"presets": [10, 75, 100], "screen_off_method": "ddc"},
+            cfg={"presets": [10, 75, 100]},
             status_var=var, status_seen=seen, msg=_msg(),
             mon_panel=types.SimpleNamespace(
                 set_all=mock.Mock(), _suspend=False, rebuild=mock.Mock()),

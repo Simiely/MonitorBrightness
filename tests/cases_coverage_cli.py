@@ -41,7 +41,7 @@ class CliDiagLinesTest(TempConfigCase):
     """诊断报告四个拼装函数：喂固定数据，断言逐字片段。"""
 
     def test_header_lines(self):
-        cfg = {"presets": [0, 75, 100], "screen_off_method": "topology",
+        cfg = {"presets": [0, 75, 100],
                "monitors": [1], "monitor_ids": ["DISPLAY1"],
                "monitor_anchors": [], "monitor_positions": {}}
         with mock.patch.object(cli_mod, "load_config", return_value=cfg), \
@@ -71,7 +71,7 @@ class CliDiagLinesTest(TempConfigCase):
         self.assertIn("MODEL-X", joined)
 
     def test_selection_lines(self):
-        cfg = {"screen_off_method": "topology"}
+        cfg = {}
         states = [{"index": 0, "dev": "DISPLAY1", "state": "off", "why": "0xD6=2"}]
         rows = [{"gdi": "DISPLAY1", "friendly": "主屏", "active": True,
                  "vdd": False, "anchor": "a1", "aliases": ["DISPLAY2"]}]

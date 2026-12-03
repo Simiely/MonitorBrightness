@@ -510,7 +510,6 @@ class AppMethodTest(TempConfigCase):
         mb.App.monitor_off(fake, 0)
         self.assertEqual(calls, [])
         fake._row_action_blocker = lambda: ""
-        fake.cfg["screen_off_method"] = "topology"
         with patch_any("selection_anchors", return_value=[]):
             mb.App.monitor_off(fake, 0)
         self.assertEqual(calls, [], "拿不到锚点也不能动")
@@ -521,7 +520,6 @@ class AppMethodTest(TempConfigCase):
         fake = self._fake(
             mon_info=[("DISPLAY1", 2560, 1440, True), ("DISPLAY2", 2560, 1440, False)],
             run_bg=lambda job, done, busy=False: started.append((job, done, busy)))
-        fake.cfg["screen_off_method"] = "topology"
         with patch_any("selection_anchors", return_value=["A2"]):
             mb.App.monitor_off(fake, 1)
         self.assertEqual(len(started), 1)

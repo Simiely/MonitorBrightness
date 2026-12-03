@@ -158,7 +158,7 @@ class TopologyActionTest(_TopoFixture):
         Windows 没有"设置主显示器"的 API，主屏就是 (0,0) 那块。真机验证过
         （scripts/topology_handover_probe.py，SDC_VALIDATE）：这样提交 rc=0。
         """
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
 
         def fake_query(u32=None):
             (paths, modes, pc, mc, rows), _ = self._raw()
@@ -219,7 +219,7 @@ class TopologyActionTest(_TopoFixture):
     def test_on_plans_from_current_topology_then_writes_brightness(self):
         """接回 = 现读当前拓扑 → 现算 mode → 提交 → 回读 → 写亮度。"""
         calls = []
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         with patch_any("_ccd_api", return_value=object()), \
                 patch_any("_ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
@@ -241,7 +241,7 @@ class TopologyActionTest(_TopoFixture):
 
     def test_reconnect_writes_brightness_to_newly_restored_screen(self):
         """回归：断开源接回后才回到 EnumDisplayMonitors，不能拿断开前的旧序号写亮度。"""
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         # 断开期间算出的 indices 只有主屏 [0]；接回后 A2 重新成为 [1]。
         with patch_any("_ccd_api", return_value=object()), \
                 patch_any("_ccd_query_raw",
@@ -273,7 +273,7 @@ class TopologyActionTest(_TopoFixture):
             self.assertEqual(mb.topology_indices_for_anchors(["A2"]), [1])
 
     def test_on_does_not_write_brightness_when_apply_fails(self):
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         with patch_any("_ccd_api", return_value=object()), \
                 patch_any("_ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
@@ -285,7 +285,7 @@ class TopologyActionTest(_TopoFixture):
         bright.assert_not_called()
 
     def test_on_does_not_write_brightness_when_verify_fails(self):
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         with patch_any("_ccd_api", return_value=object()), \
                 patch_any("_ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
@@ -300,7 +300,7 @@ class TopologyActionTest(_TopoFixture):
 
     def test_on_access_denied_stops_retrying_tiers(self):
         """锁屏/非控制台会话 rc=5：换参数不会放行，只提交一次并给可行动提示。"""
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         with patch_any("_ccd_api", return_value=object()), \
                 patch_any("_ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
@@ -455,7 +455,7 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
     def test_on_synthesizes_source_mode_and_grows_mode_array(self):
         """端到端：plan 缺 source mode → 造一条 → 提交时 mc 多 1、下标指向新项。"""
         seen = {}
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
 
         def fake_apply(u32, paths, modes, pc, mc):
             seen["mc"] = mc
@@ -497,7 +497,7 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
                         int(paths[1].targetInfo.modeInfoIdx)))
             return 87 if len(seq) < 2 else 0
 
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         with patch_any("_ccd_api", return_value=object()), \
                 patch_any("_ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
@@ -531,7 +531,7 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
     def test_on_first_tier_success_writes_no_warning(self):
         """回归：旧代码在第一档里无条件写"现算 mode 被拒"，一次成功也说降级过。"""
         logs = []
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         with patch_any("_ccd_api", return_value=object()), \
                 patch_any("_ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
@@ -630,7 +630,7 @@ class TopologyPositionTest(_TopoFixture):
                          (2560, 0))
 
     def test_off_captures_position_before_disconnecting(self):
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         patches = self._base_patches(lambda *a, **k: self._raw_with_pos())
         with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5]:
             ok, errs = mb.topology_off([1], cfg)
@@ -647,7 +647,7 @@ class TopologyPositionTest(_TopoFixture):
         self.assertEqual(mb.load_config().get("monitor_positions"), {})
 
     def test_on_reuses_saved_position_when_synthesizing(self):
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         cfg["monitor_positions"] = {"A2": [-1920, 0, 1920, 1080]}
         seen = {}
 
@@ -677,7 +677,7 @@ class TopologyPositionTest(_TopoFixture):
         self.assertEqual(seen["rect"], (-1920, 0, 1920, 1080))
 
     def test_on_without_saved_position_uses_preferred_and_right_edge(self):
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         seen = {}
 
         def fake_apply(u32, paths, modes, pc, mc):
@@ -708,7 +708,7 @@ class TopologyScheduleTest(_TopoFixture):
     """D3：档位层与拓扑接回的边界——亮度只能由 screen_on_cfg 在接回**之后**写。"""
 
     def test_schedule_off_skips_brightness_in_topology_mode(self):
-        cfg = self._cfg(screen_off_method="topology")
+        cfg = self._cfg()
         with patch_any("active_slot_dict",
                                         return_value={"level": 0, "screen": "off"}), \
                 patch_any("resolve_monitors", return_value=[1]), \
