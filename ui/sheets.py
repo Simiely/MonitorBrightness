@@ -433,8 +433,8 @@ class HelpSheet(Sheet):
                       wraplength=400).pack(anchor="w", pady=1)
 
         block("屏幕亮着 / 已熄灭", [
-            "状态以本程序的记录为准：程序熄灭后，动键鼠会让系统自动唤醒。",
-            "DDC 回读只作参考 —— 面板待机时仍会回报“已开机”，不可信。",
+            "状态以当前 CCD 拓扑为准：有 ACTIVE 输出就是亮着，程序不记历史状态。",
+            "亮度读数来自 DDC；亮灭结论不看 DDC —— 面板待机时仍会回报“已开机”。",
             "物理电源键、Windows 自动熄屏不在追踪范围内。",
         ])
         block("熄灭方式：只用拓扑", [
@@ -445,15 +445,17 @@ class HelpSheet(Sheet):
             "全部物理屏都断开时，主屏交给虚拟显示器（串流形态）。",
             "接回 = 按当前拓扑现算后写亮度；不再做切源/系统广播兜底。",
         ])
-        block("记住布局 / 定时恢复", [
-            "「记住当前布局」记录哪些屏点亮/熄灭、每屏亮度、主屏，以及左右/上下位置关系。",
-            "再建一条「定时恢复」：选一份记住的布局 + 时间 + 星期。",
+        block("布局模板 / 定时恢复", [
+            "「布局模板」记录哪些屏点亮/熄灭、每屏亮度、主屏，以及左右/上下位置关系。",
+            "「定时恢复」= 选一份模板 + 时间 + 星期；到点执行模板。",
             "主屏固定在桌面原点；其它屏选左侧/右侧、上对齐/下对齐。",
-            "启用后写成一个 Windows 计划任务；启动时会自动注销旧版定时任务的残留。",
+            "启用后每条计划写成一个 Windows 计划任务；启动自检只补不删，"
+            "删除计划时才回收对应任务。",
         ])
         block("排查命令", [
             "--probe 打印每台屏的亮灭结论；--diag 打印枚举、能力串、寄存器回读与任务状态。",
-            "--apply-snapshot-schedule 执行快照；--ensure-snapshot-schedule 对齐/清理计划任务。",
+            "--apply-snapshot-schedule 执行指定计划；--ensure-snapshot-schedule "
+            "对齐计划任务（只补不删）。",
         ])
         self.show()
 
@@ -475,11 +477,10 @@ class SettingsSheet(Sheet):
     def _build_window(self, app, cfg):
         win = self.section("窗口")
         self.row(win, "系统托盘图标",
-                 tip="在右下角常驻，右键可熄/亮屏、切换快照任务",
+                 tip="在右下角常驻，右键可熄/亮屏、切换快照任务；"
+                     "关掉则点 × 直接退出程序",
                  builder=lambda p: Switch(p, bool(cfg.get("tray_enabled", True)),
                                           lambda v: app.apply_setting("tray_enabled", v)).pack())
-        self.row(win, "关闭窗口时最小化到托盘",
-                 tip="关掉则点 × 直接退出程序")
 
 
     def _build_startup(self, app):

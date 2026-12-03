@@ -452,8 +452,8 @@ def probe_states(indices=None):
 def _idle_seconds():
     """距最后一次键鼠输入的秒数；取不到返回 None。
 
-    系统级熄灭后，屏幕是被"输入"唤醒的，所以这个数字能解释
-    "记账说熄灭、屏幕却亮着"的情况（人一动鼠标就亮了，记账还没更新）。
+    排查用：面板/系统待机后，用户一动键鼠屏幕就可能自己亮，
+    这个数字能解释"刚看完是灭的、回头又亮了"。
     """
     class LASTINPUTINFO(ctypes.Structure):
         _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]

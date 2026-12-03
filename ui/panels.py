@@ -549,11 +549,10 @@ class StatusCard(Card):
 
     def render(self, verdict):
         state = verdict.get("state", "on")
-        # unknown = DDC 模式：回读不可信，不显示亮灭结论（用户明确要求）
+        # unknown = 拓扑读取失败：不猜亮灭，结论行留空（术语见「说明」）
         self._unknown = state == "unknown"
         on = state == "on"
         if self._unknown:
-            # 单屏待机模式：不显示"亮着/熄灭"结论行（回读不可信，术语也留给说明）
             self._status_row.pack_forget()
         else:
             if self._status_row.winfo_manager() != "pack":

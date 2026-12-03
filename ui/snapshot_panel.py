@@ -28,7 +28,7 @@ class SnapshotPanel:
         self._plan_texts = {}
         self._plan_loading = False
         self._plan_status_lbls = {}
-        SectionTitle(parent, "快照：记住布局 + 定时恢复").pack(
+        SectionTitle(parent, "布局模板 + 定时恢复").pack(
             anchor="w", padx=26, pady=(14, 6))
 
         # ---- 布局模板 ----
@@ -40,6 +40,10 @@ class SnapshotPanel:
         self._build_restore_head(head)
         self.list_box = tk.Frame(self.inner, bg=UI["card"])
         self.list_box.pack(fill="x", pady=(8, 0))
+        self.add_tpl_btn = Button(self.inner, "＋ 新建模板",
+                                  self.app.new_snapshot_template, kind="link",
+                                  height=26, pad_bg=UI["card"])
+        self.add_tpl_btn.pack(anchor="w", pady=(6, 0))
 
         # ---- 定时恢复 ----
         SectionTitle(parent, "定时恢复").pack(anchor="w", padx=26, pady=(14, 6))
@@ -67,15 +71,12 @@ class SnapshotPanel:
         self.render()
 
     def _build_restore_head(self, head):
-        """右上角：模板下拉 + 秒数 + 「恢复」。从右往左 pack：
-        恢复在最右（角上），依次向左是计数、秒、秒数框、模板下拉。
+        """右上角：模板下拉 + 秒数 + 「倒计时恢复」。从右往左 pack：
+        恢复在最右（角上），依次向左是秒、秒数框、模板下拉。
         """
-        self.restore_btn = Button(head, "恢复", self._do_restore,
-                                  kind="primary", height=26, width=52)
+        self.restore_btn = Button(head, "倒计时恢复", self._do_restore,
+                                  kind="primary", height=26, width=80)
         self.restore_btn.pack(side="right")
-        self.count_lbl = Label(head, "", size=8, color=UI["text3"],
-                               bg=UI["card"])
-        self.count_lbl.pack(side="right", padx=(0, 8))
         Label(head, "秒", size=8, color=UI["text3"],
               bg=UI["card"]).pack(side="right")
         self.sec_spin = ttk.Spinbox(head, from_=0, to=60, width=4,
@@ -104,8 +105,6 @@ class SnapshotPanel:
                 w.destroy()
         templates = list(self.app.cfg.get("snapshot_templates") or [])
         schedules = list(self.app.cfg.get("snapshot_schedules") or [])
-        self.count_lbl.config(
-            text="%d 模板 / %d 条定时恢复" % (len(templates), len(schedules)))
         names = [t.get("name") or "布局模板" for t in templates]
         current = self.tpl_box.get()
         self.tpl_box.configure(values=names)
@@ -164,8 +163,9 @@ class SnapshotPanel:
                   size=9, bg=UI["card"]).pack(anchor="w")
             Label(txt, "使用模板：%s" % names.get(s.get("template"), "（已丢失）"),
                   size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w")
+            # 右栏窄（窗口 800px 时约 250px），超过一行要自动换行，别被裁掉
             lbl = Label(txt, self._plan_status_text(s), size=8,
-                        color=UI["text3"], bg=UI["card"], wraplength=380)
+                        color=UI["text3"], bg=UI["card"], wraplength=230)
             lbl.pack(anchor="w")
             self._plan_status_lbls[s.get("id")] = lbl
 
@@ -201,6 +201,7 @@ class SnapshotPanel:
         self.restore_btn.set_enabled(enabled)
         self.tpl_box.configure(state="readonly" if enabled else "disabled")
         self.sec_spin.configure(state="normal" if enabled else "disabled")
+        self.add_tpl_btn.set_enabled(enabled)
         self.add_plan_btn.set_enabled(enabled)
 
     def set_task_status(self, info):

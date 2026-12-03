@@ -15,7 +15,7 @@ from snapshot_schedule import (
     sync_snapshot_tasks, task_status_text,
 )
 from snapshots import (
-    apply_snapshot_task, save_schedule, save_template,
+    apply_snapshot_task, capture_snapshot, save_schedule, save_template,
 )
 
 
@@ -34,6 +34,14 @@ class _SnapshotActions:
         return "布局模板"
 
     # ---------- 模板 ----------
+    def new_snapshot_template(self):
+        """抓取当前布局并打开模板编辑器（保存后才进列表）。"""
+        tpl, err = capture_snapshot(name="布局模板")
+        if err:
+            self.msg.showerror("抓取失败", err)
+            return
+        self._open_template_editor(tpl, None)
+
     def edit_snapshot_template(self, index):
         rows = self._templates()
         if not (0 <= index < len(rows)):
@@ -149,7 +157,8 @@ class _SnapshotActions:
     # ---------- 计划 ----------
     def new_snapshot_schedule(self):
         if not self._templates():
-            self.msg.showwarning("还没有记住的布局", "先点「记住当前布局」，再建定时恢复。")
+            self.msg.showwarning("还没有布局模板",
+                                 "先点「＋ 新建模板」抓一份当前布局，再建定时恢复。")
             return
         tpl = self._templates()[0]
         self._open_schedule_editor({"template": tpl.get("id"),

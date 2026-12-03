@@ -632,7 +632,7 @@ class SnapshotPanelStatusTest(unittest.TestCase):
                                        "time": "21:00", "days": [1, 2]}]}
         app = types.SimpleNamespace(
             body=tk.Frame(self.root), cfg=cfg,
-            new_snapshot_schedule=noop,
+            new_snapshot_schedule=noop, new_snapshot_template=noop,
             toggle_snapshot_tasks=noop, delete_snapshot_template=noop,
             edit_snapshot_template=noop, apply_snapshot_now=noop,
             restore_snapshot_with_countdown=noop,
@@ -681,7 +681,7 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         """恢复 = 标题行下拉选模板 + 秒数 + 单独按钮。"""
         panel = self._panel()
         self.assertTrue(panel.restore_btn._enabled)
-        self.assertEqual(panel.restore_btn._text, "恢复")
+        self.assertEqual(panel.restore_btn._text, "倒计时恢复")
         self.assertEqual(panel.sec_spin.get(), "3")
         self.assertEqual(list(panel.tpl_box.cget("values")), ["双屏"])
 
@@ -689,6 +689,11 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         """「启用定时恢复」开关属于定时区域，不在模板卡标题行。"""
         panel = self._panel()
         self.assertIs(panel.switch.master.master, panel.plan_inner)
+
+    def test_new_template_entry_exists(self):
+        """新建模板入口不能丢：否则模板删空后无法再创建。"""
+        panel = self._panel()
+        self.assertEqual(panel.add_tpl_btn._text, "＋ 新建模板")
 
     def test_each_template_row_has_execute_button(self):
         """模板行保留「执行」，用户不必先去标题行选模板。"""
@@ -822,6 +827,7 @@ class TwoColumnLayoutTest(unittest.TestCase):
             select_all=self._noop, on_monitor_toggle=self._noop,
             screen_off=self._noop, screen_on=self._noop, probe_screens=self._noop,
             new_snapshot_schedule=self._noop,
+            new_snapshot_template=self._noop,
             toggle_snapshot_tasks=self._noop, delete_snapshot_template=self._noop,
             edit_snapshot_template=self._noop, apply_snapshot_now=self._noop,
             restore_snapshot_with_countdown=self._noop,
