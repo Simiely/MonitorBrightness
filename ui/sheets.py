@@ -413,15 +413,8 @@ class SettingsSheet(Sheet):
 
 
     def _build_off(self, app, cfg):
+        # v2.12.1：熄灭方式已固定为拓扑断开，不再放一行静态说明（冗余）。
         off = self.section("熄屏")
-        pbg = off.cget("bg")
-        wrap = tk.Frame(off, bg=pbg)
-        wrap.pack(fill="x", padx=14, pady=(10, 6))
-        mode_lbl = Label(wrap, "熄灭方式：拓扑断开（固定）", size=9, bg=pbg)
-        mode_lbl.pack(anchor="w")
-        Tooltip(mode_lbl, "从 Windows 桌面移除选中的副屏；接回时按当前拓扑现算再写亮度。\n"
-                          "v2.04 起不再提供 DDC 单屏待机与系统级整组熄灭。")
-        tk.Frame(off, bg=UI["sep"], height=1).pack(fill="x", padx=14)
         self._build_off_behavior(off, app, cfg)
 
     def _build_off_behavior(self, off, app, cfg):

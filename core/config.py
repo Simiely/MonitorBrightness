@@ -22,7 +22,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.12.0"     # 模板失效提示：行内标记 + 顶部非模态横幅（锚点是否还在拓扑）
+APP_VERSION = "2.12.1"     # 模板失效提示 + 删除设置页冗余的“熄灭方式：拓扑断开（固定）”静态行
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
