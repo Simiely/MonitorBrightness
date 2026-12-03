@@ -483,6 +483,20 @@ class _LayoutActions:
 
         self.run_bg(job_models, self._apply_models)
 
+    def _slider_level_from_bright(self, bright):
+        """从本次读数里取一个给滑块的值：选中屏优先，其次全部屏。"""
+        if not bright:
+            return None
+        try:
+            selected = self.selected_indices() or []
+        except Exception:
+            selected = []
+        vals = [int(bright[i]) for i in selected if i in bright]
+        if not vals:
+            vals = [int(bright[i]) for i in sorted(bright)
+                    if bright.get(i) is not None]
+        return vals[0] if vals else None
+
     def _render_states(self, result):
         self._probing = False
         self._brighting = False
@@ -492,6 +506,13 @@ class _LayoutActions:
         states, bright = result
         self.bright_values = {int(k): int(v) for k, v in (bright or {}).items()
                               if v is not None}
+        # 读到的亮度同步到滑块：以前只改显示器行的“当前亮度”文字，滑块不动。
+        # 多块选中屏亮度不同时，滑块显示第一块选中屏的值；完整差异仍在提示行。
+        bri = getattr(self, "bri_panel", None)
+        if bri is not None and not getattr(self, "_busy", False):
+            level = self._slider_level_from_bright(self.bright_values)
+            if level is not None:
+                bri.set_level(level)
         # 启动早期可能还没建面板；建了才让它按最新亮灭重画行内按钮
         panel = getattr(self, "mon_panel", None)
         if panel is not None:

@@ -1000,3 +1000,33 @@ class TwoColumnLayoutTest(unittest.TestCase):
         app = self._fake_app(body)
         self.assertIs(MonitorPanel(app).inner.master.master, body)
         self.assertIs(StatusCard(app).master, body)
+
+class BrightnessSliderSyncTest(unittest.TestCase):
+    """P0：读到亮度后滑块要跟着动，不能只改文字。"""
+
+    def test_render_states_moves_slider(self):
+        calls = []
+        fake = types.SimpleNamespace(
+            _probing=True, _brighting=True, _busy=False,
+            bright_values={}, mon_panel=None,
+            bri_panel=types.SimpleNamespace(
+                set_level=lambda v: calls.append(v)),
+            selected_indices=lambda: [0],
+            _slider_level_from_bright=lambda bright: bright.get(0),
+            _last_verdict=None,
+        )
+        app_layout_mod._LayoutActions._render_states(fake, ([], {0: 42}))
+        self.assertEqual(calls, [42])
+        self.assertEqual(fake.bright_values, {0: 42})
+
+    def test_slider_prefers_selected(self):
+        fake = types.SimpleNamespace(selected_indices=lambda: [1, 0])
+        self.assertEqual(
+            app_layout_mod._LayoutActions._slider_level_from_bright(
+                fake, {0: 40, 1: 60}), 60)
+
+    def test_slider_falls_back_to_all(self):
+        fake = types.SimpleNamespace(selected_indices=lambda: [])
+        self.assertEqual(
+            app_layout_mod._LayoutActions._slider_level_from_bright(
+                fake, {1: 30, 0: 20}), 20)
