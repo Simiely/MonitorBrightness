@@ -26,7 +26,7 @@ class SnapshotPanel:
         self._plan_texts = {}
         self._plan_loading = False
         self._plan_status_lbls = {}
-        SectionTitle(parent, "快照：布局模板 + 定时恢复").pack(
+        SectionTitle(parent, "快照：记住布局 + 定时恢复").pack(
             anchor="w", padx=26, pady=(14, 6))
 
         # ---- 布局模板 ----
@@ -43,7 +43,7 @@ class SnapshotPanel:
         self.count_lbl = Label(head, "", size=8, color=UI["text3"],
                                bg=UI["card"])
         self.count_lbl.pack(side="right")
-        self.add_btn = Button(self.inner, "＋ 抓取当前为新模板",
+        self.add_btn = Button(self.inner, "＋ 记住当前布局",
                               self.app.new_snapshot_template, kind="link",
                               height=26, pad_bg=UI["card"])
         self.add_btn.pack(anchor="w", pady=(6, 0))
@@ -86,7 +86,7 @@ class SnapshotPanel:
 
     def _render_templates(self, templates):
         if not templates:
-            Label(self.list_box, "还没有模板；点上面“抓取当前为新模板”。",
+            Label(self.list_box, "还没有记住的布局；点上面「记住当前布局」。",
                   size=8, color=UI["text3"], bg=UI["card"]).pack(anchor="w", pady=4)
             return
         for i, t in enumerate(templates):

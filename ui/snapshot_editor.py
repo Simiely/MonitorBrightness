@@ -49,7 +49,7 @@ class TemplateEditor(Sheet):
 
     def __init__(self, app, template, on_save, modes=None):
         super().__init__(app, "编辑布局模板",
-                         "模板只描述“屏幕应该长什么样”，可以被多个计划复用。",
+                         "记住的布局只描述“屏幕应该长什么样”，可以被多个定时恢复复用。",
                          width=500)
         self.template = dict(template)
         self._on_save = on_save
@@ -76,7 +76,7 @@ class TemplateEditor(Sheet):
             self._build_screen_row(box, s)
 
         if not template.get("screens"):
-            Label(box, "当前模板没有显示器（请重新抓取）。", size=8,
+            Label(box, "这份布局没有显示器（请重新记住）。", size=8,
                   color=UI["text3"], bg=UI["card"]).pack(anchor="w")
 
         self.ok_btn.set_text("保存模板")
@@ -209,7 +209,7 @@ class ScheduleEditor(Sheet):
 
     def _do_save(self):
         if not self._templates:
-            self.app.msg.showerror("没有可用模板", "先抓取一个布局模板，再建定时恢复。")
+            self.app.msg.showerror("没有可用模板", "先记住一个布局，再建定时恢复。")
             return
         t = self.time_field.get_time()
         if not t:

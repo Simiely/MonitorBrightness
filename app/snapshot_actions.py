@@ -168,7 +168,7 @@ class _SnapshotActions:
     # ---------- 计划 ----------
     def new_snapshot_schedule(self):
         if not self._templates():
-            self.msg.showwarning("还没有模板", "先点「抓取当前为新模板」，再建计划。")
+            self.msg.showwarning("还没有记住的布局", "先点「记住当前布局」，再建定时恢复。")
             return
         tpl = self._templates()[0]
         self._open_schedule_editor({"template": tpl.get("id"),
