@@ -86,9 +86,9 @@ pyinstaller --onefile --windowed --name MonitorBrightness monitor_brightness.py
 **调不动 / 提示「未检测到 DDC/CI 显示器」？** ① OSD 里 DDC/CI 是否已开；② 是否 HDMI / DP / DVI
 直连（不走 KVM、USB 转接）；③ 笔记本内置屏不支持。
 
-**计划没执行？** 先看卡片底部的状态行（会写下次触发的日期时间和所用模板）；
+**计划没执行？** 先看每条计划下面的状态行（正常运行 / 上次结果 / 计划中：下次时间）；
 启用后每条计划在任务计划程序里都有一个 `MonitorBrightness_Snapshot_<计划id>`。
-可点模板行的「立即恢复」立即验证（计划行「立即执行」按该计划手动跑一次）；
+模板卡右上角选模板 + 秒数，点「恢复」倒计时执行；模板行「执行」可直接跑一次；
 命令行跑 `--apply-snapshot-schedule <计划id>` 可按 id 手动执行那一条，
 不带 id 则按当前时间匹配；`--diag` 查结果码。
 

@@ -89,17 +89,7 @@ class _SnapshotActions:
         self._register_snapshot_async()
 
     # ---------- 恢复（选模板 + 倒计时） ----------
-    def open_snapshot_restore(self):
-        templates = self._templates()
-        if not templates:
-            self.msg.showwarning("没有布局模板", "配置里还没有可用的布局模板。")
-            return
-        from ui.snapshot_editor import RestoreSheet
-        self._restore_sheet = RestoreSheet(
-            self, templates,
-            lambda idx, sec: self._start_restore_countdown(idx, sec))
-
-    def _start_restore_countdown(self, index, seconds):
+    def restore_snapshot_with_countdown(self, index, seconds):
         self._cancel_restore_countdown()
         if not (0 <= index < len(self._templates())):
             return
@@ -142,54 +132,6 @@ class _SnapshotActions:
         self.status_var.set("正在执行布局「%s」…" % tpl.get("name"))
         self.run_bg(lambda: apply_snapshot_task(tpl, self.cfg),
                     self._finish_apply_snapshot, busy=True)
-
-    def apply_snapshot_schedule_now(self, index):
-        """按某条计划立即执行一次（v2.07.0）。
-
-        走的是和到点执行相同的 `apply_snapshot_task`，所以这里能验证的就是到点会发生什么；
-        不动计划时间、不改配置。执行完顺手刷新该计划的状态行。
-        """
-        rows = self._schedules()
-        if not (0 <= index < len(rows)):
-            return
-        sch = rows[index]
-        tpl = None
-        for t in self._templates():
-            if t.get("id") == sch.get("template"):
-                tpl = t
-                break
-        if tpl is None:
-            self.msg.showerror(
-                "无法执行",
-                "这条计划（%s）引用的布局模板已不存在，请先编辑计划选一个模板。"
-                % sch.get("time"))
-            return
-        self.status_var.set("正在执行计划 %s（布局「%s」）…"
-                            % (sch.get("time"), tpl.get("name")))
-        self.run_bg(lambda: apply_snapshot_task(tpl, self.cfg),
-                    lambda r: self._finish_apply_schedule(r, sch, tpl), busy=True)
-
-    def _finish_apply_schedule(self, result, sch, tpl):
-        if isinstance(result, Exception):
-            detail = "%s: %s" % (type(result).__name__, result)
-            _write_event_log("手动执行计划 %s 失败：%s" % (sch.get("time"), detail))
-            self.msg.showerror("执行失败", detail)
-            self.status_var.set("计划 %s 执行失败" % sch.get("time"))
-            self.refresh_task_status()
-            return
-        _ok, errs = result
-        if errs:
-            detail = "\n".join(str(e[1]) for e in errs)
-            _write_event_log("手动执行计划 %s 部分失败：%d 处"
-                             % (sch.get("time"), len(errs)))
-            self.msg.showwarning("执行部分失败", detail)
-            self.status_var.set("计划 %s 执行完成，但有失败项" % sch.get("time"))
-        else:
-            _write_event_log("手动执行计划 %s 完成（布局「%s」）"
-                             % (sch.get("time"), tpl.get("name")))
-            self.status_var.set("计划 %s 已执行" % sch.get("time"))
-        self.probe_screens()
-        self.refresh_task_status()
 
     def _finish_apply_snapshot(self, result):
         if isinstance(result, Exception):
@@ -305,7 +247,7 @@ class _SnapshotActions:
         # v2.08.2：删了哪些任务必须留痕。以前只记一句"已更新"，事故后翻日志
         # 根本看不出"是谁把 5 条任务删掉的"。
         self._log_pruned(out)
-        self.refresh_task_status()
+        self.refresh_snapshot_task_status()
 
     def _log_pruned(self, out):
         """把脚本回传的 `PRUNED=<任务名>` 写进 events.log；返回被删条数。"""
@@ -316,8 +258,12 @@ class _SnapshotActions:
                          % (len(pruned), "、".join(pruned)))
         return len(pruned)
 
-    def refresh_task_status(self, allow_reconcile=True):
+    def refresh_snapshot_task_status(self, allow_reconcile=True):
         """后台读每条计划的真实状态（谁的 LastRunTime/结果码/下次时间）。
+
+        名字必须和 `_ScheduleActions.refresh_task_status`（每日亮度定时）区分开：
+        App 的 MRO 里 _ScheduleActions 在前，同名方法会把这里整个覆盖掉，
+        快照计划的状态行就永远不刷新（v2.11.0 实测）。
 
         只读查询，2~3 秒，不占界面；`busy=False` 免得每次刷新把按钮全灰一遍。
         查询失败（权限/服务异常）时传 None 给面板，界面显示"读取失败"而不是
@@ -421,7 +367,7 @@ class _SnapshotActions:
         _write_event_log("计划任务已自动对齐：%s" % task_status_text(self.cfg))
         self.status_var.set("计划任务已自动对齐")
         # 再读一次状态给界面看；这次不再触发对账，避免来回循环
-        self.refresh_task_status(allow_reconcile=False)
+        self.refresh_snapshot_task_status(allow_reconcile=False)
 
     def _revert_enabled(self, revert_to):
         """注册失败时把开关恢复到操作前的状态，别让界面撒谎。"""
@@ -437,7 +383,7 @@ class _SnapshotActions:
         except Exception:
             pass
         # 汇总那句是配置算出来的；每条计划的真实执行状态得问 Windows（后台）
-        self.refresh_task_status()
+        self.refresh_snapshot_task_status()
 
     def _start_snapshot_auto_checks(self):
         """启动对齐：只补不缺，**绝不注销**（v2.08.1）。
@@ -481,4 +427,4 @@ class _SnapshotActions:
         # v2.08.2：成功也留一行。事故当天要回答的第一个问题是"启动时到底动了
         # 什么"，没有成功日志就只能靠猜（当时确实查不出来）。
         _write_event_log("启动自检：%s" % text)
-        self.refresh_task_status()
+        self.refresh_snapshot_task_status()

@@ -709,7 +709,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         """关开关是唯一表达"把任务删掉"的动作，它必须把 allow_disable 传下去。"""
         fake = self._fake()
         fake.cfg["enabled"] = True
-        fake.refresh_task_status = lambda: None      # 成功分支会顺手刷状态，别真查
+        fake.refresh_snapshot_task_status = lambda: None   # 成功分支会顺手刷状态，别真查
         with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
                                return_value=(True, "UNREGISTER_OK")) as app:
             snap_actions_mod._SnapshotActions.toggle_snapshot_tasks(fake, False)
@@ -720,7 +720,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         fake = self._fake()
         fake.cfg["enabled"] = True
         fake.msg.askyesno = lambda *a, **k: True
-        fake.refresh_task_status = lambda: None
+        fake.refresh_snapshot_task_status = lambda: None
         with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
                                return_value=(True, "UNREGISTER_OK")) as app:
             snap_actions_mod._SnapshotActions.delete_snapshot_schedule(fake, 0)
@@ -730,7 +730,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
     def test_save_path_never_clears_when_disabled(self):
         """保存模板/计划不是删除意图：未启用时一个任务都不许删。"""
         fake = self._fake()
-        fake.refresh_task_status = lambda: None
+        fake.refresh_snapshot_task_status = lambda: None
         with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
                                return_value=(True, "ok")) as app:
             snap_actions_mod._SnapshotActions._register_snapshot_async(fake)
@@ -983,7 +983,8 @@ class RestoreCountdownTest(unittest.TestCase):
     def test_countdown_then_apply(self):
         calls = []
         fake = self._fake(calls)
-        snap_actions_mod._SnapshotActions._start_restore_countdown(fake, 1, 2)
+        snap_actions_mod._SnapshotActions.restore_snapshot_with_countdown(
+            fake, 1, 2)
         fake._tick_restore_countdown()
         self.assertEqual(calls, [])
         fake._tick_restore_countdown()
@@ -992,5 +993,6 @@ class RestoreCountdownTest(unittest.TestCase):
     def test_zero_seconds_applies_now(self):
         calls = []
         fake = self._fake(calls)
-        snap_actions_mod._SnapshotActions._start_restore_countdown(fake, 0, 0)
+        snap_actions_mod._SnapshotActions.restore_snapshot_with_countdown(
+            fake, 0, 0)
         self.assertEqual(calls, [0])

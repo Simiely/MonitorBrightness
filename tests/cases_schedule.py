@@ -708,23 +708,23 @@ class SnapshotTaskStatusTest(unittest.TestCase):
         self.assertEqual(snap_mod.result_text(0x80070005), "拒绝访问")
 
     def test_describe_status(self):
-        self.assertIn("没有这条任务", snap_mod.describe_status(None))
-        self.assertIn("已被禁用", snap_mod.describe_status(
+        self.assertIn("未注册", snap_mod.describe_status(None))
+        self.assertIn("已禁用", snap_mod.describe_status(
             {"state": "Disabled", "result": 0, "last_run": "", "next_run": ""}))
         self.assertEqual(
             snap_mod.describe_status({"state": "Ready", "result": 267011,
                                       "last_run": "", "next_run": "2026-12-01 21:00"}),
-            "尚未运行 · 下次 12-01 21:00")
+            "正常运行，等待首次执行 · 计划中：12-01 21:00")
         self.assertEqual(
             snap_mod.describe_status({"state": "Ready", "result": 0,
                                       "last_run": "2026-11-30 21:00",
                                       "next_run": "2026-12-01 21:00"}),
-            "上次 11-30 21:00 成功 · 下次 12-01 21:00")
+            "正常运行 · 上次 11-30 21:00 成功 · 计划中：12-01 21:00")
         self.assertEqual(
             snap_mod.describe_status({"state": "Ready", "result": 1,
                                       "last_run": "2026-11-30 21:00",
                                       "next_run": ""}),
-            "上次 11-30 21:00 失败（程序返回 1） · 无后续触发")
+            "上次 11-30 21:00 失败（程序返回 1） · 没有后续计划")
 
     def test_register_script_has_retry_and_daily_selfcheck(self):
         cfg = {"snapshot_templates": [{"id": "t1", "name": "双屏", "screens": []}],
@@ -762,7 +762,7 @@ class SnapshotStatusGlueTest(unittest.TestCase):
                           "next_run": "2026-12-01 21:00"}}, allow_reconcile=False)
         texts = calls[-1]
         self.assertIn("成功", texts["aa"])
-        self.assertIn("没有这条任务", texts["bb"])     # 配置里有、Windows 里没有
+        self.assertIn("未注册", texts["bb"])           # 配置里有、Windows 里没有
         self.assertFalse(fake._task_status_busy)
 
         _SnapshotActions._finish_task_status(fake, None, allow_reconcile=False)
@@ -905,7 +905,7 @@ class SnapshotStartupNoWipeTest(unittest.TestCase):
             _snapshot_checked=False,
             status_var=types.SimpleNamespace(set=lambda t: calls.append(t)),
             sch_panel=types.SimpleNamespace(set_task_status=lambda t: None),
-            refresh_task_status=lambda: calls.append("refresh"),
+            refresh_snapshot_task_status=lambda: calls.append("refresh"),
             _finish_snapshot_autocheck=lambda r: calls.append("done"),
             run_bg=lambda job, done, busy=False: done(job()))
         with unittest.mock.patch.object(

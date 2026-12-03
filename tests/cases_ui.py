@@ -635,9 +635,8 @@ class SnapshotPanelStatusTest(unittest.TestCase):
             new_snapshot_schedule=noop,
             toggle_snapshot_tasks=noop, delete_snapshot_template=noop,
             edit_snapshot_template=noop, apply_snapshot_now=noop,
-            open_snapshot_restore=noop,
-            delete_snapshot_schedule=noop, edit_snapshot_schedule=noop,
-            apply_snapshot_schedule_now=noop)
+            restore_snapshot_with_countdown=noop,
+            delete_snapshot_schedule=noop, edit_snapshot_schedule=noop)
         return SnapshotPanel(app, cfg)
 
     def _status(self, panel):
@@ -663,9 +662,10 @@ class SnapshotPanelStatusTest(unittest.TestCase):
     def test_missing_task_hint(self):
         panel = self._panel()
         panel.set_plan_status({})          # 查到了，但系统里没有这条任务
-        self.assertIn("没有这条任务", self._status(panel))
+        self.assertIn("未注册", self._status(panel))
 
-    def test_each_plan_row_has_execute_button(self):
+    def test_plan_row_has_no_execute_button(self):
+        """定时恢复行只显示运行状态，不提供「立即执行」。"""
         panel = self._panel()
         texts, queue = [], list(panel.plan_box.winfo_children())
         while queue:
@@ -673,15 +673,35 @@ class SnapshotPanelStatusTest(unittest.TestCase):
             if getattr(w, "_text", None):
                 texts.append(w._text)
             queue.extend(w.winfo_children())
-        self.assertIn("立即执行", texts)
+        self.assertNotIn("立即执行", texts)
         self.assertIn("编辑", texts)
         self.assertIn("删除", texts)
 
-    def test_restore_button_in_header(self):
-        """恢复是单独的按钮：标题行「恢复布局」，弹窗里选模板 + 倒计时。"""
+    def test_restore_picker_in_header(self):
+        """恢复 = 标题行下拉选模板 + 秒数 + 单独按钮。"""
         panel = self._panel()
         self.assertTrue(panel.restore_btn._enabled)
-        self.assertEqual(panel.restore_btn._text, "恢复布局")
+        self.assertEqual(panel.restore_btn._text, "恢复")
+        self.assertEqual(panel.sec_spin.get(), "3")
+        self.assertEqual(list(panel.tpl_box.cget("values")), ["双屏"])
+
+    def test_enable_switch_lives_in_schedule_area(self):
+        """「启用定时恢复」开关属于定时区域，不在模板卡标题行。"""
+        panel = self._panel()
+        self.assertIs(panel.switch.master.master, panel.plan_inner)
+
+    def test_each_template_row_has_execute_button(self):
+        """模板行保留「执行」，用户不必先去标题行选模板。"""
+        panel = self._panel()
+        texts, queue = [], list(panel.list_box.winfo_children())
+        while queue:
+            w = queue.pop(0)
+            if getattr(w, "_text", None):
+                texts.append(w._text)
+            queue.extend(w.winfo_children())
+        self.assertIn("执行", texts)
+        self.assertIn("编辑", texts)
+        self.assertIn("删除", texts)
 
 
 class ProgramIconTest(unittest.TestCase):
@@ -804,9 +824,8 @@ class TwoColumnLayoutTest(unittest.TestCase):
             new_snapshot_schedule=self._noop,
             toggle_snapshot_tasks=self._noop, delete_snapshot_template=self._noop,
             edit_snapshot_template=self._noop, apply_snapshot_now=self._noop,
-            open_snapshot_restore=self._noop,
-            delete_snapshot_schedule=self._noop, edit_snapshot_schedule=self._noop,
-            apply_snapshot_schedule_now=self._noop)
+            restore_snapshot_with_countdown=self._noop,
+            delete_snapshot_schedule=self._noop, edit_snapshot_schedule=self._noop)
 
     def test_build_ui_wires_two_columns(self):
         """防回归：_build_ui 必须建两栏并给四个面板传 parent。"""

@@ -5,7 +5,9 @@
 以前一条任务同时绑定"布局 + 时间"，换个时间要重抓一次；现在一个模板可以挂多个时间。
 """
 import tkinter as tk
+from tkinter import ttk
 
+from core.util import _safe_int
 from ui.theme import UI
 from ui.widgets import Button, Card, Label, SectionTitle, Switch
 
@@ -35,18 +37,7 @@ class SnapshotPanel:
         self.inner = card.inner
         head = tk.Frame(self.inner, bg=UI["card"])
         head.pack(fill="x")
-        self.switch = Switch(head, bool(cfg.get("enabled", False)),
-                             self._on_toggle)
-        self.switch.pack(side="left")
-        Label(head, "启用定时恢复", size=9, bg=UI["card"]).pack(
-            side="left", padx=(8, 0))
-        self.count_lbl = Label(head, "", size=8, color=UI["text3"],
-                               bg=UI["card"])
-        self.count_lbl.pack(side="right")
-        self.restore_btn = Button(head, "恢复布局",
-                                  self.app.open_snapshot_restore,
-                                  kind="primary", height=26, width=76)
-        self.restore_btn.pack(side="right", padx=(0, 10))
+        self._build_restore_head(head)
         self.list_box = tk.Frame(self.inner, bg=UI["card"])
         self.list_box.pack(fill="x", pady=(8, 0))
 
@@ -55,10 +46,18 @@ class SnapshotPanel:
         plan = Card(parent)
         plan.pack(fill="x", padx=14)
         self.plan_inner = plan.inner
-        self.add_plan_btn = Button(self.plan_inner, "＋ 新建定时恢复",
+        # 「启用定时恢复」开关属于定时区域，不放模板卡（用户要求）。
+        plan_head = tk.Frame(self.plan_inner, bg=UI["card"])
+        plan_head.pack(fill="x")
+        self.switch = Switch(plan_head, bool(cfg.get("enabled", False)),
+                             self._on_toggle)
+        self.switch.pack(side="left")
+        Label(plan_head, "启用定时恢复", size=9,
+              bg=UI["card"]).pack(side="left", padx=(8, 0))
+        self.add_plan_btn = Button(plan_head, "＋ 新建定时恢复",
                                    self.app.new_snapshot_schedule, kind="link",
                                    height=26, pad_bg=UI["card"])
-        self.add_plan_btn.pack(anchor="w")
+        self.add_plan_btn.pack(side="right")
         self.plan_box = tk.Frame(self.plan_inner, bg=UI["card"])
         self.plan_box.pack(fill="x", pady=(4, 0))
 
@@ -67,11 +66,37 @@ class SnapshotPanel:
         self.status_lbl.pack(fill="x", padx=26, pady=(10, 0))
         self.render()
 
+    def _build_restore_head(self, head):
+        """右上角：模板下拉 + 秒数 + 「恢复」。从右往左 pack：
+        恢复在最右（角上），依次向左是计数、秒、秒数框、模板下拉。
+        """
+        self.restore_btn = Button(head, "恢复", self._do_restore,
+                                  kind="primary", height=26, width=52)
+        self.restore_btn.pack(side="right")
+        self.count_lbl = Label(head, "", size=8, color=UI["text3"],
+                               bg=UI["card"])
+        self.count_lbl.pack(side="right", padx=(0, 8))
+        Label(head, "秒", size=8, color=UI["text3"],
+              bg=UI["card"]).pack(side="right")
+        self.sec_spin = ttk.Spinbox(head, from_=0, to=60, width=4,
+                                    justify="center")
+        self.sec_spin.set(3)
+        self.sec_spin.pack(side="right", padx=(0, 4))
+        self.tpl_box = ttk.Combobox(head, state="readonly", width=16)
+        self.tpl_box.pack(side="right", padx=(0, 6))
+
     def _on_toggle(self, value):
         if not self._actions_enabled:
             self.switch.set(not value)
             return
         self.app.toggle_snapshot_tasks(bool(value))
+
+    def _do_restore(self):
+        idx = self.tpl_box.current()
+        if idx < 0:
+            return
+        sec = _safe_int(self.sec_spin.get(), 3)
+        self.app.restore_snapshot_with_countdown(idx, max(0, min(60, sec)))
 
     def render(self):
         for box in (self.list_box, self.plan_box):
@@ -81,6 +106,13 @@ class SnapshotPanel:
         schedules = list(self.app.cfg.get("snapshot_schedules") or [])
         self.count_lbl.config(
             text="%d 模板 / %d 条定时恢复" % (len(templates), len(schedules)))
+        names = [t.get("name") or "布局模板" for t in templates]
+        current = self.tpl_box.get()
+        self.tpl_box.configure(values=names)
+        if names:
+            self.tpl_box.current(names.index(current) if current in names else 0)
+        else:
+            self.tpl_box.set("")
         self._render_templates(templates)
         self._render_schedules(schedules, templates)
 
@@ -97,6 +129,9 @@ class SnapshotPanel:
                    font_size=8).pack(side="right")
             Button(row, "编辑", lambda i=i: self.app.edit_snapshot_template(i),
                    kind="link", height=20, width=36, pad_bg=UI["card"],
+                   font_size=8).pack(side="right", padx=(0, 4))
+            Button(row, "执行", lambda i=i: self.app.apply_snapshot_now(i),
+                   kind="link", height=20, width=40, pad_bg=UI["card"],
                    font_size=8).pack(side="right", padx=(0, 4))
             txt = tk.Frame(row, bg=UI["card"])
             txt.pack(side="left", fill="x", expand=True)
@@ -121,9 +156,6 @@ class SnapshotPanel:
                    font_size=8).pack(side="right")
             Button(row, "编辑", lambda i=i: self.app.edit_snapshot_schedule(i),
                    kind="link", height=20, width=36, pad_bg=UI["card"],
-                   font_size=8).pack(side="right", padx=(0, 4))
-            Button(row, "立即执行", lambda i=i: self.app.apply_snapshot_schedule_now(i),
-                   kind="link", height=20, width=64, pad_bg=UI["card"],
                    font_size=8).pack(side="right", padx=(0, 4))
             txt = tk.Frame(row, bg=UI["card"])
             txt.pack(side="left", fill="x", expand=True)
@@ -162,11 +194,13 @@ class SnapshotPanel:
                 lbl.config(text="状态读取失败（保存一次或重开程序可重试）")
             else:
                 lbl.config(text=self._plan_texts.get(
-                    sid, "系统里没有这条任务（保存一次会重建）"))
+                    sid, "未注册（保存一次或点开关会重建）"))
 
     def set_actions_enabled(self, enabled):
         self._actions_enabled = bool(enabled)
-        self.add_btn.set_enabled(enabled)
+        self.restore_btn.set_enabled(enabled)
+        self.tpl_box.configure(state="readonly" if enabled else "disabled")
+        self.sec_spin.configure(state="normal" if enabled else "disabled")
         self.add_plan_btn.set_enabled(enabled)
 
     def set_task_status(self, info):

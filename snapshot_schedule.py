@@ -420,18 +420,17 @@ def query_task_status_map():
 
 
 def describe_status(entry):
-    """状态条目 → 一行给用户看的话。entry 为 None = 系统里没有这条任务。"""
+    """状态条目 → 一行给用户看的话：是否正常运行 + 是否有计划在准备运行。"""
     if not entry:
-        return "系统里没有这条任务（保存一次或点开关会重建）"
+        return "未注册（保存一次或点开关会重建）"
+    nxt = entry.get("next_run") or ""
+    tail = (" · 计划中：%s" % _short_dt(nxt)) if nxt else " · 没有后续计划"
     if str(entry.get("state") or "").lower() == "disabled":
-        return "任务已被禁用，到点不会执行"
+        return "已禁用，到点不会执行" + tail
     code = int(entry.get("result") or 0) & 0xFFFFFFFF
     last = entry.get("last_run") or ""
     if not last:
-        head = "尚未运行"
-    elif code == 0:
-        head = "上次 %s 成功" % _short_dt(last)
-    else:
-        head = "上次 %s %s" % (_short_dt(last), result_text(code))
-    nxt = entry.get("next_run") or ""
-    return head + (" · 下次 %s" % _short_dt(nxt) if nxt else " · 无后续触发")
+        return "正常运行，等待首次执行" + tail
+    if code == 0:
+        return "正常运行 · 上次 %s 成功" % _short_dt(last) + tail
+    return "上次 %s %s" % (_short_dt(last), result_text(code)) + tail
