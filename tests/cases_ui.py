@@ -888,3 +888,13 @@ class BrightnessSliderSyncTest(unittest.TestCase):
         self.assertEqual(
             app_layout_mod._LayoutActions._slider_level_from_bright(
                 fake, {1: 30, 0: 20}), 20)
+
+    def test_slider_set_ignores_readback_while_dragging(self):
+        """P-07：拖动中后台读回不许把滑块拽回去，松手后以用户值为准。"""
+        from ui.widgets import Slider
+        fake = types.SimpleNamespace(_dragging=True, _value=30, _draw=lambda: None)
+        Slider.set(fake, 70)
+        self.assertEqual(fake._value, 30)
+        fake._dragging = False
+        Slider.set(fake, 70)
+        self.assertEqual(fake._value, 70)

@@ -312,6 +312,9 @@ class Slider(tk.Canvas):
         return self._value
 
     def set(self, value):
+        # 用户正在拖：后台读回不许抢手柄，松手后以用户值为准。
+        if self._dragging:
+            return
         self._value = max(0, min(100, int(value)))
         self._draw()
 

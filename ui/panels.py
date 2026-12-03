@@ -257,6 +257,9 @@ class BrightnessPanel:
         return clamp_level(self.slider.get())
 
     def set_level(self, level):
+        # 用户正在拖：后台读数不许抢手柄/标签，松手后以用户值为准。
+        if getattr(self.slider, "_dragging", False):
+            return
         level = clamp_level(level)
         try:
             self.slider.set(level)

@@ -97,7 +97,7 @@ def capture_snapshot(name="当前布局"):
             "w": int(w), "h": int(h),
         })
     # 断开但连着的屏也列出来（含虚拟屏）：VDD 的典型形态就是"连着、断开"，
-    # 用户要能在快照里把它点亮并选分辨率。
+    # 用户要能在快照里把它点亮并选分辨率。物理屏记中性亮度 50，虚拟屏没有 DDC 只能记 0。
     for r in rows:
         a = r.get("anchor")
         if not a or not r.get("connected") or r.get("active"):
@@ -118,7 +118,8 @@ def capture_snapshot(name="当前布局"):
                     w, h, hz = modes[-1]
         screens.append({"anchor": a, "dev": dev, "vdd": vdd, "hz": int(hz or 0),
                         "label": r.get("friendly") or r.get("gdi") or a,
-                        "active": False, "level": 0, "primary": False,
+                        "active": False, "level": 0 if vdd else 50,
+                        "primary": False,
                         "side": "right", "align": "top",
                         "w": int(w), "h": int(h)})
     return {"name": name, "screens": screens}, None

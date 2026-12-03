@@ -61,6 +61,7 @@ from tests.cases_ui import (  # noqa: F401
     TooltipTest,
     AppMethodTest,
     ApplyCallbackTest,
+    BrightnessSliderSyncTest,
     SingleInstanceStateTest,
     ProgramIconTest,
     TwoColumnLayoutTest,

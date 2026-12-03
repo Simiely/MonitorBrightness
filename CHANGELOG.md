@@ -45,9 +45,14 @@
 **场景走查修复（v2.11.0）**
 - 快照执行时多余屏映射不到下标，不再把空列表传给 `topology_off`（空 = 全部屏），
   改为记 `snapshot.extra.unmapped` 并跳过断开；新增回归测试。
+- 模板抓取时熄灭的物理屏亮度记 50（原来记 0，勾选恢复会写 0 黑屏）；虚拟屏仍记 0。
+- 删除最后一条计划后允许回收本安装的 Windows 任务，不再留到每日对账。
+- 拖动滑块时后台读回不再抢手柄/标签，松手后以用户值为准。
 - 删除死代码 `apply_presets_from_settings`（P0 后无调用者）与
   `_restore_after` / `_restore_deadline`（旧恢复双屏残留）。
 - 修正 `topology_plan_on` 的 `allow_vdd` 过时注释；README FAQ 去掉“自动复亮”。
+- 测试收集修复：`BrightnessSliderSyncTest` 补挂到 `test_core.py`，P0 的 3 条滑块
+  用例从“写了没跑”变为实际执行。
 - 走查文档：`docs/walkthrough/capabilities.md`（v2.11.0）、`scenarios-v2.11.md`、
   `report-v2.11.md`。
 
@@ -64,7 +69,7 @@
 
 **测试**：新增预设即时保存、滑块跟随/选中优先/回退全部、VDD 位置确认、位置超时
 不算错误、rc=5 提示与只提交一次等用例；删除旧恢复路径与自动点亮的测试。
-全量 339 条通过。
+全量 345 条通过。
 
 ### 2026-12-01 · v2.10.0：恢复双屏倒计时可以改了，默认 3 秒
 

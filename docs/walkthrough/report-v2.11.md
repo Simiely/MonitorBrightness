@@ -16,8 +16,8 @@
 
 ## 问题清单
 
-> 处置结果：P-01 / P-02 / P-03 / P-06 / P-08 已修复并回归（339 tests OK）；
-> P-04 / P-05 / P-07 待用户决定（涉及默认值或交互取舍）。
+> 处置结果：8 项已全部修复并回归（345 tests OK）；另发现并修复 1 个测试收集缺陷
+> （P-09）。修复后全量测试从 339 增至 345。
 
 | ID | 级别 | 问题 | 证据 | 建议 | 风险分 |
 |---|---|---|---|---|---|
@@ -29,6 +29,7 @@
 | P-06 | ⚪ 文档 | `topology_plan_on` docstring 称 `allow_vdd=True` 产品路径永不传，实际快照执行与 GUI 启用都传 | `hw/topology.py` docstring vs `snapshots.py` / `service.py` | 更新注释 | 1 |
 | P-07 | 🟡 低 | 用户拖动滑块时，后台读数返回会 `Slider.set` 覆盖正在拖的值（`set` 不检查 `_dragging`） | `ui/widgets.py:Slider.set`；`app/layout.py:_render_states` | `set` 在 `_dragging` 时跳过，松手后以用户值为准 | 2×2=4 |
 | P-08 | ⚪ 文档 | README FAQ 仍写“自动复亮”，功能已删除 | `README.md` FAQ 第 106 行附近 | 改为“快照模板 + 计划” | 1 |
+| P-09 | 🟡 流程 | `BrightnessSliderSyncTest` 未挂到 `tests/test_core.py`，P0 新增的 3 条滑块测试从未运行 | `tests/test_core.py` 导入列表缺该类 | 补导入；全量 339→345（新增 P-04/P-05/P-07 用例） | 2 |
 
 ## 走查通过项（抽样）
 

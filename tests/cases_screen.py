@@ -676,6 +676,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         fake.flags = []
         fake.sch_panel = types.SimpleNamespace(
             set_task_status=lambda t: None,
+            render=lambda: None,
             set_enabled_flag=lambda v: fake.flags.append(v))
         fake.run_bg = lambda job, done, busy=False: done(job())
         return fake
@@ -713,6 +714,18 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
                                return_value=(True, "UNREGISTER_OK")) as app:
             snap_actions_mod._SnapshotActions.toggle_snapshot_tasks(fake, False)
         self.assertTrue(app.call_args.kwargs.get("allow_disable"))
+
+    def test_delete_last_schedule_allows_task_cleanup(self):
+        """P-05：删掉最后一条计划后允许回收本安装任务，别在 Windows 里留孤儿。"""
+        fake = self._fake()
+        fake.cfg["enabled"] = True
+        fake.msg.askyesno = lambda *a, **k: True
+        fake.refresh_task_status = lambda: None
+        with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
+                               return_value=(True, "UNREGISTER_OK")) as app:
+            snap_actions_mod._SnapshotActions.delete_snapshot_schedule(fake, 0)
+        self.assertTrue(app.call_args.kwargs.get("allow_disable"))
+        self.assertEqual(fake.cfg["snapshot_schedules"], [])
 
     def test_save_path_never_clears_when_disabled(self):
         """保存模板/计划不是删除意图：未启用时一个任务都不许删。"""
@@ -758,6 +771,31 @@ class SnapshotVirtualScreenTest(TempConfigCase):
         self.assertEqual(v["level"], 0, "虚拟屏没有 DDC 亮度，不该给 50 或 0 的假值")
         self.assertEqual((v["w"], v["h"], v["hz"]), (3840, 2160, 60))
         self.assertEqual(by_anchor["P"]["level"], 70)
+
+    def test_capture_inactive_physical_gets_neutral_level(self):
+        """P-04：熄灭的物理屏记 50；勾选它恢复时不会写 0（黑屏）。"""
+        rows = [dict(r) for r in self.ROWS]
+        rows.append({"anchor": "P2", "active": False, "connected": True,
+                     "vdd": False, "friendly": "Second",
+                     "gdi": "\\\\.\\DISPLAY2", "primary": False})
+        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "_ccd_query_raw",
+                                  return_value=([], [], 0, 0, rows)), \
+                mock.patch.object(snapshots, "_ccd_layout_by_anchor",
+                                  return_value={"P": (0, 0, 2560, 1440)}), \
+                mock.patch.object(snapshots, "topology_index_map",
+                                  return_value={"P": 0}), \
+                mock.patch.object(snapshots, "get_brightness_many",
+                                  return_value=({0: 70}, [])), \
+                mock.patch.object(snapshots.display_mode, "current_mode",
+                                  return_value=None), \
+                mock.patch.object(snapshots.display_mode, "list_modes",
+                                  return_value=[(1920, 1080, 60)]):
+            task, err = snapshots.capture_snapshot()
+        self.assertIsNone(err)
+        by_anchor = {s["anchor"]: s for s in task["screens"]}
+        self.assertEqual(by_anchor["P2"]["level"], 50)
+        self.assertFalse(by_anchor["P2"]["active"])
 
     def test_apply_skips_vdd_brightness_and_writes_mode(self):
         task = {"name": "t", "time": "22:00", "days": [], "screens": [

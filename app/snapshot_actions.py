@@ -213,7 +213,9 @@ class _SnapshotActions:
             self.msg.showerror("保存失败", msg)
             return
         self.sch_panel.render()
-        self._register_snapshot_async()
+        # 删掉最后一条计划时允许走“清空本安装任务”，避免 Windows 里留孤儿任务。
+        # 还有剩余计划时 apply_snapshot_tasks 会正常重注册，不会误删。
+        self._register_snapshot_async(allow_disable=True)
 
     # ---------- 开关 / 注册 / 自检 ----------
     def toggle_snapshot_tasks(self, on):
