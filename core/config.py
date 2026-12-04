@@ -22,7 +22,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.12.1"     # 模板失效提示 + 删除设置页冗余的“熄灭方式：拓扑断开（固定）”静态行
+APP_VERSION = "2.15.0"     # 模板编辑：分辨率/刷新率分开选，显示当前模式，弹层加宽
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
@@ -291,7 +291,7 @@ def _coerce_snapshot_screen(s):
     except Exception:
         lv = 50
     try:
-        hz = max(0, min(240, int(float(s.get("hz") or 0))))
+        hz = max(0, min(1000, int(float(s.get("hz") or 0))))
     except Exception:
         hz = 0
     side = str(s.get("side") or "right").lower()

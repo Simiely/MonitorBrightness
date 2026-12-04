@@ -23,6 +23,7 @@ last_reviewed: 2026-12-01
 - [--windowed 下回调异常完全静默，用户只看到点了没反应](windowed-callback-silent.md)
 - [--windowed 打包后 stdout/stderr 可能是 None](windowed-stdout-none.md)
 - [非法参数不能猜，猜出来的合法值会放大成破坏性动作](never-guess-invalid-args.md)
+- [刷新率只能先枚举再写，且只写 DM_DISPLAYFREQUENCY](refresh-rate-enum-before-write.md)
 - [重建计划任务会重置用户可见状态，应优先原地更新](update-task-in-place.md)
 - [tkinter 控件的 _w 是控件路径，覆盖它会破坏子控件命名](tk-widget-w-attribute.md)
 - [Toplevel 弹层必须被实例持有引用，否则建完即被回收](toplevel-must-be-referenced.md)

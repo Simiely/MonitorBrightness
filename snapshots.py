@@ -107,6 +107,11 @@ def capture_snapshot(name="当前布局"):
                 modes = display_mode.list_modes(dev)
                 if modes:
                     w, h, hz = modes[-1]
+        elif dev:
+            # 物理屏只记当前刷新率（分辨率由布局给出，执行时也不改写）
+            cur = display_mode.current_mode(dev)
+            if cur:
+                hz = cur[2]
         lvl = None if vdd else bright.get(a)
         screens.append({
             "anchor": a, "label": next(
@@ -219,30 +224,53 @@ def _apply_positions(positions):
 
 
 def _apply_modes(screens):
-    """把快照里选的分辨率/刷新率写到虚拟屏上；物理屏不动（保持用户原设置）。
+    """把快照里的显示模式写回显示器。
 
+    - 虚拟屏：分辨率 + 刷新率一起写（保持原有行为）；
+    - 物理屏：模板选了模式（hz>0）就写分辨率+刷新率；hz=0（「不变」）跳过。
+      只有 hz 没有宽高的旧数据退回 set_refresh，仍然只改刷新率。
     先比对当前模式，一致就跳过——避免每次执行都触发一次无意义的模式切换闪屏。
     """
     errs = []
     rows = ccd_probe_topology()
     by_anchor = {r.get("anchor"): r for r in rows}
     for s in screens:
+        dev = (by_anchor.get(s["anchor"]) or {}).get("gdi") or s.get("dev") or ""
+        hz = int(s.get("hz") or 0)
+        cur = display_mode.current_mode(dev) if dev else None
+        label = s.get("label") or s["anchor"]
         if not s.get("vdd"):
+            if hz <= 0:
+                continue
+            w, h = int(s.get("w") or 0), int(s.get("h") or 0)
+            if w > 0 and h > 0:
+                if cur and cur[0] == w and cur[1] == h and cur[2] == hz:
+                    continue
+                ok, err = display_mode.set_mode(dev, w, h, hz)
+                if ok:
+                    dlog("snapshot.mode", anchor=s["anchor"], w=w, h=h, hz=hz)
+                else:
+                    errs.append((-1, "%s 模式未写入：%s" % (label, err)))
+                continue
+            # 兼容只记录刷新率的旧数据
+            ok, msg, actual = display_mode.set_refresh(dev, hz)
+            if ok:
+                dlog("snapshot.refresh", anchor=s["anchor"], hz=hz, actual=actual)
+                if msg:
+                    errs.append((-1, "%s：%s" % (label, msg)))
+            else:
+                errs.append((-1, "%s 刷新率未写入：%s" % (label, msg)))
             continue
         w, h = int(s.get("w") or 0), int(s.get("h") or 0)
         if w <= 0 or h <= 0:
             continue
-        dev = (by_anchor.get(s["anchor"]) or {}).get("gdi") or s.get("dev") or ""
-        hz = int(s.get("hz") or 0)
-        cur = display_mode.current_mode(dev)
         if cur and cur[0] == w and cur[1] == h and (not hz or cur[2] == hz):
             continue
         ok, err = display_mode.set_mode(dev, w, h, hz)
         if ok:
             dlog("snapshot.mode", anchor=s["anchor"], w=w, h=h, hz=hz)
         else:
-            errs.append((-1, "%s 分辨率未写入：%s"
-                         % (s.get("label") or s["anchor"], err)))
+            errs.append((-1, "%s 分辨率未写入：%s" % (label, err)))
     return errs
 
 

@@ -10,6 +10,7 @@ from core.logging import _diag_file, _write_event_log, diag_enabled, dlog
 from core.paths import APP_DIR, CONFIG_FILE, LOG_DIR
 from core.util import _err, _out
 from domain.slots import _minutes, _slot_minutes, active_slot
+import hw.display_mode as display_mode
 from hw.ccd import ccd_probe_topology, screen_verdict, topology_state_for
 from hw.ddc import (
     NO_MONITOR_MSG, VCP_BRIGHTNESS, VCP_INPUT_SOURCE, VCP_POWER_MODE,
@@ -85,6 +86,52 @@ def cli_set(spec, value):
     except Exception as e:
         _err(e)
         sys.exit(1)
+
+def parse_hz_arg(text):
+    """严格解析命令行里的刷新率：1-1000 的整数，非法返回 None。
+
+    和亮度一样不能就近取整：把 144 写成 143 就切到别的档位，
+    屏幕会闪一下再回来，任务计划里更是完全看不出来。
+    """
+    try:
+        v = int(str(text).strip())
+    except Exception:
+        return None
+    return v if 1 <= v <= 1000 else None
+
+def cli_set_refresh(spec, value):
+    """只改刷新率：不写分辨率，必须命中枚举出的档位。"""
+    hz = parse_hz_arg(value)
+    if hz is None:
+        _err("刷新率必须是 1-1000 的整数，收到：%r（可选档位见 --diag）" % (value,))
+        sys.exit(2)
+    indices = parse_index_arg(spec)
+    if indices is None:
+        _err("显示器序号不合法，应为 all 或 0,1 这样的写法，收到：%r" % (spec,))
+        sys.exit(2)
+    targets = enumerate_targets()
+    if not targets:
+        _err(NO_MONITOR_MSG)
+        sys.exit(1)
+    try:
+        picked = [t for t in targets if not indices or t["index"] in indices]
+        if not picked:
+            _err("没有匹配的显示器序号：%r" % (spec,))
+            sys.exit(2)
+        fails = 0
+        for t in picked:
+            ok, msg, actual = display_mode.set_refresh(t["dev"], hz)
+            if not ok:
+                fails += 1
+                _err("显示器 %d: %s" % (t["index"], msg))
+                continue
+            _out("显示器 %d：已切换到 %d Hz（系统实际 %d Hz）"
+                 % (t["index"], hz, actual or hz))
+            if msg:
+                _out("  %s" % msg)
+        sys.exit(0 if not fails else 1)
+    finally:
+        release_targets(targets)
 
 def cli_apply_schedule():
     # 走查 P-02 补充：注销任务失败时任务可能残留，但配置已 enabled=False。
@@ -177,6 +224,9 @@ def cli_list():
     try:
         for t in targets:
             line = monitor_label(t["index"], (t["dev"], t["w"], t["h"], t["primary"]))
+            cur = display_mode.current_mode(t["dev"])
+            if cur and cur[2]:
+                line += " @%dHz" % cur[2]
             src = _read_vcp(t["handle"], VCP_INPUT_SOURCE)
             if src:
                 line += " · %s" % INPUT_LABEL.get(src[0], "输入源 %d" % src[0])
@@ -243,6 +293,16 @@ def _diag_target_lines(targets):
         lines.append("      型号=%r · 支持输入源=%s · 支持电源值 0xD6=%s"
              % (_caps_model(caps), _caps_inputs(caps) or "读不到",
                 _caps_power(caps) or "读不到"))
+        cur = display_mode.current_mode(t["dev"])
+        rates = display_mode.list_refresh_rates(t["dev"])
+        cur_text = "读不到"
+        if cur:
+            cur_text = display_mode.mode_label(*cur)
+            if cur[2]:
+                cur_text += "Hz"
+        lines.append("      当前模式=%s · 当前分辨率可选刷新率=%s"
+             % (cur_text,
+                "/".join(str(r) for r in rates) if rates else "读不到"))
 
     return lines
 

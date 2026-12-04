@@ -117,8 +117,10 @@ class MonitorPanel:
         Label(txt, name, size=9, bg=UI["card"]).pack(anchor="w")
         sub = ""
         if info:
-            sub = "%d × %d · %s · %s" % (
-                info[1], info[2], "主显示器" if info[3] else "副显示器",
+            hz = (getattr(self.app, "mon_hz", {}) or {}).get(info[0])
+            sub = "%d × %d%s · %s · %s" % (
+                info[1], info[2], " @%dHz" % hz if hz else "",
+                "主显示器" if info[3] else "副显示器",
                 _short_display(info[0]))
         Label(txt, sub, size=8, color=UI["text3"], bg=UI["card"],
               justify="left", wraplength=320).pack(anchor="w")

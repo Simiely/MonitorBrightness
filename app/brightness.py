@@ -6,6 +6,7 @@ self.xxx 仍指向最终的 App 实例；跨 Mixin 回调由 App 多继承解析
 from domain.decisions import _short_dev
 from domain.timeutil import clamp_level
 from hw.ccd import ccd_probe_topology
+from hw.display_mode import current_mode
 from hw.ddc import (
     enumerate_targets, get_brightness_many, probe_states, release_targets,
     set_brightness_many,
@@ -39,6 +40,12 @@ class _BrightnessActions:
         finally:
             release_targets(targets)
         self.mon_info = [(t["dev"], t["w"], t["h"], t["primary"]) for t in self.monitors]
+        # 主列表副标题里带上当前刷新率（读不到就不写，不猜）
+        self.mon_hz = {}
+        for t in self.monitors:
+            cur = current_mode(t["dev"])
+            if cur and cur[2]:
+                self.mon_hz[t["dev"]] = cur[2]
         self.bright_values = {}
         # CCD 探测（QDC_ALL_PATHS，实测 0.1ms）：
         #   1) 填 `_ccd_names` —— DDC 读型号要 6.2 秒，期间先用真实友好名显示；

@@ -4,6 +4,7 @@
 import unittest
 from unittest import mock
 
+import app.cli_entry as app_cli_entry_mod
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import TempConfigCase, cli_mod
 
@@ -36,6 +37,12 @@ class CliParserTest(unittest.TestCase):
         self.assertEqual(cli_mod.parse_screen_action("on"), "on")
         self.assertIsNone(cli_mod.parse_screen_action("toggle"))
 
+    def test_parse_hz_arg(self):
+        self.assertEqual(cli_mod.parse_hz_arg(" 144 "), 144)
+        self.assertEqual(cli_mod.parse_hz_arg(60), 60)
+        for bad in ("abc", "", "0", "-1", "1001", "144.5", None):
+            self.assertIsNone(cli_mod.parse_hz_arg(bad), bad)
+
 
 class CliDiagLinesTest(TempConfigCase):
     """诊断报告四个拼装函数：喂固定数据，断言逐字片段。"""
@@ -62,13 +69,19 @@ class CliDiagLinesTest(TempConfigCase):
              mock.patch.object(cli_mod, "_capabilities", return_value=b"caps"), \
              mock.patch.object(cli_mod, "_caps_model", return_value="MODEL-X"), \
              mock.patch.object(cli_mod, "_caps_inputs", return_value=[1]), \
-             mock.patch.object(cli_mod, "_caps_power", return_value=[2]):
+             mock.patch.object(cli_mod, "_caps_power", return_value=[2]), \
+             mock.patch.object(cli_mod.display_mode, "current_mode",
+                               return_value=(1920, 1080, 120)), \
+             mock.patch.object(cli_mod.display_mode, "list_refresh_rates",
+                               return_value=[60, 120]):
             lines = cli_mod._diag_target_lines(targets)
         joined = "\n".join(lines)
         self.assertIn("共 1 个输出", joined)
         self.assertIn("主屏", joined)
         self.assertIn("电源 0xD6=2", joined)
         self.assertIn("MODEL-X", joined)
+        self.assertIn("当前模式=1920×1080 @120Hz", joined)
+        self.assertIn("可选刷新率=60/120", joined)
 
     def test_selection_lines(self):
         cfg = {}
@@ -170,6 +183,82 @@ class CliExitCodeTest(TempConfigCase):
                 cli_mod.cli_selftest()
         self.assertEqual(done.exception.code, 0)
         self.assertEqual(out.call_count, 11)   # 配置 + 当前档 + 9 个固定时刻
+
+
+class CliRefreshTest(TempConfigCase):
+    """v2.13.0：--set-refresh 只改刷新率；非法参数退出码 2，部分失败 1。"""
+
+    TARGETS = [{"index": 0, "dev": "DISPLAY1"},
+               {"index": 1, "dev": "DISPLAY2"}]
+
+    def _run(self, args, targets=None, refresh=None):
+        with mock.patch.object(cli_mod, "enumerate_targets",
+                               return_value=(self.TARGETS if targets is None
+                                             else targets)), \
+             mock.patch.object(cli_mod, "release_targets") as release, \
+             mock.patch.object(cli_mod.display_mode, "set_refresh",
+                               side_effect=refresh or (lambda dev, hz: (True, "", hz))), \
+             mock.patch.object(cli_mod, "_out"), \
+             mock.patch.object(cli_mod, "_err"), \
+             mock.patch.object(cli_mod.sys, "exit", side_effect=_exit):
+            with self.assertRaises(SystemExit) as done:
+                cli_mod.cli_set_refresh(*args)
+        return done.exception.code, release
+
+    def test_invalid_hz_and_index_exit_2(self):
+        code, release = self._run(("all", "abc"))
+        self.assertEqual(code, 2)
+        release.assert_not_called()
+        code, _ = self._run(("0,x", "144"))
+        self.assertEqual(code, 2)
+
+    def test_all_success_exit_0(self):
+        code, release = self._run(("all", "144"))
+        self.assertEqual(code, 0)
+        release.assert_called_once()
+
+    def test_partial_failure_exit_1(self):
+        results = [(True, "", 144), (False, "拒绝", 0)]
+        code, _ = self._run(("all", "144"), refresh=results)
+        self.assertEqual(code, 1)
+
+    def test_unknown_index_exit_2(self):
+        code, _ = self._run(("5", "144"))
+        self.assertEqual(code, 2)
+
+    def test_no_monitor_exit_1(self):
+        code, _ = self._run(("all", "144"), targets=[])
+        self.assertEqual(code, 1)
+
+    def test_cli_list_appends_refresh_rate(self):
+        targets = [{"index": 0, "dev": "DISPLAY1", "w": 2560, "h": 1440,
+                    "primary": True, "handle": 7}]
+        with mock.patch.object(cli_mod, "enumerate_targets",
+                               return_value=targets), \
+             mock.patch.object(cli_mod, "release_targets"), \
+             mock.patch.object(cli_mod, "_read_vcp", return_value=None), \
+             mock.patch.object(cli_mod.display_mode, "current_mode",
+                               return_value=(2560, 1440, 120)), \
+             mock.patch.object(cli_mod, "_out") as out, \
+             mock.patch.object(cli_mod.sys, "exit", side_effect=_exit):
+            with self.assertRaises(SystemExit) as done:
+                cli_mod.cli_list()
+        self.assertEqual(done.exception.code, 0)
+        self.assertIn("@120Hz", out.call_args[0][0])
+
+    def test_cli_entry_dispatches_set_refresh(self):
+        with mock.patch.object(app_cli_entry_mod, "cli_set_refresh") as fn:
+            self.assertTrue(app_cli_entry_mod._run_cli(
+                ["--set-refresh", "0", "144"]))
+        fn.assert_called_once_with("0", "144")
+
+    def test_cli_entry_missing_args_exit_2(self):
+        with mock.patch.object(app_cli_entry_mod, "_out"), \
+             mock.patch.object(app_cli_entry_mod.sys, "exit",
+                               side_effect=_exit):
+            with self.assertRaises(SystemExit) as done:
+                app_cli_entry_mod._run_cli(["--set-refresh"])
+        self.assertEqual(done.exception.code, 2)
 
 
 class SnapshotCliExitCodeTest(TempConfigCase):

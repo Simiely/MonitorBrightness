@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """R6 批次 E：hw/ddc 纯解析与 app/base 纯函数补强（不碰硬件、不建 Tk）。"""
 
+import ctypes
 import os
 import shutil
 import tempfile
@@ -10,6 +11,7 @@ from unittest import mock
 
 import app.base as base_mod
 import hw.ddc as ddc_mod
+import hw.display_mode as dm_mod
 
 
 class DdcParsingTest(unittest.TestCase):
@@ -63,6 +65,129 @@ class DdcParsingTest(unittest.TestCase):
         self.assertEqual(len(states), 1)
         self.assertEqual(states[0]["state"], "on")
         self.assertEqual(states[0]["brightness"], 80)
+
+
+class _FakeDisplay:
+    """模拟 EnumDisplaySettings / ChangeDisplaySettingsEx（不碰真机）。"""
+
+    def __init__(self, modes, current):
+        self.modes = list(modes)
+        self.current = tuple(current)
+        self.writes = []
+        self.rcs = [0]              # 依次弹出；只剩一个时一直复用
+
+    def enum(self, dev, idx, ptr):
+        dm = ptr._obj
+        if idx == dm_mod.ENUM_CURRENT_SETTINGS:
+            w, h, hz = self.current
+        elif idx < len(self.modes):
+            w, h, hz = self.modes[idx]
+        else:
+            return 0
+        dm.dmPelsWidth, dm.dmPelsHeight = int(w), int(h)
+        dm.dmDisplayFrequency = int(hz)
+        dm.dmSize = ctypes.sizeof(dm_mod._DEVMODE)
+        return 1
+
+    def cds(self, dev, ptr, hwnd, flags, extra):
+        dm = ptr._obj
+        self.writes.append({
+            "dev": dev, "w": dm.dmPelsWidth, "h": dm.dmPelsHeight,
+            "hz": dm.dmDisplayFrequency, "fields": dm.dmFields, "flags": flags,
+        })
+        rc = self.rcs.pop(0) if len(self.rcs) > 1 else self.rcs[0]
+        if rc == 0:
+            self.current = (dm.dmPelsWidth or self.current[0],
+                            dm.dmPelsHeight or self.current[1],
+                            dm.dmDisplayFrequency)
+        return rc
+
+
+class DisplayModeTest(unittest.TestCase):
+    """v2.13.0：刷新率枚举 / 只写 DM_DISPLAYFREQUENCY / 写后回读。"""
+
+    MODES = [(2560, 1440, 59), (2560, 1440, 60), (2560, 1440, 120),
+             (2560, 1440, 144), (2560, 1440, 144), (1920, 1080, 60)]
+
+    def _run(self, fake, fn):
+        with mock.patch.object(dm_mod, "_enum", side_effect=fake.enum), \
+             mock.patch.object(dm_mod, "_cds", side_effect=fake.cds):
+            return fn()
+
+    def test_dev_name_prefix_is_idempotent(self):
+        self.assertEqual(dm_mod._dev_name("DISPLAY1"), "\\\\.\\DISPLAY1")
+        self.assertEqual(dm_mod._dev_name("\\\\.\\DISPLAY1"), "\\\\.\\DISPLAY1")
+        self.assertEqual(dm_mod._dev_name(""), "")
+
+    def test_list_refresh_rates_filters_and_dedupes(self):
+        fake = _FakeDisplay(self.MODES, (2560, 1440, 120))
+        with mock.patch.object(dm_mod, "_enum", side_effect=fake.enum):
+            self.assertEqual(dm_mod.list_refresh_rates("DISPLAY1"),
+                             [59, 60, 120, 144])
+            self.assertEqual(dm_mod.list_refresh_rates("DISPLAY1", 1920, 1080),
+                             [60])
+            self.assertEqual(dm_mod.list_refresh_rates(""), [])
+            self.assertEqual(dm_mod.list_refresh_rates("DISPLAY1", 800, 600), [])
+
+    def test_set_refresh_only_writes_frequency(self):
+        fake = _FakeDisplay(self.MODES, (2560, 1440, 120))
+        ok, msg, actual = self._run(
+            fake, lambda: dm_mod.set_refresh("DISPLAY1", 144))
+        self.assertTrue(ok)
+        self.assertEqual(msg, "")
+        self.assertEqual(actual, 144)
+        self.assertEqual(len(fake.writes), 1)
+        w = fake.writes[0]
+        self.assertEqual(w["fields"], dm_mod.DM_DISPLAYFREQUENCY,
+                         "绝不能顺手写宽高，否则可能改掉分辨率")
+        self.assertEqual((w["w"], w["h"]), (2560, 1440))
+        self.assertEqual(w["hz"], 144)
+        self.assertEqual(w["dev"], "\\\\.\\DISPLAY1")
+
+    def test_set_refresh_rejects_rate_not_enumerated(self):
+        fake = _FakeDisplay(self.MODES, (2560, 1440, 120))
+        with mock.patch.object(dm_mod, "_enum", side_effect=fake.enum), \
+             mock.patch.object(dm_mod, "_cds") as cds:
+            ok, msg, actual = dm_mod.set_refresh("DISPLAY1", 100)
+        self.assertFalse(ok)
+        self.assertIn("100", msg)
+        self.assertIn("120", msg, "报错要列出可选档位")
+        self.assertEqual(actual, 120)
+        cds.assert_not_called()
+
+    def test_set_refresh_retries_with_current_size(self):
+        fake = _FakeDisplay(self.MODES, (2560, 1440, 120))
+        fake.rcs = [-1, 0]
+        ok, msg, actual = self._run(
+            fake, lambda: dm_mod.set_refresh("DISPLAY1", 144))
+        self.assertTrue(ok)
+        self.assertEqual(actual, 144)
+        self.assertEqual(len(fake.writes), 2)
+        self.assertEqual(fake.writes[0]["fields"], dm_mod.DM_DISPLAYFREQUENCY)
+        self.assertEqual(
+            fake.writes[1]["fields"],
+            dm_mod.DM_PELSWIDTH | dm_mod.DM_PELSHEIGHT
+            | dm_mod.DM_DISPLAYFREQUENCY,
+            "重试只补当前宽高，分辨率不变")
+        self.assertEqual((fake.writes[1]["w"], fake.writes[1]["h"]),
+                         (2560, 1440))
+
+    def test_set_refresh_reports_driver_error(self):
+        fake = _FakeDisplay(self.MODES, (2560, 1440, 120))
+        fake.rcs = [-1]
+        ok, msg, actual = self._run(
+            fake, lambda: dm_mod.set_refresh("DISPLAY1", 144))
+        self.assertFalse(ok)
+        self.assertIn("显示模式切换失败", msg)
+        self.assertEqual(actual, 120)
+
+    def test_set_refresh_noop_when_already_there(self):
+        fake = _FakeDisplay(self.MODES, (2560, 1440, 144))
+        with mock.patch.object(dm_mod, "_enum", side_effect=fake.enum), \
+             mock.patch.object(dm_mod, "_cds") as cds:
+            self.assertEqual(dm_mod.set_refresh("DISPLAY1", 144),
+                             (True, "", 144))
+        cds.assert_not_called()
 
 
 class BasePureFunctionTest(unittest.TestCase):

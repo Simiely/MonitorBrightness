@@ -6,6 +6,7 @@ v2.06 起的数据模型：
   - `snapshot_schedules`：时间 + 星期 + 引用哪个模板。
 抓取只产生模板；计划在弹窗里选模板 + 填时间。删模板时若还有计划引用，拒绝删除。
 """
+import copy
 import uuid
 
 from core.config import save_config
@@ -50,15 +51,38 @@ class _SnapshotActions:
         self._open_template_editor(dict(rows[index]), index)
 
     def _open_template_editor(self, tpl, index):
-        # 虚拟屏的分辨率清单由 hw 层枚举、这里注入（ui 层不许 import hw）。
-        from hw.display_mode import list_modes
+        """打开模板编辑器：按稳定锚点重新解析设备名和可用模式。
+
+        模板里的 `dev` 是抓取时的快照；VDD/物理屏重启后 `DISPLAYn` 会换号，
+        直接用旧名会枚举不到模式（v2.14.0 修复）。这里用深拷贝，取消编辑
+        不会改动内存里的配置；保存时才把新设备名写回去。
+        """
+        from hw.ccd import ccd_probe_topology
+        from hw.display_mode import current_mode, list_modes
         from ui.snapshot_editor import TemplateEditor
-        modes = {s["anchor"]: list_modes(s.get("dev"))
-                 for s in (tpl.get("screens") or [])
-                 if s.get("anchor") and s.get("vdd") and s.get("dev")}
+        tpl = copy.deepcopy(tpl)
+        by_anchor = {r.get("anchor"): r for r in ccd_probe_topology()
+                     if r.get("anchor")}
+        modes, live = {}, {}
+        for s in tpl.get("screens") or []:
+            anchor = s.get("anchor")
+            row = by_anchor.get(anchor) or {}
+            dev = row.get("gdi") or s.get("dev") or ""
+            if row.get("gdi"):
+                s["dev"] = row["gdi"]           # 旧模板自愈
+            if row.get("friendly"):
+                s["label"] = row["friendly"]
+            if not anchor:
+                continue
+            if dev:
+                # 熄灭的屏也能枚举模式：模板要能编辑，而不是看当前亮没亮
+                modes[anchor] = list_modes(dev)
+            live[anchor] = {"mode": current_mode(dev) if dev else None,
+                            "active": bool(row.get("active")),
+                            "present": bool(row)}
         self._editor = TemplateEditor(
             self, tpl,
-            lambda t, i=index: self.save_snapshot_template(t, i), modes)
+            lambda t, i=index: self.save_snapshot_template(t, i), modes, live)
 
     def save_snapshot_template(self, tpl, index=None):
         tpl = dict(tpl)

@@ -11,7 +11,7 @@ import sys
 from cli import (
     cli_apply_schedule, cli_apply_snapshot_schedule, cli_diag, cli_ensure_schedule,
     cli_ensure_snapshot_schedule, cli_list, cli_probe,
-    cli_screen, cli_selftest, cli_set, parse_screen_action,
+    cli_screen, cli_selftest, cli_set, cli_set_refresh, parse_screen_action,
 )
 from core.config import load_config
 from core.logging import _diag_file, diag_dump, diag_export
@@ -75,6 +75,12 @@ def _run_cli(args):
         if len(args) < 3:
             return False
         cli_set(args[1], args[2])
+        return True
+    if cmd == "--set-refresh":
+        if len(args) < 3:
+            _out("用法：--set-refresh <all|0,1> <hz>")
+            sys.exit(2)
+        cli_set_refresh(args[1], args[2])
         return True
     if cmd == "--screen":
         if len(args) < 2:

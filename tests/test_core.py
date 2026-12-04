@@ -48,6 +48,9 @@ from tests.cases_screen import (  # noqa: F401
     SnapshotIdentityTest,
     SnapshotRegisterCallbackTest,
     SnapshotVirtualScreenTest,
+    SnapshotRefreshTest,
+    SnapshotEditorDeviceTest,
+    SnapshotEditorModeSaveTest,
     SnapshotEditorTitleTest,
     SnapshotMigrationTest,
     SnapshotPositionVerifyTest,
@@ -93,6 +96,7 @@ from tests.cases_coverage_cli import (  # noqa: F401
     CliParserTest,
     CliDiagLinesTest,
     CliExitCodeTest,
+    CliRefreshTest,
     SnapshotCliExitCodeTest,
 )
 
@@ -104,5 +108,6 @@ from tests.cases_coverage_app import (  # noqa: F401
 
 from tests.cases_coverage_hw_base import (  # noqa: F401
     DdcParsingTest,
+    DisplayModeTest,
     BasePureFunctionTest,
 )

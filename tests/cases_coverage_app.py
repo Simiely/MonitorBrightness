@@ -168,9 +168,12 @@ class BrightnessActionsTest(unittest.TestCase):
         with mock.patch.object(br_mod, "enumerate_targets", return_value=targets), \
              mock.patch.object(br_mod, "release_targets") as release, \
              mock.patch.object(br_mod, "ccd_probe_topology", return_value=rows), \
-             mock.patch.object(br_mod, "topology_inactive_rows", return_value=inactive):
+             mock.patch.object(br_mod, "topology_inactive_rows", return_value=inactive), \
+             mock.patch.object(br_mod, "current_mode",
+                               return_value=(1920, 1080, 120)):
             br_mod._BrightnessActions.refresh_monitors(fake)
         release.assert_called_once_with(targets)
+        self.assertEqual(fake.mon_hz, {"DISPLAY1": 120})
         self.assertEqual(len(fake.topo_inactive), 2)
         self.assertEqual([r["vdd"] for r in fake.topo_inactive], [False, True])
         fake.mon_panel.rebuild.assert_called_once()

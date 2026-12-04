@@ -848,15 +848,222 @@ class SnapshotVirtualScreenTest(TempConfigCase):
         off.assert_not_called()
         self.assertTrue(any("未找到对应显示器" in e[1] for e in errs), errs)
 
+class SnapshotRefreshTest(TempConfigCase):
+    """v2.14.0：物理屏可写完整模式；hz=0（「不变」）跳过，老模板行为不变。"""
+
+    ROWS = [{"anchor": "P", "active": True, "connected": True, "vdd": False,
+             "friendly": "R27qe", "gdi": "\\\\.\\DISPLAY1", "primary": True}]
+    SCREEN = {"anchor": "P", "label": "R27qe", "vdd": False,
+              "dev": "\\\\.\\DISPLAY1", "w": 2560, "h": 1440, "hz": 144}
+
+    def test_capture_records_physical_refresh(self):
+        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "_ccd_query_raw",
+                                  return_value=([], [], 0, 0, self.ROWS)), \
+                mock.patch.object(snapshots, "_ccd_layout_by_anchor",
+                                  return_value={"P": (0, 0, 2560, 1440)}), \
+                mock.patch.object(snapshots, "topology_index_map",
+                                  return_value={"P": 0}), \
+                mock.patch.object(snapshots, "get_brightness_many",
+                                  return_value=({0: 70}, [])), \
+                mock.patch.object(snapshots.display_mode, "current_mode",
+                                  return_value=(2560, 1440, 144)):
+            task, err = snapshots.capture_snapshot()
+        self.assertIsNone(err)
+        s = task["screens"][0]
+        self.assertEqual((s["w"], s["h"], s["hz"]), (2560, 1440, 144))
+
+    def test_apply_modes_physical_writes_full_mode(self):
+        with mock.patch.object(snapshots, "ccd_probe_topology",
+                               return_value=self.ROWS), \
+                mock.patch.object(snapshots.display_mode, "current_mode",
+                                  return_value=(2560, 1440, 120)), \
+                mock.patch.object(snapshots.display_mode, "set_mode",
+                                  return_value=(True, "")) as sm, \
+                mock.patch.object(snapshots.display_mode, "set_refresh") as sr:
+            errs = snapshots._apply_modes([dict(self.SCREEN)])
+        self.assertEqual(errs, [])
+        sm.assert_called_once_with("\\\\.\\DISPLAY1", 2560, 1440, 144)
+        sr.assert_not_called()
+
+    def test_apply_modes_physical_zero_or_same_skips(self):
+        screen = dict(self.SCREEN, hz=0)
+        with mock.patch.object(snapshots, "ccd_probe_topology",
+                               return_value=self.ROWS), \
+                mock.patch.object(snapshots.display_mode, "current_mode",
+                                  return_value=(2560, 1440, 144)), \
+                mock.patch.object(snapshots.display_mode, "set_mode") as sm:
+            self.assertEqual(snapshots._apply_modes([screen]), [])
+            screen["hz"] = 144             # 模式已经一致 → 不触发闪屏
+            self.assertEqual(snapshots._apply_modes([screen]), [])
+        sm.assert_not_called()
+
+    def test_apply_modes_physical_without_size_falls_back_to_refresh(self):
+        screen = dict(self.SCREEN, w=0, h=0)
+        with mock.patch.object(snapshots, "ccd_probe_topology",
+                               return_value=self.ROWS), \
+                mock.patch.object(snapshots.display_mode, "current_mode",
+                                  return_value=(2560, 1440, 120)), \
+                mock.patch.object(snapshots.display_mode, "set_refresh",
+                                  return_value=(True, "", 144)) as sr, \
+                mock.patch.object(snapshots.display_mode, "set_mode") as sm:
+            errs = snapshots._apply_modes([screen])
+        self.assertEqual(errs, [])
+        sr.assert_called_once_with("\\\\.\\DISPLAY1", 144)
+        sm.assert_not_called()
+
+    def test_apply_modes_physical_failure_is_reported(self):
+        with mock.patch.object(snapshots, "ccd_probe_topology",
+                               return_value=self.ROWS), \
+                mock.patch.object(snapshots.display_mode, "current_mode",
+                                  return_value=(2560, 1440, 120)), \
+                mock.patch.object(
+                    snapshots.display_mode, "set_mode",
+                    return_value=(False, "系统拒绝该模式：不支持该显示模式")):
+            errs = snapshots._apply_modes([dict(self.SCREEN)])
+        self.assertEqual(len(errs), 1)
+        self.assertIn("模式未写入", errs[0][1])
+
     def test_coercion_keeps_vdd_fields_and_clamps_hz(self):
         tasks = _coerce_snapshot_templates([{"screens": [
             {"anchor": "V", "vdd": True, "dev": "\\\\.\\DISPLAY92",
-             "hz": 999, "w": 2732, "h": 2048}]}])
+             "hz": 999, "w": 2732, "h": 2048},
+            {"anchor": "P", "vdd": False, "dev": "\\\\.\\DISPLAY1",
+             "hz": 5000, "w": 2560, "h": 1440}]}])
         s = tasks[0]["screens"][0]
         self.assertTrue(s["vdd"])
-        self.assertEqual(s["hz"], 240)
+        self.assertEqual(s["hz"], 999, "360/500Hz 屏不能被旧的 240 上限截断")
         self.assertEqual(s["dev"], "\\\\.\\DISPLAY92")
         self.assertEqual((s["w"], s["h"]), (2732, 2048))
+        self.assertEqual(tasks[0]["screens"][1]["hz"], 1000, "上限仍要防止脏值")
+
+
+class SnapshotEditorDeviceTest(unittest.TestCase):
+    """v2.14.0：编辑器按锚点解析当前设备名，熄灭/换号也能编辑全部模式。"""
+
+    def test_modes_resolved_by_anchor_and_stale_dev_healed(self):
+        tpl = {"id": "t", "name": "布局", "screens": [
+            {"anchor": "V", "dev": "\\\\.\\DISPLAY103", "label": "VDD by MTT",
+             "vdd": True, "active": False, "w": 3840, "h": 2160, "hz": 60},
+            {"anchor": "P", "dev": "\\\\.\\DISPLAY103", "label": "R27qe",
+             "vdd": False, "active": False, "w": 2560, "h": 1440, "hz": 0},
+        ]}
+        rows = [
+            {"anchor": "V", "gdi": "\\\\.\\DISPLAY19",
+             "friendly": "VDD by MTT", "vdd": True, "active": False},
+            {"anchor": "P", "gdi": "\\\\.\\DISPLAY2",
+             "friendly": "R27qe Gen2", "vdd": False, "active": False},
+        ]
+        table = {"\\\\.\\DISPLAY19": [(1920, 1080, 60), (3840, 2160, 60)],
+                 "\\\\.\\DISPLAY2": [(2560, 1440, 120), (2560, 1440, 144)]}
+        captured = {}
+
+        class _FakeEditor:
+            def __init__(self, app, tpl2, on_save, modes, live):
+                captured["tpl"] = tpl2
+                captured["modes"] = modes
+                captured["live"] = live
+
+        fake_app = types.SimpleNamespace(_editor=None)
+        with mock.patch("hw.ccd.ccd_probe_topology", return_value=rows), \
+                mock.patch("hw.display_mode.list_modes",
+                           side_effect=lambda dev: table.get(dev, [])), \
+                mock.patch("hw.display_mode.current_mode",
+                           return_value=(2560, 1440, 120)), \
+                mock.patch("ui.snapshot_editor.TemplateEditor", _FakeEditor):
+            snap_actions_mod._SnapshotActions._open_template_editor(
+                fake_app, tpl, 0)
+        self.assertEqual(captured["tpl"]["screens"][0]["dev"],
+                         "\\\\.\\DISPLAY19")
+        self.assertEqual(captured["tpl"]["screens"][1]["dev"],
+                         "\\\\.\\DISPLAY2")
+        self.assertEqual(captured["modes"]["V"], table["\\\\.\\DISPLAY19"])
+        self.assertEqual(captured["modes"]["P"], table["\\\\.\\DISPLAY2"])
+        self.assertEqual(captured["live"]["V"]["mode"], (2560, 1440, 120))
+        self.assertFalse(captured["live"]["V"]["active"])
+        # 深拷贝：取消编辑不能改到内存里的原模板
+        self.assertEqual(tpl["screens"][0]["dev"], "\\\\.\\DISPLAY103")
+
+    def test_missing_anchor_falls_back_to_stored_dev(self):
+        tpl = {"screens": [{"anchor": "X", "dev": "\\\\.\\DISPLAY9",
+                            "vdd": True, "w": 1920, "h": 1080, "hz": 60}]}
+        captured = {}
+
+        class _FakeEditor:
+            def __init__(self, app, tpl2, on_save, modes, live):
+                captured["modes"] = modes
+
+        with mock.patch("hw.ccd.ccd_probe_topology", return_value=[]), \
+                mock.patch("hw.display_mode.list_modes",
+                           return_value=[(1920, 1080, 60)]), \
+                mock.patch("hw.display_mode.current_mode", return_value=None), \
+                mock.patch("ui.snapshot_editor.TemplateEditor", _FakeEditor):
+            snap_actions_mod._SnapshotActions._open_template_editor(
+                types.SimpleNamespace(), tpl, 0)
+        self.assertEqual(captured["modes"]["X"], [(1920, 1080, 60)])
+
+
+class SnapshotEditorModeSaveTest(unittest.TestCase):
+    """v2.15.0：分辨率/刷新率分开选；「不变」写 hz=0，记录值不可用不覆盖。"""
+
+    class _Var:
+        def __init__(self, value):
+            self.value = value
+
+        def get(self):
+            return self.value
+
+    class _Box:
+        def __init__(self, index):
+            self.index = index
+
+        def current(self):
+            return self.index
+
+    def _save(self, res_index, hz_index=0, hz=120):
+        from ui.snapshot_editor import TemplateEditor
+        captured = []
+        fake = types.SimpleNamespace(
+            template={"id": "t"},
+            name_var=self._Var("布局"),
+            primary_var=self._Var("P"),
+            _on_save=lambda tpl: captured.append(tpl),
+            close=lambda: None,
+            app=types.SimpleNamespace(msg=mock.Mock()),
+            screen_rows=[{
+                "screen": {"anchor": "P", "dev": "\\\\.\\DISPLAY1",
+                           "vdd": False, "w": 2560, "h": 1440, "hz": hz},
+                "active": self._Var(True), "level": None,
+                "side": self._Var(1), "align": self._Var(0),
+                "res": self._Box(res_index), "hz": self._Box(hz_index),
+                "pairs": [(2560, 1440), (1920, 1080)],
+                "rates": {(2560, 1440): [120, 144], (1920, 1080): [60]},
+                "allow_unchanged": True,
+            }])
+        TemplateEditor._do_save(fake)
+        self.assertEqual(len(captured), 1)
+        return captured[0]["screens"][0]
+
+    def test_unchanged_keeps_mode_untouched(self):
+        s = self._save(0)
+        self.assertEqual(s["hz"], 0)
+        self.assertEqual((s["w"], s["h"]), (2560, 1440))
+
+    def test_selected_resolution_and_rate_are_written(self):
+        s = self._save(2, 0)
+        self.assertEqual((s["w"], s["h"], s["hz"]), (1920, 1080, 60))
+
+    def test_same_resolution_can_change_rate(self):
+        s = self._save(1, 1)
+        self.assertEqual((s["w"], s["h"], s["hz"]), (2560, 1440, 144))
+
+    def test_unavailable_recorded_value_is_preserved(self):
+        s = self._save(-1, -1, hz=100)
+        self.assertEqual(s["hz"], 100)
+
+    def test_unavailable_rate_kept_when_resolution_unchanged(self):
+        s = self._save(1, -1, hz=100)
+        self.assertEqual((s["w"], s["h"], s["hz"]), (2560, 1440, 100))
 
 
 class SnapshotEditorTitleTest(unittest.TestCase):

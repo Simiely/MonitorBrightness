@@ -44,17 +44,34 @@ def _mode_text(w, h, hz=0):
     return "%d×%d%s" % (int(w), int(h), " @%d" % int(hz) if hz else "")
 
 
-class TemplateEditor(Sheet):
-    """布局模板：名称 + 每块屏的亮灭、亮度、主屏、左右上下、虚拟屏分辨率。"""
+def _unique_pairs(modes):
+    """去重分辨率，按面积从大到小排；常用的大分辨率在前，少滚动。"""
+    pairs = []
+    for w, h, _hz in modes:
+        if (w, h) not in pairs:
+            pairs.append((w, h))
+    return sorted(pairs, key=lambda p: (-p[0] * p[1], -p[0], -p[1]))
 
-    def __init__(self, app, template, on_save, modes=None):
+
+def _rates_for(modes, w, h):
+    return sorted({hz for mw, mh, hz in modes
+                   if mw == w and mh == h and hz > 0})
+
+
+class TemplateEditor(Sheet):
+    """布局模板：亮灭、亮度、主屏、左右上下，以及每块屏的分辨率/刷新率。"""
+
+    def __init__(self, app, template, on_save, modes=None, live=None):
         super().__init__(app, "编辑布局模板",
                          "记住的布局只描述“屏幕应该长什么样”，可以被多个定时恢复复用。",
-                         width=500)
+                         width=660)
         self.template = dict(template)
         self._on_save = on_save
-        # {锚点: [(宽, 高, 刷新率)]} 由 app 层查好后注入（ui 层不许 import hw）
+        # {锚点: [(宽, 高, 刷新率)]} 由 app 层按当前锚点查好后注入
+        # （ui 层不许 import hw）
         self._modes = modes or {}
+        # {锚点: {"mode": 当前模式, "active": 是否点亮, "present": 是否连着}}
+        self._live = live or {}
         box = tk.Frame(self.body, bg=UI["card"])
         box.pack(fill="x", pady=(4, 0))
 
@@ -114,29 +131,122 @@ class TemplateEditor(Sheet):
         align = Segmented(rel, ["上对齐", "下对齐"],
                           index=0 if s.get("align", "top") == "top" else 1)
         align.pack(side="left", padx=(8, 0))
-        mode_box, modes = None, []
-        if vdd:
-            modes = self._modes.get(s.get("anchor")) or []
-            labels = [_mode_text(*m) for m in modes]
-            mode_box = ttk.Combobox(rel, values=labels, state="readonly",
-                                    width=16)
-            cur = (int(s.get("w") or 0), int(s.get("h") or 0),
-                   int(s.get("hz") or 0))
-            idx = next((i for i, m in enumerate(modes)
-                        if m[0] == cur[0] and m[1] == cur[1]
-                        and (not cur[2] or m[2] == cur[2])), None)
-            if idx is None:
-                idx = next((i for i, m in enumerate(modes)
-                            if m[0] == cur[0] and m[1] == cur[1]), None)
-            if labels:
-                mode_box.current(0 if idx is None else idx)
-            else:
-                mode_box.set("无可用模式")
-                mode_box.state(["disabled"])
-            mode_box.pack(side="left", padx=(8, 0))
-        self.screen_rows.append({"screen": s, "active": active, "level": lv,
-                                 "side": side, "align": align,
-                                 "mode": mode_box, "modes": modes})
+        mode_row = tk.Frame(parent, bg=UI["card"])
+        mode_row.pack(fill="x", pady=(0, 3), padx=(24, 0))
+        item = self._build_mode_controls(mode_row, s, not vdd)
+        item.update({"screen": s, "active": active, "level": lv,
+                     "side": side, "align": align})
+        self.screen_rows.append(item)
+        hint = self._live_hint(s)
+        if hint:
+            Label(parent, hint, size=8, color=UI["text3"],
+                  bg=UI["card"]).pack(anchor="w", padx=(24, 0), pady=(0, 4))
+
+    def _build_mode_controls(self, parent, s, allow_unchanged=False):
+        """分辨率 + 刷新率两个独立下拉；物理屏分辨率首项「不变」。"""
+        modes = self._modes.get(s.get("anchor")) or []
+        cur = (int(s.get("w") or 0), int(s.get("h") or 0),
+               int(s.get("hz") or 0))
+        pairs = _unique_pairs(modes)
+        if cur[0] and cur[1] in pairs:      # 模板记录的分辨率排最前，方便回看
+            pairs.remove((cur[0], cur[1]))
+            pairs.insert(0, (cur[0], cur[1]))
+        rates = {p: _rates_for(modes, p[0], p[1]) for p in pairs}
+        labels = ["%d × %d" % p for p in pairs]
+        res = ttk.Combobox(parent, state="readonly", width=16,
+                           values=(["不变"] + labels) if allow_unchanged
+                           else labels)
+        self._mode_label(parent, "分辨率")
+        res.pack(side="left", padx=(4, 12))
+        self._mode_label(parent, "刷新率")
+        hz = ttk.Combobox(parent, state="readonly", width=10)
+        hz.pack(side="left", padx=(4, 0))
+        live_mode = (self._live.get(s.get("anchor")) or {}).get("mode") or (0, 0, 0)
+        item = {"res": res, "hz": hz, "pairs": pairs, "rates": rates,
+                "allow_unchanged": allow_unchanged, "stored": cur,
+                "prefer_hz": cur[2] or live_mode[2]}
+        if not modes:
+            self._show_unavailable(item, cur, allow_unchanged)
+            return item
+        if allow_unchanged and cur[2] <= 0:
+            res.current(0)                  # 「不变」：老模板默认行为
+            self._fill_rates(item, 0)
+        elif (cur[0], cur[1]) in pairs:
+            res.current(pairs.index((cur[0], cur[1]))
+                        + (1 if allow_unchanged else 0))
+            self._fill_rates(item, cur[2] or None)
+        else:
+            self._show_unavailable(item, cur, allow_unchanged)
+        res.bind("<<ComboboxSelected>>",
+                 lambda e, it=item: self._fill_rates(it))
+        return item
+
+    @staticmethod
+    def _mode_label(parent, text):
+        Label(parent, text, size=8, color=UI["text3"],
+              bg=UI["card"]).pack(side="left")
+
+    def _show_unavailable(self, item, cur, allow_unchanged):
+        """设备不可枚举 / 记录值不在清单：显示原值并禁用，保存时不动。"""
+        res, hz = item["res"], item["hz"]
+        if cur[0] and cur[1]:
+            res.set("记录值 %d × %d（不可用）" % (cur[0], cur[1]))
+            hz.set("记录值 %d Hz（不可用）" % cur[2] if cur[2] else "保持记录值")
+        elif allow_unchanged:
+            res.set("保持记录值")
+            hz.set("保持记录值")
+        else:
+            res.set("无可用模式")
+            hz.set("无可用模式")
+        res.state(["disabled"])
+        hz.state(["disabled"])
+
+    def _fill_rates(self, item, prefer_hz=None):
+        """按当前选中的分辨率重建刷新率清单。"""
+        res, hz = item["res"], item["hz"]
+        offset = 1 if item["allow_unchanged"] else 0
+        ri = res.current()
+        if item["allow_unchanged"] and ri == 0:
+            hz.configure(values=["不变"])
+            hz.current(0)
+            hz.state(["disabled"])
+            return
+        if ri < offset or ri - offset >= len(item["pairs"]):
+            hz.state(["disabled"])
+            return
+        pair = item["pairs"][ri - offset]
+        rates = item["rates"].get(pair) or []
+        if not rates:
+            hz.configure(values=["不变"])
+            hz.current(0)
+            hz.state(["disabled"])
+            return
+        hz.state(["!disabled"])
+        hz.configure(values=["%d Hz" % r for r in rates])
+        want = prefer_hz if prefer_hz is not None else item.get("prefer_hz", 0)
+        if want in rates:
+            hz.current(rates.index(want))
+        elif prefer_hz is not None:
+            # 记录值在当前分辨率不可用：显示出来并保留，主动选别的才改
+            hz.current(0)
+            hz.set("记录值 %d Hz（不可用）" % want if want else "保持记录值")
+        else:
+            hz.current(rates.index(60) if 60 in rates else 0)
+
+    def _live_hint(self, s):
+        live = self._live.get(s.get("anchor")) or {}
+        if not live:
+            return ""
+        if not live.get("present", True):
+            return "当前：未连接"
+        cur = live.get("mode")
+        if cur:
+            text = _mode_text(*cur)
+            if cur[2]:
+                text += "Hz"
+            return "当前：%s%s" % (
+                text, "" if live.get("active") else "（未点亮）")
+        return "当前：%s" % ("读不到" if live.get("active") else "未点亮")
 
     def _do_save(self):
         screens = []
@@ -147,11 +257,26 @@ class TemplateEditor(Sheet):
                     s["level"] = max(0, min(100, int(float(item["level"].get()))))
                 except Exception:
                     s["level"] = 50
-            if item.get("mode") is not None and item.get("modes"):
-                i = item["mode"].current()
-                if 0 <= i < len(item["modes"]):
-                    w, h, hz = item["modes"][i]
-                    s["w"], s["h"], s["hz"] = int(w), int(h), int(hz)
+            res = item.get("res")
+            if res is not None:
+                ri = res.current()
+                offset = 1 if item.get("allow_unchanged") else 0
+                pairs = item.get("pairs") or []
+                if ri == 0 and offset:
+                    s["hz"] = 0           # 「不变」：分辨率/刷新率都不动
+                elif ri >= offset and ri - offset < len(pairs):
+                    pair = pairs[ri - offset]
+                    rates = (item.get("rates") or {}).get(pair) or []
+                    hi = item["hz"].current() if item.get("hz") else -1
+                    old = (int(s.get("w") or 0), int(s.get("h") or 0))
+                    if 0 <= hi < len(rates):
+                        hz = rates[hi]
+                    elif pair == old and int(s.get("hz") or 0):
+                        hz = int(s["hz"])   # 记录值不可用：保留，不静默改档
+                    else:
+                        hz = rates[0] if rates else 0
+                    s["w"], s["h"], s["hz"] = int(pair[0]), int(pair[1]), int(hz)
+                # ri == -1：记录值不可用，整组保持原样
             s["active"] = bool(item["active"].get())
             s["side"] = "left" if item["side"].get() == 0 else "right"
             s["align"] = "top" if item["align"].get() == 0 else "bottom"
