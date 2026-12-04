@@ -25,7 +25,7 @@ last_reviewed: 2026-12-01
 
 ## 规则
 
-- [rules/坑位.md](../rules/坑位.md) — 全部 60 条关键坑（AGENTS 只留 5 条）
+- [rules/坑位.md](../rules/坑位.md) — 全部 65 条关键坑（AGENTS 只留 5 条）
 - 知识台账 — 在 `数据/knowledge-base/知识台账/MonitorBrightness.md`；下次迭代先读它，不要从头重扫（单独 clone 本仓时忽略）
 - [坑位索引](pitfalls/index.md) — 已拆成 `kind: pitfall` 的独立坑位页面
 

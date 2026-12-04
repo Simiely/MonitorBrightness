@@ -370,5 +370,23 @@
     "adopted": 1,
     "incidents": 0,
     "false_positives": 0
+  },
+  "docs.pitfalls.refresh-rate-enum-before-write": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 0,
+    "false_positives": 0
+  },
+  "docs.pitfalls.stale-display-device-name": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 1,
+    "false_positives": 0
+  },
+  "docs.pitfalls.recorded-combo-value-unavailable": {
+    "exposure": 0,
+    "adopted": 1,
+    "incidents": 1,
+    "false_positives": 0
   }
 }
