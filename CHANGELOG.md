@@ -5,6 +5,37 @@
 
 ## [Unreleased]
 
+### 2026-12-15 · v2.16.4：在线更新（读清单 / 校验 / 原地替换 / 失败回滚）
+
+- **在线更新**：设置 → 关于 → 在线更新 → 「检查更新」。读 `app-releases` 仓库的
+  `monitor-brightness/latest.json` → 按数字分段比版本 → 确认后下载 →
+  校验大小与 sha256 → 退出程序，由 PowerShell 原地替换 `MonitorBrightness.exe`
+  与 `_internal/` → 启动并观察 1.5s，起不来就回滚并拉起旧版。
+- **只读 CLI**：`--check-update`，退出码 0=已是最新、3=有新版、1=检查失败；
+  不下载、不写盘，可给排障/计划任务用。
+- **启动静默检查**：打包态启动 8s 后后台查一次，有新版只在状态栏提示一行，
+  不弹窗、不自动安装（是否安装始终由用户确认）。
+- **替换脚本**（`update\apply.ps1`，UTF-8 BOM）：`Local\MonitorBrightness.UpdateApply`
+  互斥体；等旧进程退出（30s）并确认 exe 能独占打开（15s）；同分区 rename 换文件；
+  失败按相反顺序回滚；全程写 `update\apply.log`。
+- **下载**：边下边算 sha256，大小或摘要不符立即丢弃；支持取消；`zip-slip`
+  与绝对路径/盘符成员一律拒绝；暂存在 `<程序目录>\update\staging`（同分区）。
+- **修复（v2.16.2）**：`DETACHED_PROCESS` 下 `powershell -File` 退出码 0 却一行没执行
+  ——首次实测"程序关了、版本没变"的根因；改用 `CREATE_NO_WINDOW`（同样不弹窗）。
+- **修复（v2.16.4）**：下载失败/回滚后清理 `update\staging` 与 `update.zip`
+  （原先一次失败会留下约 44MB）。
+- **分发**：源仓库打 tag `v*` → GitHub Actions（windows-latest + Python 3.12 +
+  PyInstaller 6.22.3）打包 onedir → `--selftest` 冒烟 → 清理运行期文件并断言
+  zip 根目录只有 `exe + _internal` → 用 `GITHUB_TOKEN` 发 Release。
+  清单只存在 `app-releases`（不在客户端做镜像/灰度/版本下限）。
+- **演练结果**：2.16.0→2.16.1、2.16.2→2.16.3、2.16.3→2.16.4 三次原地升级成功；
+  「坏 sha 拒收」「坏 exe 回滚」两次失败演练通过；每次升级后 `config.json` SHA256
+  与 5 条计划任务（Ready）均未变。
+- **测试**：428 条通过（新增 45 条：版本比较、清单解析、下载校验、解压防护、
+  替换脚本内容、CLI 退出码、进度窗与 App 流程）。
+- ⚠️ v2.15.x 及更早版本没有更新器，需手动下载一次 v2.16.4；从 2.16.2 起才能在
+  界面里自助升级（2.16.0/2.16.1 的替换阶段拉不起脚本）。
+
 ### 2026-12-15 · v2.15.1：启动自检先对账，一致时零写入
 
 - 启动自检新增本地任务 XML 对账：Command/Arguments/触发器/Enabled/
