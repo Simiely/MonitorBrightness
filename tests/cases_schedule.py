@@ -617,6 +617,104 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
         snap_actions._SnapshotActions._maybe_reconcile(fake, {})      # 缺 aa 也不动
         self.assertEqual(calls, [])
 
+    def test_skips_while_autocheck_busy(self):
+        """启动自检还在跑时，刷新对账也让路，避免两路同时写。"""
+        cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
+        calls = []
+        fake = self._fake(cfg, calls)
+        fake._autocheck_busy = True
+        snap_actions._SnapshotActions._maybe_reconcile(fake, {})
+        self.assertEqual(calls, [])
+
+
+class SnapshotTaskMatchTest(TempConfigCase):
+    """v2.15.x：启动前读本地 XML 对账，一致就零写入。"""
+
+    def _cfg(self):
+        return {
+            "enabled": True,
+            "snapshot_schedules": [{"id": "aa", "time": "08:30", "days": []}],
+            "snapshot_templates": [],
+        }
+
+    def _xml(self, command, arguments, minutes, days=None):
+        days = days or []
+        day_xml = ""
+        if days:
+            names = ("Monday", "Tuesday", "Wednesday", "Thursday",
+                     "Friday", "Saturday", "Sunday")
+            day_xml = "<DaysOfWeek>%s</DaysOfWeek>" % "".join(
+                "<%s />" % names[d - 1] for d in days)
+        hh, mm = divmod(minutes, 60)
+        return (
+            '<?xml version="1.0" encoding="UTF-16"?>'
+            "<Task><Triggers><CalendarTrigger>"
+            "<StartBoundary>2026-12-15T%02d:%02d:00</StartBoundary>%s"
+            "<Enabled>true</Enabled></CalendarTrigger></Triggers>"
+            "<Settings><Enabled>true</Enabled>"
+            "<StartWhenAvailable>true</StartWhenAvailable>"
+            "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
+            "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
+            "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"
+            "<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>"
+            "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count>"
+            "</RestartOnFailure></Settings>"
+            "<Actions Context=\"Author\"><Exec><Command>%s</Command>"
+            "<Arguments>%s</Arguments></Exec></Actions></Task>"
+            % (hh, mm, day_xml, html.escape(command), html.escape(arguments)))
+
+    def _xml_map(self, cfg):
+        s = cfg["snapshot_schedules"][0]
+        exe, arg = snap_mod._action_for("--apply-snapshot-schedule %s" % s["id"])
+        xmls = {snap_mod.task_name(s): self._xml(exe, arg, 8 * 60 + 30)}
+        exe, arg = snap_mod._action_for("--ensure-snapshot-schedule")
+        xmls[snap_mod.SELF_CHECK] = self._xml(exe, arg, 3 * 60 + 10)
+        return xmls
+
+    def _inspect(self, cfg, xmls):
+        with unittest.mock.patch.object(
+                snap_mod, "_read_task_xml",
+                side_effect=lambda name: xmls.get(name, "")):
+            return snap_mod.inspect_snapshot_tasks(cfg)
+
+    def test_all_match(self):
+        cfg = self._cfg()
+        matched, problems, foreign = self._inspect(cfg, self._xml_map(cfg))
+        self.assertTrue(matched, problems)
+        self.assertEqual(problems, [])
+        self.assertEqual(foreign, [])
+
+    def test_missing_selfcheck_is_problem(self):
+        cfg = self._cfg()
+        xmls = self._xml_map(cfg)
+        xmls.pop(snap_mod.SELF_CHECK)
+        matched, problems, foreign = self._inspect(cfg, xmls)
+        self.assertFalse(matched)
+        self.assertTrue(problems)
+        self.assertEqual(foreign, [])
+
+    def test_foreign_action_is_not_touched(self):
+        cfg = self._cfg()
+        xmls = self._xml_map(cfg)
+        name = snap_mod.task_name(cfg["snapshot_schedules"][0])
+        xmls[name] = self._xml(
+            sys.executable, "--apply-snapshot-schedule aa", 8 * 60 + 30)
+        matched, problems, foreign = self._inspect(cfg, xmls)
+        self.assertFalse(matched)
+        self.assertIn(name, foreign)
+
+    def test_missing_action_path_is_takeover(self):
+        cfg = self._cfg()
+        xmls = self._xml_map(cfg)
+        name = snap_mod.task_name(cfg["snapshot_schedules"][0])
+        xmls[name] = self._xml(
+            r"C:\__mb_missing_4f3a__\MonitorBrightness.exe",
+            "--apply-snapshot-schedule aa", 8 * 60 + 30)
+        matched, problems, foreign = self._inspect(cfg, xmls)
+        self.assertFalse(matched)
+        self.assertEqual(foreign, [])
+        self.assertTrue(problems)
+
 
 class SnapshotStartupNoWipeTest(unittest.TestCase):
     """v2.08.1：启动自检绝不能注销任务。
@@ -649,13 +747,43 @@ class SnapshotStartupNoWipeTest(unittest.TestCase):
         reg.assert_not_called()
 
     def test_enabled_config_registers(self):
-        with self._patch()[0] as un, self._patch()[1] as reg:
+        with self._patch()[0] as un, self._patch()[1] as reg, \
+                unittest.mock.patch.object(
+                    snap_mod, "inspect_snapshot_tasks",
+                    return_value=(False, ["缺任务"], [])):
             reg.return_value = (True, "REGISTER_OK")
             ok, out = snap_mod.sync_snapshot_tasks(
                 {"enabled": True, "snapshot_schedules": [{"id": "aa"}]})
         self.assertTrue(ok)
         self.assertEqual(out, "REGISTER_OK")
         reg.assert_called_once()
+        un.assert_not_called()
+
+    def test_matched_config_skips_registration(self):
+        """v2.15.x：XML 对账一致 → 启动零写入，不启动 PowerShell。"""
+        with self._patch()[0] as un, self._patch()[1] as reg, \
+                unittest.mock.patch.object(
+                    snap_mod, "inspect_snapshot_tasks",
+                    return_value=(True, [], [])):
+            ok, out = snap_mod.sync_snapshot_tasks(
+                {"enabled": True, "snapshot_schedules": [{"id": "aa"}]})
+        self.assertTrue(ok)
+        self.assertTrue(out.startswith(snap_mod.SYNC_SKIP_PREFIX))
+        self.assertIn("一致", out)
+        reg.assert_not_called()
+        un.assert_not_called()
+
+    def test_foreign_tasks_skip_registration(self):
+        """另一份安装的任务（action 路径仍存在）一律不 Set。"""
+        with self._patch()[0] as un, self._patch()[1] as reg, \
+                unittest.mock.patch.object(
+                    snap_mod, "inspect_snapshot_tasks",
+                    return_value=(False, [], ["MonitorBrightness_Snapshot_aa"])):
+            ok, out = snap_mod.sync_snapshot_tasks(
+                {"enabled": True, "snapshot_schedules": [{"id": "aa"}]})
+        self.assertTrue(ok)
+        self.assertIn("不属于本安装", out)
+        reg.assert_not_called()
         un.assert_not_called()
 
     def test_startup_check_goes_through_sync(self):

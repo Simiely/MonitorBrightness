@@ -12,8 +12,8 @@ import uuid
 from core.config import save_config
 from core.logging import _write_event_log, dlog
 from snapshot_schedule import (
-    apply_snapshot_tasks, describe_status, parse_pruned, query_task_status_map,
-    sync_snapshot_tasks, task_status_text,
+    SYNC_SKIP_PREFIX, apply_snapshot_tasks, describe_status, parse_pruned,
+    query_task_status_map, sync_snapshot_tasks, task_status_text,
 )
 from snapshots import (
     apply_snapshot_task, capture_snapshot, save_schedule, save_template,
@@ -321,6 +321,7 @@ class _SnapshotActions:
 
     def _finish_task_status(self, result, allow_reconcile=True):
         self._task_status_busy = False
+        self._plan_status_ok = result is not None and not isinstance(result, Exception)
         if result is None or isinstance(result, Exception):
             try:
                 self.sch_panel.set_plan_status(None)
@@ -363,6 +364,8 @@ class _SnapshotActions:
         """
         if getattr(self, "_reconcile_busy", False):
             return
+        if getattr(self, "_autocheck_busy", False):
+            return                       # 启动自检还在跑，别和它同时 Set
         # 启动自检（`_start_snapshot_auto_checks`）本来就会全量对齐；它还没跑之前
         # 这里不要动，否则两路会同时对同一批任务做 Set，出现无谓的并发写入。
         if not getattr(self, "_snapshot_checked", False):
@@ -453,6 +456,7 @@ class _SnapshotActions:
         if getattr(self, "_snapshot_checked", False):
             return
         self._snapshot_checked = True
+        self._autocheck_busy = True
 
         def job():
             return sync_snapshot_tasks(self.cfg)
@@ -467,6 +471,7 @@ class _SnapshotActions:
         模态框会直接糊脸；用户要排障时看状态栏和 events.log 就够。
         """
         # 模板有效性是只读检查，与任务对齐结果无关，先跑（不弹窗）。
+        self._autocheck_busy = False
         self.refresh_template_health()
         if isinstance(result, Exception):
             detail = "%s: %s" % (type(result).__name__, result)
@@ -484,5 +489,13 @@ class _SnapshotActions:
         self.status_var.set(text)
         # v2.08.2：成功也留一行。事故当天要回答的第一个问题是"启动时到底动了
         # 什么"，没有成功日志就只能靠猜（当时确实查不出来）。
-        _write_event_log("启动自检：%s" % text)
+        skipped = str(out or "").startswith(SYNC_SKIP_PREFIX)
+        if skipped:
+            _write_event_log("启动自检：%s" % str(out)[len(SYNC_SKIP_PREFIX):])
+        else:
+            _write_event_log("启动自检：%s" % text)
+        # 零写入且初始状态查询已经成功 → 不必再起一次 PowerShell。
+        # 如果初始查询还在跑/失败了，仍然刷新（busy 守卫会避免并发）。
+        if skipped and getattr(self, "_plan_status_ok", False):
+            return
         self.refresh_snapshot_task_status()

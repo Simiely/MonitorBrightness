@@ -695,6 +695,18 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         with open(mb.EVENTS_FILE, "r", encoding="utf-8") as f:
             self.assertIn("计划任务自检失败", f.read())
 
+    def test_startup_skip_does_not_refresh_when_status_ok(self):
+        """零写入且初始状态已成功：不再起第二次 PowerShell 查询。"""
+        fake = self._fake()
+        calls = []
+        fake._plan_status_ok = True
+        fake.refresh_snapshot_task_status = (
+            lambda allow_reconcile=True: calls.append("refresh"))
+        snap_actions_mod._SnapshotActions._finish_snapshot_autocheck(
+            fake, (True, snap_actions_mod.SYNC_SKIP_PREFIX
+                   + "任务与配置一致，跳过写入"))
+        self.assertEqual(calls, [])
+
     def test_toggle_rolls_back_when_register_fails(self):
         fake = self._fake()
         with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",

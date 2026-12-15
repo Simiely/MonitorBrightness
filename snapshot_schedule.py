@@ -18,13 +18,17 @@ action 参数带 `--apply-snapshot-schedule <id>`。这样做是为了消掉两�
 全部删掉（见 `docs/问题记录/startup-selfcheck-wipes-other-install.md`）。
 """
 import os
+import re
 import sys
 from datetime import datetime, timedelta
 
 from domain.timeutil import parse_hhmm
+from core.logging import dlog
 from core.util import _short_dt
 from schedule import (
-    _LEGACY_TASKS, _ps, _ps_quote, _ps_script, _ps_trigger_expr,
+    _LEGACY_TASKS, _fp_text, _ps, _ps_quote, _ps_script, _ps_trigger_expr,
+    _read_task_xml, _same_path, _settings_block, _slot_trigger_fingerprint,
+    _task_definition, _xml_flag, _xml_trigger_fingerprint,
 )
 
 TASK_PREFIX = "MonitorBrightness_Snapshot"
@@ -39,6 +43,12 @@ LEGACY_NAMES = (TASK_SNAPSHOT,) + tuple(_LEGACY_TASKS)
 # 把「配置」和「Windows 里真实存在的任务」重新对齐。程序不常驻，只能靠系统拉起。
 SELF_CHECK = "MonitorBrightness_SelfCheck"
 SELF_CHECK_TIME = "03:10"
+
+# 启动自检的"零写入"结果前缀：sync 返回它时，调用方知道系统没有被改动。
+SYNC_SKIP_PREFIX = "SKIP "
+_TASK_EXEC_LIMIT = "PT10M"
+_TASK_RESTART_INTERVAL = "PT1M"
+_TASK_RESTART_COUNT = 3
 
 
 def task_name(schedule):
@@ -275,6 +285,123 @@ def apply_snapshot_tasks(cfg, allow_disable=True):
                 "清理任务失败：%s" % (out or "")[-200:])
 
 
+def _expected_tasks(cfg):
+    """当前配置期望的任务：[(任务名, exe, 参数, 触发器指纹)]。
+
+    最后一条是每日对账任务；它和快照任务用同一套 settings，必须一起比对，
+    否则会出现"计划都对齐了、对账任务却还指着旧路径"的半坏状态。
+    """
+    specs = []
+    tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
+    for s in tasks:
+        exe, arg = _action_for("--apply-snapshot-schedule %s" % s["id"])
+        specs.append((task_name(s), exe, arg, _slot_trigger_fingerprint([s])))
+    exe, arg = _action_for("--ensure-snapshot-schedule")
+    specs.append((SELF_CHECK, exe, arg,
+                  [(parse_hhmm(SELF_CHECK_TIME, (0, 0)), frozenset())]))
+    return specs
+
+
+def _task_is_mine(xml_text):
+    """任务 action 是否指向本安装（冻结态比 exe，源码态再比脚本路径）。"""
+    exe, script = owner_signature()
+    command, arguments = _task_definition(xml_text)
+    if not command or not _same_path(command, exe):
+        return False
+    if script and script.lower() not in (arguments or "").lower():
+        return False
+    return True
+
+
+def _task_takeover_ok(xml_text):
+    """允许接管的情况：本安装的任务，或旧 action 路径已经不存在。
+
+    后者覆盖"升级后任务还指着旧构建目录"：路径已经不存在，说明是本安装的
+    历史残留，可以按当前路径重建（见 docs/pitfalls/task-action-path-stale.md）。
+    如果旧路径仍然存在，则可能是另一份安装/源码检出，启动自检不碰它。
+    """
+    if _task_is_mine(xml_text):
+        return True
+    command, _arguments = _task_definition(xml_text)
+    path = command.strip().strip('"')
+    return bool(path) and not os.path.exists(path)
+
+
+def _task_mismatch(xml_text, exe, arg, expected_fp):
+    """任务定义与期望的差异；一致返回空串。
+
+    只比对会影响执行结果/可靠性的字段：action、触发器、Enabled、
+    StartWhenAvailable、电池策略、多实例、执行时限、失败重试。
+    """
+    command, arguments = _task_definition(xml_text)
+    if not _same_path(command, exe):
+        return "程序路径不一致"
+    if arguments.strip() != arg.strip():
+        return "启动参数不一致"
+    block = _settings_block(xml_text)
+    if _xml_flag(block, "Enabled") is not True:
+        return "任务未启用"
+    if _xml_flag(block, "StartWhenAvailable") is not True:
+        return "未开启「错过补跑」"
+    if _xml_flag(block, "DisallowStartIfOnBatteries") is not False:
+        return "电池启动策略不一致"
+    if _xml_flag(block, "StopIfGoingOnBatteries") is not False:
+        return "电池停止策略不一致"
+    m = re.search(r"<MultipleInstancesPolicy>([^<]+)</MultipleInstancesPolicy>",
+                  block, re.I)
+    if not m or m.group(1).strip().lower() != "ignorenew":
+        return "多实例策略不一致"
+    m = re.search(r"<ExecutionTimeLimit>([^<]+)</ExecutionTimeLimit>", block, re.I)
+    if not m or m.group(1).strip().upper() != _TASK_EXEC_LIMIT:
+        return "执行时限不一致"
+    m = re.search(r"<RestartOnFailure>(.*?)</RestartOnFailure>", block, re.S | re.I)
+    if not m:
+        return "未设置失败重试"
+    body = m.group(1)
+    im = re.search(r"<Interval>([^<]+)</Interval>", body, re.I)
+    cm = re.search(r"<Count>(\d+)</Count>", body, re.I)
+    if (not im or im.group(1).strip().upper() != _TASK_RESTART_INTERVAL
+            or not cm or int(cm.group(1)) != _TASK_RESTART_COUNT):
+        return "失败重试设置不一致"
+    have_fp = _xml_trigger_fingerprint(xml_text)
+    if have_fp != expected_fp:
+        return "触发时间/星期不一致（任务：%s，配置：%s）" % (
+            _fp_text(have_fp), _fp_text(expected_fp))
+    return ""
+
+
+def inspect_snapshot_tasks(cfg):
+    """只读比对所有期望任务；返回 (matched, problems, foreign)。
+
+    - matched：全部存在、属于本安装、且定义一致 → 启动可以零写入；
+    - problems：缺任务/被禁用/触发器漂移等，可以安全重建；
+    - foreign：action 指向另一份仍然存在的安装/源码检出，启动自检不碰。
+    """
+    matched = True
+    problems = []
+    foreign = []
+    for name, exe, arg, expected_fp in _expected_tasks(cfg):
+        xml = _read_task_xml(name)
+        if not xml:
+            matched = False
+            problems.append("%s 未注册或读不到" % name)
+            continue
+        command, _arguments = _task_definition(xml)
+        if not command:
+            matched = False
+            problems.append("%s 任务定义里没有 action" % name)
+            continue
+        if not _task_takeover_ok(xml):
+            matched = False
+            foreign.append(name)
+            continue
+        reason = _task_mismatch(xml, exe, arg, expected_fp)
+        if reason:
+            matched = False
+            problems.append("%s %s" % (name, reason))
+    return matched, problems, foreign
+
+
 def sync_snapshot_tasks(cfg):
     """启动对齐：**只补不缺，绝不注销**。
 
@@ -286,10 +413,22 @@ def sync_snapshot_tasks(cfg):
     启动不是用户意图的表达：没计划就什么都不做。注销只能由显式动作触发
     （关开关 / 删计划 / 每日对账），走 `apply_snapshot_tasks`。
     见 `docs/问题记录/startup-selfcheck-wipes-other-install.md`。
+
+    v2.15.x：启动前先读本地任务 XML 对账。全部一致 → 零 PowerShell 写入；
+    只有缺任务/定义漂移才走注册。另一份安装的任务（action 路径仍存在）
+    一律不动，避免源码态/便携拷贝把别人的任务改指到自己。
     """
     tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
     if not cfg.get("enabled") or not tasks:
         return True, "未启用或没有计划，启动不做任何改动"
+    matched, problems, foreign = inspect_snapshot_tasks(cfg)
+    if foreign:
+        names = "、".join(foreign)
+        dlog("snapshot.tasks.foreign", names=foreign)
+        return True, SYNC_SKIP_PREFIX + "检测到不属于本安装的任务，未写入：%s" % names
+    if matched:
+        return True, SYNC_SKIP_PREFIX + "任务与配置一致，跳过写入"
+    dlog("snapshot.tasks.mismatch", problems=problems)
     return register_snapshot_tasks(cfg, prune=False)
 
 
