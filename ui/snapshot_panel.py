@@ -94,6 +94,12 @@ class SnapshotPanel:
             self.sec_spin.bind(seq, self._save_sec)
         self.tpl_box = ttk.Combobox(head, state="readonly", width=16)
         self.tpl_box.pack(side="right", padx=(0, 6))
+        # v2.16.7：保存后给一行轻提示（用户：保存了要有反馈）。
+        # 挂在标题行左侧空白处，不挤动右侧那组控件；1.5 秒自动消失。
+        self.save_hint = Label(head, "", size=8, color=UI["green"],
+                               bg=UI["card"])
+        self.save_hint.pack(side="left", padx=(0, 6))
+        self._save_hint_job = None
 
     def _save_sec(self, _event=None):
         """秒数改完立即落盘；清空重打途中不写（否则会先存个默认值）。"""
@@ -105,6 +111,24 @@ class SnapshotPanel:
             return
         self.cfg["restore_seconds"] = sec     # 立刻生效，避免同一会话里读旧值
         self.app.apply_setting("restore_seconds", sec)
+        self._flash_saved(sec)
+
+    def _flash_saved(self, sec):
+        """「已保存」提示：重复保存时重置计时，不会叠出多条 after。"""
+        if self._save_hint_job is not None:
+            try:
+                self.save_hint.after_cancel(self._save_hint_job)
+            except Exception:
+                pass
+        self.save_hint.configure(text="已保存 %d 秒 ✓" % sec)
+        self._save_hint_job = self.save_hint.after(1500, self._clear_saved)
+
+    def _clear_saved(self):
+        self._save_hint_job = None
+        try:
+            self.save_hint.configure(text="")
+        except Exception:
+            pass
 
     def _on_toggle(self, value):
         if not self._actions_enabled:

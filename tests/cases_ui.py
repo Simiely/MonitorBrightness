@@ -658,6 +658,22 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         panel._save_sec()
         self.assertEqual(panel.saved, [])
 
+    def test_restore_seconds_save_shows_hint(self):
+        """v2.16.7：保存秒数要有 UI 反馈，且 1.5s 后自动消失。"""
+        panel = self._panel()
+        panel.sec_spin.set("9")
+        panel._save_sec()
+        self.assertIn("已保存 9 秒", panel.save_hint.cget("text"))
+        panel._clear_saved()
+        self.assertEqual(panel.save_hint.cget("text"), "")
+
+    def test_restore_seconds_unchanged_does_not_flash(self):
+        """值没变时不该闪提示（点进点出、重复回车都不算保存）。"""
+        panel = self._panel()               # 配置默认 3，框里也是 3
+        panel._save_sec()
+        self.assertEqual(panel.save_hint.cget("text"), "")
+        self.assertEqual(panel.saved, [])
+
     def test_do_restore_persists_seconds(self):
         panel = self._panel()
         panel.tpl_box.current(0)
