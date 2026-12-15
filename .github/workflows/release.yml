@@ -1,0 +1,77 @@
+# v2.16.0：打 tag v* 即出 onedir 安装包（exe + _internal）并发 Release。
+# 客户端在线更新读的是 app-releases 仓库的 latest.json，资产指向这里的 Release。
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验 tag 与 APP_VERSION 一致
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag -replace '^v', ''
+          if ($version -notmatch '^\d+(\.\d+)+$') { throw "非法 tag：$tag" }
+          $line = Select-String -Path core/config.py -Pattern 'APP_VERSION = "([^"]+)"' |
+                  Select-Object -First 1
+          if (-not $line) { throw "core/config.py 里找不到 APP_VERSION" }
+          $app = $line.Matches[0].Groups[1].Value
+          if ($app -ne $version) { throw "tag=$version 与 APP_VERSION=$app 不一致" }
+          "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装打包依赖
+        # 与本地实测一致的 PyInstaller；Pillow 是运行期必需（圆角贴图/托盘图标）
+        run: python -m pip install --upgrade pip pyinstaller==6.22.3 pillow
+
+      - name: 打包 onedir
+        run: python _build.py
+
+      - name: 冒烟（--selftest 退出码 0）
+        shell: pwsh
+        run: |
+          $exe = "dist/MonitorBrightness/MonitorBrightness.exe"
+          if (-not (Test-Path $exe)) { throw "缺少 $exe" }
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "--selftest 退出码 $($p.ExitCode)" }
+
+      - name: 压缩（根目录 = exe + _internal）
+        # 客户端解压后直接找 MonitorBrightness.exe 与 _internal，别再套一层目录
+        shell: pwsh
+        run: |
+          $zip = "MonitorBrightness-$env:VERSION-win-x64.zip"
+          Compress-Archive -Path dist/MonitorBrightness/* -DestinationPath $zip `
+                           -CompressionLevel Optimal
+          $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "SHA=$h" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Get-Item $zip | Select-Object Name,Length
+
+      - name: 发布 Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$env:VERSION" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "v$env:VERSION" $env:ZIP --clobber
+          } else {
+            gh release create "v$env:VERSION" $env:ZIP `
+              --title "MonitorBrightness v$env:VERSION" `
+              --notes "onedir 安装包（exe + _internal 必须一起替换）；版本变更见 CHANGELOG.md。"
+          }
+          Write-Output "SHA256=$env:SHA"
