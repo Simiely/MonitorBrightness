@@ -301,6 +301,10 @@ class ApplyScriptTest(_Tmp):
         self.assertIn("-File", args)
         self.assertEqual(args[-1], script)
         self.assertTrue(popen.call_args[1]["close_fds"])
+        # 2.16.0 用 DETACHED_PROCESS 时 powershell 静默退出、脚本没执行；
+        # 必须是 CREATE_NO_WINDOW（实测见 core/updater.py apply 注释）。
+        self.assertEqual(popen.call_args[1]["creationflags"],
+                         getattr(updater.subprocess, "CREATE_NO_WINDOW", 0))
 
 
 class CheckUpdateCliTest(unittest.TestCase):

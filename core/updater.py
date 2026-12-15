@@ -410,8 +410,10 @@ def apply(app_dir, staging, pid, version):
     os.makedirs(os.path.dirname(script), exist_ok=True)
     with open(script, "w", encoding="utf-8-sig", newline="\r\n") as f:
         f.write(build_apply_script(app_dir, staging, pid, version))
-    flags = (getattr(subprocess, "DETACHED_PROCESS", 0)
-             | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+    # ⚠️ 这里只能用 CREATE_NO_WINDOW，**不能用 DETACHED_PROCESS**：
+    # 实测（2.16.0）DETACHED_PROCESS 下 powershell 立即退出码 0 却一行脚本都没执行，
+    # 表现为"点了更新、程序关了、版本没变"。CREATE_NO_WINDOW 同样不弹窗，但会真的跑。
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     subprocess.Popen(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
          "-WindowStyle", "Hidden", "-File", script],

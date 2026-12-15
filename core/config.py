@@ -22,7 +22,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.16.1"     # 更新确认框显示更新包大小（在线更新首发后的首个正式版）
+APP_VERSION = "2.16.2"     # 修在线更新拉不起替换脚本：DETACHED_PROCESS → CREATE_NO_WINDOW
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
