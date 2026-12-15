@@ -32,6 +32,7 @@ from app.layout import _LayoutActions
 from app.cli_entry import _run_cli
 from app.runtime_state import RUNTIME_STATE
 from app.topology_actions import _TopologyActions
+from app.update_actions import _UpdateActions
 
 
 def _migrate_old_logs():
@@ -94,7 +95,7 @@ def install_wheel_router(root):
 
 class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
           _SnapshotActions, _LayoutActions, _TopologyActions,
-          _SettingsActions, _DiagActions):
+          _SettingsActions, _DiagActions, _UpdateActions):
     """协调者：服务调用、异步编排、弹窗；界面细节都在上面的控件里。"""
 
     def __init__(self, root, start_minimized=False):
@@ -157,6 +158,13 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._fitted_h = -1
 
         self._snapshot_checked = False
+
+        # 在线更新（v2.16.0）：只持有运行态，不落盘（换没换成功看 exe 自身）
+        self._update_busy = False
+        self._update_sheet = None
+        self._update_info = {}
+        self._update_dl = {"done": 0, "total": 0}
+        self._update_cancel = False
 
 
     def _build_ui(self):
@@ -228,6 +236,10 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         # 启动后台自检：只校验任务定义与当前进程是否一致（不一致则原地重建）。
         # 不补执行、不改亮度、不熄屏；900ms 是给首屏探测让路，全程后台线程。
         self.root.after(900, self._start_snapshot_auto_checks)
+
+        # v2.16.0：打包态启动 8s 后静默查一次更新（源码运行直接返回）。
+        # 晚于首屏与任务自检，失败只写 dlog，不弹窗。
+        self.root.after(8000, self._start_update_check)
 
         # v2.01.20：发现旧 APPDATA 配置时提示一句（不自动迁移）。
         # 延迟到首屏探测之后，避免被启动期的其它状态文案盖掉。

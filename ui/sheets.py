@@ -382,6 +382,92 @@ class HelpSheet(Sheet):
         self.show()
 
 
+def _size_text(n):
+    """字节数 → '15.3 MB'（进度窗只用来给人看个量级）。"""
+    n = float(n or 0)
+    if n >= 1024 * 1024:
+        return "%.1f MB" % (n / (1024 * 1024))
+    if n >= 1024:
+        return "%.0f KB" % (n / 1024)
+    return "%d B" % int(n)
+
+
+class UpdateSheet(Sheet):
+    """下载进度：进度条 + 百分比 + 取消（v2.16.0）。
+
+    进度由后台线程写进 `app._update_dl`，这里在主线程每 200ms 取一次：
+    Tk 控件只能在主线程动，后台线程直接 configure 会随机崩。
+    """
+
+    def __init__(self, app, info, on_cancel):
+        super().__init__(app, "正在下载更新",
+                         "下载完成后程序会自动关闭、替换文件并重新启动；"
+                         "中途取消不影响当前版本", width=430)
+        self._on_cancel = on_cancel
+        self._done = False
+        self._after_id = None
+        bar_w = self._width - 60
+        self._bar = tk.Canvas(self.body, width=bar_w, height=8, bg=UI["fill"],
+                              highlightthickness=0, bd=0)
+        self._bar.pack(anchor="w", pady=(2, 8))
+        self._fill = self._bar.create_rectangle(0, 0, 0, 8, fill=UI["accent"],
+                                               width=0)
+        self._bar_w = bar_w
+        self._tip = Label(self.body, "0%", size=8, color=UI["text3"],
+                          bg=UI["card"])
+        self._tip.pack(anchor="w")
+        self.ok_btn.set_text("取消")
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.show()
+
+    def start_poll(self):
+        self._poll()
+
+    def _poll(self):
+        self._after_id = None
+        if self._done:
+            return
+        state = getattr(self.app, "_update_dl", None) or {}
+        done = int(state.get("done") or 0)
+        total = int(state.get("total") or 0)
+        pct = 0 if total <= 0 else min(100, int(done * 100 / total))
+        self._bar.coords(self._fill, 0, 0, int(self._bar_w * pct / 100.0), 8)
+        self._tip.configure(text="%d%%   %s / %s" % (
+            pct, _size_text(done), _size_text(total) if total else "未知"))
+        self._after_id = self.after(200, self._poll)
+
+    def close(self):
+        """取消（按钮 / Esc / ×）：先让下载线程停下，再关窗。"""
+        self._stop_poll()
+        if not self._done:
+            self._done = True
+            self._on_cancel()
+        if self._alive():
+            super().close()
+
+    def finish(self):
+        """下载已结束（成功或失败）由 App 关闭：不算取消。"""
+        self._done = True
+        self._stop_poll()
+        if self._alive():
+            super().close()
+
+    def _alive(self):
+        """用户先点了 × 再被 App 关一次时，别对着已销毁的窗口调 Tk。"""
+        try:
+            return bool(self.winfo_exists())
+        except Exception:
+            return False
+
+    def _stop_poll(self):
+        if self._after_id is not None:
+            try:
+                self.after_cancel(self._after_id)
+            except Exception:
+                pass
+            self._after_id = None
+
+
 class SettingsSheet(Sheet):
     """设置：托盘 / 自启 / 熄灭方式 / 预设 / 关于（都是"不常改"的东西）。"""
 
@@ -472,6 +558,12 @@ class SettingsSheet(Sheet):
     def _build_about(self, app, cfg):
         about = self.section("关于")
         self.row(about, "版本", "", right_text="v%s" % APP_VERSION)
+
+        self.row(about, "在线更新",
+                 tip="读 GitHub 上的版本清单；有新版会下载并重启完成替换",
+                 builder=lambda p: Button(p, "检查更新", app.check_update_manual,
+                                          kind="link", height=22, font_size=8,
+                                          width=52).pack())
 
         def _config_path(p):
             Label(p, CONFIG_DIR, size=8, color=UI["text3"],

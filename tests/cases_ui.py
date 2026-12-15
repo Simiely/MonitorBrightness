@@ -126,6 +126,7 @@ class UiSmokeTest(unittest.TestCase):
             apply_autostart=lambda *a, **k: None,
             export_diag=lambda: None,
             open_log_dir=lambda: None,
+            check_update_manual=lambda: None,
         )
         with unittest.mock.patch.object(ui_sheets_mod, "get_autostart",
                                         return_value=(False, "")), \
@@ -147,6 +148,7 @@ class UiSmokeTest(unittest.TestCase):
             apply_autostart=lambda *a, **k: None,
             export_diag=lambda: None,
             open_log_dir=lambda: None,
+            check_update_manual=lambda: None,
         )
         with unittest.mock.patch.object(ui_sheets_mod, "get_autostart",
                                         return_value=(False, "")), \

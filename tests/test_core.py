@@ -112,3 +112,14 @@ from tests.cases_coverage_hw_base import (  # noqa: F401
     DisplayModeTest,
     BasePureFunctionTest,
 )
+
+from tests.cases_update import (  # noqa: F401
+    VersionCompareTest,
+    ManifestParseTest,
+    DownloadTest,
+    ExtractTest,
+    ApplyScriptTest,
+    CheckUpdateCliTest,
+    UpdateActionsTest,
+    UpdateSheetTest,
+)

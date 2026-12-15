@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """CLI 分流（P1-5，从 app/base.py 逐字搬出）。
 
-只处理 `--set/--list/--probe/--diag/--screen/--selftest/--ensure-schedule/
---ensure-snapshot-schedule/--apply-snapshot-schedule [id]`
+只处理 `--set/--list/--probe/--diag/--screen/--selftest/--check-update/
+--ensure-schedule/--ensure-snapshot-schedule/--apply-snapshot-schedule [id]`
 这些无界面命令；GUI 启动仍在 app/base.py。
 """
 
@@ -11,7 +11,8 @@ import sys
 from cli import (
     cli_apply_schedule, cli_apply_snapshot_schedule, cli_diag, cli_ensure_schedule,
     cli_ensure_snapshot_schedule, cli_list, cli_probe,
-    cli_screen, cli_selftest, cli_set, cli_set_refresh, parse_screen_action,
+    cli_screen, cli_selftest, cli_set, cli_set_refresh, cli_check_update,
+    parse_screen_action,
 )
 from core.config import load_config
 from core.logging import _diag_file, diag_dump, diag_export
@@ -22,6 +23,7 @@ from hw.ccd import screen_verdict
 # 运行时再取全局名才能命中 mock（函数对象会被 import 时提前绑定）。
 _SIMPLE_COMMANDS = {
     "--apply-schedule": "cli_apply_schedule",
+    "--check-update": "cli_check_update",
     "--list": "cli_list",
     "--probe": "cli_probe",
     "--diag": "cli_diag",

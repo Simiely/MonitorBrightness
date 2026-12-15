@@ -8,6 +8,7 @@ import sys
 from core.config import APP_VERSION, load_config
 from core.logging import _diag_file, _write_event_log, diag_enabled, dlog
 from core.paths import APP_DIR, CONFIG_FILE, LOG_DIR
+from core.updater import RELEASES_URL, fetch_manifest, is_newer
 from core.util import _err, _out
 from domain.slots import _minutes, _slot_minutes, active_slot
 import hw.display_mode as display_mode
@@ -401,6 +402,27 @@ def cli_selftest():
         t = hh * 60 + mm
         _out("  %02d:%02d -> %s%%" % (hh, mm, active_slot(slots, t)[1]))
     sys.exit(0)
+
+def cli_check_update():
+    """只读检查更新：退出码 0=已是最新，3=有新版，1=检查失败。
+
+    只读：不下载、不落盘、不碰显示器；清单里的信息原样报给用户。
+    """
+    try:
+        info = fetch_manifest()
+    except Exception as e:
+        _out("检查更新失败：%s" % e)
+        _out("可手动下载：%s" % RELEASES_URL)
+        sys.exit(1)
+    _out("当前版本：v%s" % APP_VERSION)
+    _out("最新版本：v%s" % info["version"])
+    if is_newer(info["version"], APP_VERSION):
+        notes = " ".join(str(info.get("notes") or "").split())
+        _out("有可用更新：%s" % (notes[:200] or "（无更新说明）"))
+        sys.exit(3)
+    _out("已是最新版本")
+    sys.exit(0)
+
 
 def parse_screen_action(text):
     """'off'/'on' -> 规范动作名；其他 -> None（供 CLI 与测试复用）。"""
