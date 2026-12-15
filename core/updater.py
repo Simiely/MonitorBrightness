@@ -64,6 +64,16 @@ def is_newer(remote, local):
     return a + (0,) * (width - len(a)) > b + (0,) * (width - len(b))
 
 
+def human_size(n):
+    """字节数 → '15.3 MB'（确认框与进度窗共用）。"""
+    n = float(n or 0)
+    if n >= 1024 * 1024:
+        return "%.1f MB" % (n / (1024 * 1024))
+    if n >= 1024:
+        return "%.0f KB" % (n / 1024)
+    return "%d B" % int(n)
+
+
 def _norm_sha(text):
     """'sha256:AB..' / 'AB..' → 小写 64 位十六进制；不合法返回空串。"""
     s = str(text or "").strip().lower()

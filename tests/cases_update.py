@@ -426,6 +426,7 @@ class UpdateActionsTest(unittest.TestCase):
                 unittest.mock.patch.object(update_actions, "UpdateSheet", _Sheet):
             mb.App._on_manifest_manual(app, self.INFO)
         self.assertEqual(len(app.asks), 1)
+        self.assertIn("100 B", app.asks[0][1], "确认框要显示更新包大小")
         self.assertEqual(len(sheet_calls), 1)
         self.assertEqual(app._update_dl["total"], 100)
         self.assertTrue(app._update_busy)

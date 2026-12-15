@@ -10,7 +10,7 @@ from core.config import APP_VERSION
 from core.logging import dlog
 from core.updater import (
     RELEASES_URL, UpdateCancelled, UpdateError, apply, download,
-    ensure_update_dir, fetch_manifest, is_newer, prepare_staging,
+    ensure_update_dir, fetch_manifest, human_size, is_newer, prepare_staging,
     running_from_install,
 )
 from ui.sheets import UpdateSheet
@@ -50,7 +50,8 @@ class _UpdateActions:
 
     def _update_prompt(self, info):
         notes = " ".join(str(info.get("notes") or "").split())
-        text = "当前 v%s → 最新 v%s" % (APP_VERSION, info["version"])
+        text = "当前 v%s → 最新 v%s（更新包 %s）" % (
+            APP_VERSION, info["version"], human_size(info["size"]))
         if notes:
             text += "\n\n" + notes[:300]
         return text + "\n\n下载完成后程序会自动关闭、替换文件并重新启动。"

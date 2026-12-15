@@ -12,6 +12,7 @@ from tkinter import ttk
 
 from core.config import APP_VERSION, get_autostart
 from core.paths import CONFIG_DIR
+from core.updater import human_size
 from core.util import _safe_int
 
 from ui.theme import UI, _aa_rounded, _ui_font, apply_dark_titlebar
@@ -382,16 +383,6 @@ class HelpSheet(Sheet):
         self.show()
 
 
-def _size_text(n):
-    """字节数 → '15.3 MB'（进度窗只用来给人看个量级）。"""
-    n = float(n or 0)
-    if n >= 1024 * 1024:
-        return "%.1f MB" % (n / (1024 * 1024))
-    if n >= 1024:
-        return "%.0f KB" % (n / 1024)
-    return "%d B" % int(n)
-
-
 class UpdateSheet(Sheet):
     """下载进度：进度条 + 百分比 + 取消（v2.16.0）。
 
@@ -433,7 +424,7 @@ class UpdateSheet(Sheet):
         pct = 0 if total <= 0 else min(100, int(done * 100 / total))
         self._bar.coords(self._fill, 0, 0, int(self._bar_w * pct / 100.0), 8)
         self._tip.configure(text="%d%%   %s / %s" % (
-            pct, _size_text(done), _size_text(total) if total else "未知"))
+            pct, human_size(done), human_size(total) if total else "未知"))
         self._after_id = self.after(200, self._poll)
 
     def close(self):
