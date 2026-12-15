@@ -22,7 +22,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.16.5"     # 「检查更新」入口挪到主界面右上角（说明旁边）
+APP_VERSION = "2.16.6"     # 「倒计时恢复」秒数可改并保存（写死 3 秒 → 进配置）
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）
@@ -52,6 +52,8 @@ SETTINGS = (
     # （屏幕构成完全相同的合并成一个模板），旧 slots 仅兼容读取。
     {"key": "snapshot_templates", "kind": "snapshot_templates", "default": []},
     {"key": "snapshot_schedules", "kind": "snapshot_schedules", "default": []},
+    # 「倒计时恢复」的秒数（0~60）：v2.16.6 前写死在面板里，重启就回 3 秒
+    {"key": "restore_seconds", "kind": "int", "min": 0, "max": 60, "default": 3},
     {"key": "enabled", "kind": "flag", "default": False},
     {"key": "catch_up_on_logon", "kind": "flag", "default": True},
     {"key": "tray_enabled", "kind": "flag", "default": True},             # 托盘开关（关 = 点 X 直接退出）

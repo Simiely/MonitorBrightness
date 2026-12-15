@@ -28,6 +28,20 @@ class ConfigTest(TempConfigCase):
         self.assertEqual(got["slots"], cfg["slots"])
         self.assertEqual(cfg_mod.CONFIG_LOAD_ERROR, "")
 
+    def test_restore_seconds_default_and_clamp(self):
+        """v2.16.6：倒计时恢复秒数进配置（0~60），越界夹住、坏值回落默认。"""
+        self.assertEqual(mb.default_config()["restore_seconds"], 3)
+        self.assertEqual(mb.coerce_setting("restore_seconds", 99), 60)
+        self.assertEqual(mb.coerce_setting("restore_seconds", -5), 0)
+        self.assertEqual(mb.coerce_setting("restore_seconds", "abc"), 3)
+
+    def test_restore_seconds_roundtrip(self):
+        cfg = mb.default_config()
+        cfg["restore_seconds"] = 12
+        ok, msg = mb.save_config(cfg)
+        self.assertTrue(ok, msg)
+        self.assertEqual(mb.load_config()["restore_seconds"], 12)
+
     def test_bad_config_is_backed_up_and_reported(self):
         with open(mb.CONFIG_FILE, "w", encoding="utf-8") as f:
             f.write("{ this is not json")

@@ -21,6 +21,7 @@ def _days_text(days):
 class SnapshotPanel:
     def __init__(self, app, cfg, parent=None):
         self.app = app
+        self.cfg = cfg
         parent = parent or app.body
         self._actions_enabled = True
         # v2.07.0：每条计划的真实执行状态由 app 层查 Windows 后回填文字，
@@ -39,7 +40,7 @@ class SnapshotPanel:
         self.inner = card.inner
         head = tk.Frame(self.inner, bg=UI["card"])
         head.pack(fill="x")
-        self._build_restore_head(head)
+        self._build_restore_head(head, cfg)
         self.list_box = tk.Frame(self.inner, bg=UI["card"])
         self.list_box.pack(fill="x", pady=(8, 0))
         self.add_tpl_btn = Button(self.inner, "＋ 新建模板",
@@ -72,7 +73,7 @@ class SnapshotPanel:
         self.status_lbl.pack(fill="x", padx=26, pady=(10, 0))
         self.render()
 
-    def _build_restore_head(self, head):
+    def _build_restore_head(self, head, cfg):
         """右上角：模板下拉 + 秒数 + 「倒计时恢复」。从右往左 pack：
         恢复在最右（角上），依次向左是秒、秒数框、模板下拉。
         """
@@ -83,10 +84,27 @@ class SnapshotPanel:
               bg=UI["card"]).pack(side="right")
         self.sec_spin = ttk.Spinbox(head, from_=0, to=60, width=4,
                                     justify="center")
-        self.sec_spin.set(3)
+        # v2.16.6：秒数进配置，不再写死 3 秒（用户：改了重启就变回去）
+        self.sec_spin.set(_safe_int(cfg.get("restore_seconds"), 3))
         self.sec_spin.pack(side="right", padx=(0, 4))
+        # 打字走 KeyRelease；箭头走 Increment/Decrement；FocusOut 兜底。
+        # 与设置页预设框同一套绑法（点 × 关窗时 FocusOut 不派发）。
+        for seq in ("<<Increment>>", "<<Decrement>>", "<KeyRelease>",
+                    "<Return>", "<FocusOut>"):
+            self.sec_spin.bind(seq, self._save_sec)
         self.tpl_box = ttk.Combobox(head, state="readonly", width=16)
         self.tpl_box.pack(side="right", padx=(0, 6))
+
+    def _save_sec(self, _event=None):
+        """秒数改完立即落盘；清空重打途中不写（否则会先存个默认值）。"""
+        text = self.sec_spin.get().strip()
+        if not text:
+            return
+        sec = max(0, min(60, _safe_int(text, 3)))
+        if sec == _safe_int(self.cfg.get("restore_seconds"), 3):
+            return
+        self.cfg["restore_seconds"] = sec     # 立刻生效，避免同一会话里读旧值
+        self.app.apply_setting("restore_seconds", sec)
 
     def _on_toggle(self, value):
         if not self._actions_enabled:
@@ -98,6 +116,7 @@ class SnapshotPanel:
         idx = self.tpl_box.current()
         if idx < 0:
             return
+        self._save_sec()
         sec = _safe_int(self.sec_spin.get(), 3)
         self.app.restore_snapshot_with_countdown(idx, max(0, min(60, sec)))
 

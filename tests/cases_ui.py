@@ -566,7 +566,7 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         except Exception:
             pass
 
-    def _panel(self):
+    def _panel(self, **over):
         import tkinter as tk
         from ui.snapshot_panel import SnapshotPanel
 
@@ -575,15 +575,21 @@ class SnapshotPanelStatusTest(unittest.TestCase):
 
         cfg = {"snapshot_templates": [{"id": "t1", "name": "双屏", "screens": []}],
                "snapshot_schedules": [{"id": "ab12cd34", "template": "t1",
-                                       "time": "21:00", "days": [1, 2]}]}
+                                       "time": "21:00", "days": [1, 2]}],
+               "restore_seconds": 3}
+        cfg.update(over)
+        saved = []
         app = types.SimpleNamespace(
             body=tk.Frame(self.root), cfg=cfg,
+            apply_setting=lambda k, v: saved.append((k, v)),
             new_snapshot_schedule=noop, new_snapshot_template=noop,
             toggle_snapshot_tasks=noop, delete_snapshot_template=noop,
             edit_snapshot_template=noop, apply_snapshot_now=noop,
             restore_snapshot_with_countdown=noop,
             delete_snapshot_schedule=noop, edit_snapshot_schedule=noop)
-        return SnapshotPanel(app, cfg)
+        panel = SnapshotPanel(app, cfg)
+        panel.saved = saved
+        return panel
 
     def _status(self, panel):
         return panel._plan_status_lbls["ab12cd34"].cget("text")
@@ -630,6 +636,34 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         self.assertEqual(panel.restore_btn._text, "倒计时恢复")
         self.assertEqual(panel.sec_spin.get(), "3")
         self.assertEqual(list(panel.tpl_box.cget("values")), ["双屏"])
+
+    def test_restore_seconds_loaded_from_config(self):
+        """v2.16.6：秒数框显示配置值，不再写死 3（用户：改了重启就变回去）。"""
+        panel = self._panel(restore_seconds=7)
+        self.assertEqual(panel.sec_spin.get(), "7")
+
+    def test_restore_seconds_saved_on_edit(self):
+        panel = self._panel()
+        panel.sec_spin.set("12")
+        panel._save_sec()
+        self.assertEqual(panel.saved[-1], ("restore_seconds", 12))
+        panel.sec_spin.set("99")            # 越界夹到 60
+        panel._save_sec()
+        self.assertEqual(panel.saved[-1], ("restore_seconds", 60))
+
+    def test_restore_seconds_blank_does_not_write(self):
+        """清空重打途中不能先存一个默认值。"""
+        panel = self._panel()
+        panel.sec_spin.set("")
+        panel._save_sec()
+        self.assertEqual(panel.saved, [])
+
+    def test_do_restore_persists_seconds(self):
+        panel = self._panel()
+        panel.tpl_box.current(0)
+        panel.sec_spin.set("5")
+        panel._do_restore()
+        self.assertEqual(panel.saved[-1], ("restore_seconds", 5))
 
     def test_template_card_keeps_height_after_render(self):
         """v2.11.1：render() 先清空再重建后，卡片不能停在中间高度。

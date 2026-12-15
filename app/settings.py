@@ -90,6 +90,10 @@ class _SettingsActions:
                 save_config(self.cfg)
                 self.status_var.set("改显示器时" + ("会" if value else "不会")
                                     + "把窗口搬回原屏")
+            elif key == "restore_seconds":
+                # 「倒计时恢复」秒数：静默保存，不抢状态栏（那里要留给倒计时文案）
+                self.cfg[key] = coerce_setting("restore_seconds", value)
+                save_config(self.cfg)
             elif key == "presets":
                 self.cfg[key] = coerce_setting("presets", value)
                 save_config(self.cfg)
