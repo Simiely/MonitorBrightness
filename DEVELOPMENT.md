@@ -9,7 +9,7 @@ MonitorBrightness 是一个 Windows 桌面小工具，用于**外接显示器亮
 - 通过 **DDC/CI** 直接向显示器下发亮度指令（VCP `0x10`），属**硬件级背光调节**，非软件滤镜，不偏色。
 - 定时**不依赖常驻进程**：程序把「时间点 + 亮度 + 屏幕动作」写入 **Windows 任务计划程序**，
   由系统到点调用 exe 的命令行模式执行。
-- 单文件交付（`monitor_brightness.py`，tkinter + dxva2），PyInstaller 打成免安装 exe。
+- 源码单文件（`monitor_brightness.py`，tkinter + dxva2）；PyInstaller 默认打成 onedir 免安装目录，可切换单文件便携版。
 
 ## 架构总览
 
@@ -31,7 +31,7 @@ GUI(tkinter) ──run_bg(后台线程)──► 亮度/唤醒层：enumerate_ta
 
 ## 三条不能破的约束
 
-1. **单文件交付** —— 主脚本独立可运行、无外部资源依赖；逻辑模块化，不拆包。
+1. **源码单文件** —— 主脚本独立可运行、无外部资源依赖；逻辑模块化，不拆包（exe 默认 onedir，部署带 `_internal/`）。
 2. **后台线程不碰 Tk** —— 一律 `run_bg(job, on_done, busy)`，由主线程 `after` 轮询取结果。
 3. **不用真机屏幕做破坏性测试** —— 熄灭类验证一律 monkeypatch 命令下发。
 

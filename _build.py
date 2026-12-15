@@ -9,6 +9,9 @@
    **只用到 IcoImagePlugin**，Jpeg/WebP/AVIF 等全部排除。PIL.Image.init() 对
    插件缺失去是"静默跳过"（设计如此），所以排除是安全的。
 3. 可选 UPX 压缩（--upx-dir），再缩 30% 左右；个别杀软可能误报，需要时再用。
+4. v2.15.x 起默认 --onedir：实测 --diag-log 冷启动 2426ms → 116ms，定时任务
+   冷启动同步受益。设 MB_BUILD_ONEFILE=1 仍可出 ~15MB 单文件便携版。
+   部署 onedir 时必须把 exe 与 _internal 一起复制，不能只拷 exe。
 """
 import os
 
@@ -18,6 +21,9 @@ import os
 # 固定目录后：覆盖 exe、配置与日志原地保留，双击同一个路径就是最新版。
 # 需要留历史版本时，先把 dist 整个复制一份再打包。
 VERSION_DIR = "dist"
+# 默认 onedir；要单文件便携版：set MB_BUILD_ONEFILE=1
+ONEFILE = os.environ.get("MB_BUILD_ONEFILE") == "1"
+MODE = "--onefile" if ONEFILE else "--onedir"
 for k in ("TCL_LIBRARY", "TK_LIBRARY", "PYTHONPATH"):
     os.environ.pop(k, None)
 assert "TCL_LIBRARY" not in os.environ
@@ -78,7 +84,7 @@ EXCLUDES = [
 ]
 
 args = [
-    "--noconfirm", "--onefile", "--windowed",
+    "--noconfirm", MODE, "--windowed",
     "--name", "MonitorBrightness",
     "--distpath", VERSION_DIR,
     "--workpath", "build_tmp",
@@ -94,4 +100,8 @@ args = [
 ] + ["monitor_brightness.py"]
 
 PyInstaller.__main__.run(args)
-print("BUILD DONE ->", VERSION_DIR)
+if ONEFILE:
+    print("BUILD DONE ->", os.path.join(VERSION_DIR, "MonitorBrightness.exe"), "(onefile)")
+else:
+    print("BUILD DONE ->", os.path.join(VERSION_DIR, "MonitorBrightness", "MonitorBrightness.exe"),
+          "(onedir, copy with _internal)")

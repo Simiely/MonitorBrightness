@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/Simiely/MonitorBrightness)](https://github.com/Simiely/MonitorBrightness/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
-![exe](https://img.shields.io/badge/download-单文件%20exe-8A2BE2)
+![exe](https://img.shields.io/badge/download-Windows%20免安装-8A2BE2)
 
 > Windows 外接显示器亮度调节小工具：走 **DDC/CI 硬件协议**真正调背光（非软件滤镜），
 > 既能手动即时调节，也能把“当前显示器布局”存成可复用的**模板**，再安排多个**计划**在不同时间自动恢复——写入 Windows 任务计划程序，**无需常驻后台**。
@@ -29,7 +29,7 @@
 - ♻️ **自愈 + 启动自检**：每次启动校验任务是否仍指向当前 exe；**只检查配置，不会主动熄屏**
 - 🔌 **拓扑熄灭/点亮**：把选中的屏从 Windows 桌面拓扑断开，点亮时按当前拓扑接回再写亮度；不写面板电源命令
 - 🔌 **硬件级调光**：DDC/CI（VCP `0x10`），不偏色、不降对比
-- 📦 **单文件 exe**：免安装，双击即用（tkinter 打包，约 15 MB）
+- 📦 **免安装、快速启动**：默认 onedir（exe + `_internal`，约 35 MB / 1000 文件，冷启动约 0.1s）；另可出单文件便携版
 - 🧩 **零常驻**：定时由系统调度，程序关掉也照常执行
 
 ## 环境要求
@@ -44,10 +44,11 @@
 
 ## 快速开始
 
-### 方式 A：下载 exe（推荐）
+### 方式 A：下载免安装版（推荐）
 
 到 [Releases](https://github.com/Simiely/MonitorBrightness/releases) 下载 `MonitorBrightness-v*.zip`
-（内含单文件 exe）→ 解压双击运行。
+（内含 `MonitorBrightness.exe` + `_internal/`）→ 整个文件夹解压，双击 exe 运行。
+不要只把 exe 拷出来：缺 `_internal/` 会启动失败，或退回单文件版的慢速启动。
 
 1. **前提**：先在显示器物理菜单（OSD）里把 **DDC/CI** 设为「开」；
 2. 打开程序 → **勾选**要调的显示器（一个都不勾 = 全部）→ 拖滑块**松手即生效**（或点预设）；
@@ -74,12 +75,17 @@ pip install pillow pystray
 python monitor_brightness.py
 ```
 
-打包成单文件 exe（打包环境必须是**含 tkinter 的完整版 Python**）：
+打包（打包环境必须是**含 tkinter 的完整版 Python**）：
 
-```bash
+```powershell
 pip install pyinstaller
-pyinstaller --onefile --windowed --name MonitorBrightness monitor_brightness.py
+py _build.py                              # 默认 onedir（推荐，冷启动约 0.1s）
+$env:MB_BUILD_ONEFILE=1; py _build.py     # 单文件便携版（约 15MB，冷启动约 2.4s）
 ```
+
+> onedir 产物在 `dist/MonitorBrightness/`，部署时把 `MonitorBrightness.exe` 和
+> `_internal/` 一起复制；onefile 产物是 `dist/MonitorBrightness.exe`。
+> CMD 用 `set MB_BUILD_ONEFILE=1`，PowerShell 用 `$env:MB_BUILD_ONEFILE=1`。
 
 > `legacy/monitor_brightness_qt.py` 是 v1.0.0 的 PySide6/Qt 旧变体（单选 / 浅色 /
 > 旧定时逻辑），**不随新版分发**；它只读写 `config_qt_legacy.json`，不会覆盖新版
