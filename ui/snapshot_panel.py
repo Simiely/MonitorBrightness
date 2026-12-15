@@ -104,8 +104,10 @@ class SnapshotPanel:
             self.sec_spin.bind(seq, self._save_sec)
         # ttk.Combobox 不支持 -anchor（那是 tk.Entry 的选项），默认就是左对齐；
         # 名称过长由控件自己裁切，get() 仍返回全名，render() 的选中项匹配不受影响。
+        # v2.16.9：expand 吃掉标题行左侧那 34px 余量（实测），名称多露 1~2 个字，
+        # 右侧那组控件仍贴右，切换反馈文本时宽度不变、不会抖。
         self.tpl_box = ttk.Combobox(head, state="readonly", width=10)
-        self.tpl_box.pack(side="right", padx=(0, 6))
+        self.tpl_box.pack(side="right", padx=(0, 6), fill="x", expand=True)
         self._save_hint_job = None
 
     def _save_sec(self, _event=None):
