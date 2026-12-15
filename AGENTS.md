@@ -1,9 +1,10 @@
 # AGENTS.md · 项目规则
 
-> 📌 **文档基线**：2026-12-04（工作区）**v2.15.0**：模板编辑分辨率/刷新率分开选（物理屏首项「不变」），每块屏显示当前模式；编辑器按稳定锚点解析设备（`DISPLAYn` 换号/熄灭屏也能编辑全部模式）；`--set-refresh` 仍只改刷新率（**375 tests OK**）← 前序：2026-12-04 **v2.14.0**：模板编辑器按锚点解析设备、物理屏可选「分辨率+刷新率」或「不变」（373 tests OK）← 前序：2026-12-04 **v2.13.0**：物理屏刷新率——`--set-refresh`、模板/计划只写 `DM_DISPLAYFREQUENCY`（先枚举再写、写后回读），`--list`/`--diag` 回显当前 Hz（367 tests OK）← 前序：2026-12-03（commit `82c8143`）**v2.12.1**：模板失效只在模板行右侧显示「失效」（悬停列出缺失锚点，无横幅/弹窗）；设置页删除“熄灭方式：拓扑断开（固定）”静态行。v2.12.0 新增只读校验 `template_problems`（锚点按 connected 判定，inactive 不算失效），启动自检/保存/删除后异步重算。v2.11.2 修 `Card._resize` 用旧 `winfo_height()` 判重导致 render 后卡片停在中间高度（新建模板被裁、保存后错位）。更早：模板下拉 + 倒计时恢复、模板行执行、定时状态换行；删除未挂载的每日定时 UI 与死方法，保留 `schedule.py`/CLI；CCD 锚点去 adapter LUID；修状态刷新 MRO 覆盖；预设即存、滑块跟随；锁屏 rc=5 提示（**347 tests OK**，阶段/经验总结见 docs）← 前序：2026-12-01（commit `caacba9`）**v2.09.0**：双栏布局——左栏显示器/状态卡/亮度、右栏模板与计划，窗口从 523×1260（超出需滚动）改成 851×736（一屏放下），四个面板加可选 `parent`、回调与任务逻辑未动（**352 tests OK**）← 前序：2026-11-30（commit `2c703d5`）**v2.08.2**：删除前先验归属——读任务 `Actions[0].Execute`（源码态再比 `Arguments` 里的脚本路径），只删本安装建的任务；档位族 `_Schedule`/`_CatchUp` 移出快照清理名单；`ensure_snapshot_tasks` 拆成 `sync_snapshot_tasks`（只补）与 `apply_snapshot_tasks`（补齐+回收）；删除一律回传 `PRUNED=` 写 events.log（**349 tests OK，65%**）← 前序：**v2.08.1**（commit `2133546`）：启动自检不再注销任务——`sync_snapshot_tasks` 只补不缺；起因是空配置的便携拷贝一启动就把另一份安装的 5 条计划任务静默删光（**335 tests OK，65%**）← 前序：**v2.08.0**（commit `344256b`）：程序图标——`tools/make_icon.py` 用 pycairo 描述几何，直出 `assets/icon.svg` 与七档 ICO，exe PE 资源 / 窗口 `iconbitmap(default=…)` / 托盘共用同一份；≤24px 单独降级（去光线、太阳放大、支架加粗）；缺资源只降级但留 `icon.missing` dlog（**331 tests OK，65%**，`py -m coverage run -m unittest tests.test_core tests.test_architecture` + `.coveragerc` 口径）← 前序：**v2.07.1**（commit `3d18714`）：刷新即对账——每次刷新比「配置应有的任务 id」与「系统真实的集合」，一致则零写入，不一致才后台重写一次（实测常态追加≈0，异常一次性 7s）；启动自检前不对账、进行中不重复触发（**321 tests OK，63%**）← 前序：**v2.07.0**（commit `03d637f`）：计划可观测性——每条计划显示真实执行状态（上次/结果码翻译/下次）、每条计划「执行」按钮、失败一律留痕（events.log + error.log）、退出码区分 0/1/3、任务失败重试 3×1min、新增每日对账任务 `MonitorBrightness_SelfCheck`；**v2.06.1**（commit `7b6ea39`）：修非 UTF-8 代码页下 CLI 中文输出整行消失（入口固定 UTF-8 + `_out` 编码失败降级不丢行）；**v2.06.0**（commit `4b0cc62`）：布局模板与计划分开（模板可复用，schema 11，旧 snapshot_tasks 自动合并迁移）；一条计划一个 Windows 任务；虚拟屏全链路可控（接回/断开/分辨率/刷新率/主屏）；开关注册失败回滚、启动自检不弹窗（**298 tests OK，63%**）——单测禁止真实 PowerShell；主程序保持单一拓扑路径；发布主 zip 只含 exe　← 前序：**v2.04.6**（commit `69c54e6`）：逐屏亮度大字 + 恢复按钮上移（262 tests）　← 前序：**v2.04.5**（commit `d2455bd`）：恢复兜底收紧（262 tests）　← 前序：**v2.04.4**（commit `ebdb423`）：恢复流程收口 + 源码路径（262 tests）　← 前序：**v2.04.0**（commit `df3f0c5`）：移除 DDC 待机/系统级熄灭/唤醒阶梯，拓扑成为唯一路径（260 tests）　← 前序：**v2.03.1**（commit `1b472cc`）：滚轮改进程级路由，修 `unbind_all` 清空全局绑定（212 tests）　← 前序：**v2.01.25**（commit `a95fcea`）：交互修复 + 三轮走查 + 配置便携化 + 默认拓扑断开（170 tests）　← 前序：**v2.01.0**（commit `9250e97`）：**设计纠偏**——程序不再维护任何屏幕状态账（删 `screen_state` 三字段与全部读写点）；拓扑接回改为「现读当前拓扑 + 现算 mode」，不再恢复历史快照（94 tests）　← 更早：**v2.00.1**（commit `1c5c0de`）：E3/E4 + GUI 显示断开屏 + 场景走查第 1、2 轮（76 tests）　← 更早：`f24514b`（第 1 轮，69 tests）：2026-11-27（commit `7ea0b07`）按单项目规范 2.1.5 整理：README / DEVELOPMENT 拆分、13 篇问题记录、repo-kit 2.9.1、CI 接入回归测试　← 更早：2026-11-17（commit `9777404`）接入机器层并压缩 AGENTS
+> 📌 **文档基线**：2026-12-15（commit `5da84de`，打包 `3583e30`）**v2.15.1**：启动自检先读任务 XML 对账（Command/Arguments/触发器/设置全一致则零 PowerShell 写入；另一份仍存在的安装不碰；旧路径已不存在仍静默重建）；打包默认改 onedir（`--diag-log` 冷启动 2426ms → 116ms）；**383 tests OK**）← 前序：2026-12-04（工作区）**v2.15.0**：模板编辑分辨率/刷新率分开选（物理屏首项「不变」），每块屏显示当前模式；编辑器按稳定锚点解析设备（`DISPLAYn` 换号/熄灭屏也能编辑全部模式）；`--set-refresh` 仍只改刷新率（**375 tests OK**）← 前序：2026-12-04 **v2.14.0**：模板编辑器按锚点解析设备、物理屏可选「分辨率+刷新率」或「不变」（373 tests OK）← 前序：2026-12-04 **v2.13.0**：物理屏刷新率——`--set-refresh`、模板/计划只写 `DM_DISPLAYFREQUENCY`（先枚举再写、写后回读），`--list`/`--diag` 回显当前 Hz（367 tests OK）← 前序：2026-12-03（commit `82c8143`）**v2.12.1**：模板失效只在模板行右侧显示「失效」（悬停列出缺失锚点，无横幅/弹窗）；设置页删除“熄灭方式：拓扑断开（固定）”静态行。v2.12.0 新增只读校验 `template_problems`（锚点按 connected 判定，inactive 不算失效），启动自检/保存/删除后异步重算。v2.11.2 修 `Card._resize` 用旧 `winfo_height()` 判重导致 render 后卡片停在中间高度（新建模板被裁、保存后错位）。更早：模板下拉 + 倒计时恢复、模板行执行、定时状态换行；删除未挂载的每日定时 UI 与死方法，保留 `schedule.py`/CLI；CCD 锚点去 adapter LUID；修状态刷新 MRO 覆盖；预设即存、滑块跟随；锁屏 rc=5 提示（**347 tests OK**，阶段/经验总结见 docs）← 前序：2026-12-01（commit `caacba9`）**v2.09.0**：双栏布局——左栏显示器/状态卡/亮度、右栏模板与计划，窗口从 523×1260（超出需滚动）改成 851×736（一屏放下），四个面板加可选 `parent`、回调与任务逻辑未动（**352 tests OK**）← 前序：2026-11-30（commit `2c703d5`）**v2.08.2**：删除前先验归属——读任务 `Actions[0].Execute`（源码态再比 `Arguments` 里的脚本路径），只删本安装建的任务；档位族 `_Schedule`/`_CatchUp` 移出快照清理名单；`ensure_snapshot_tasks` 拆成 `sync_snapshot_tasks`（只补）与 `apply_snapshot_tasks`（补齐+回收）；删除一律回传 `PRUNED=` 写 events.log（**349 tests OK，65%**）← 前序：**v2.08.1**（commit `2133546`）：启动自检不再注销任务——`sync_snapshot_tasks` 只补不缺；起因是空配置的便携拷贝一启动就把另一份安装的 5 条计划任务静默删光（**335 tests OK，65%**）← 前序：**v2.08.0**（commit `344256b`）：程序图标——`tools/make_icon.py` 用 pycairo 描述几何，直出 `assets/icon.svg` 与七档 ICO，exe PE 资源 / 窗口 `iconbitmap(default=…)` / 托盘共用同一份；≤24px 单独降级（去光线、太阳放大、支架加粗）；缺资源只降级但留 `icon.missing` dlog（**331 tests OK，65%**，`py -m coverage run -m unittest tests.test_core tests.test_architecture` + `.coveragerc` 口径）← 前序：**v2.07.1**（commit `3d18714`）：刷新即对账——每次刷新比「配置应有的任务 id」与「系统真实的集合」，一致则零写入，不一致才后台重写一次（实测常态追加≈0，异常一次性 7s）；启动自检前不对账、进行中不重复触发（**321 tests OK，63%**）← 前序：**v2.07.0**（commit `03d637f`）：计划可观测性——每条计划显示真实执行状态（上次/结果码翻译/下次）、每条计划「执行」按钮、失败一律留痕（events.log + error.log）、退出码区分 0/1/3、任务失败重试 3×1min、新增每日对账任务 `MonitorBrightness_SelfCheck`；**v2.06.1**（commit `7b6ea39`）：修非 UTF-8 代码页下 CLI 中文输出整行消失（入口固定 UTF-8 + `_out` 编码失败降级不丢行）；**v2.06.0**（commit `4b0cc62`）：布局模板与计划分开（模板可复用，schema 11，旧 snapshot_tasks 自动合并迁移）；一条计划一个 Windows 任务；虚拟屏全链路可控（接回/断开/分辨率/刷新率/主屏）；开关注册失败回滚、启动自检不弹窗（**298 tests OK，63%**）——单测禁止真实 PowerShell；主程序保持单一拓扑路径；发布主 zip 只含 exe　← 前序：**v2.04.6**（commit `69c54e6`）：逐屏亮度大字 + 恢复按钮上移（262 tests）　← 前序：**v2.04.5**（commit `d2455bd`）：恢复兜底收紧（262 tests）　← 前序：**v2.04.4**（commit `ebdb423`）：恢复流程收口 + 源码路径（262 tests）　← 前序：**v2.04.0**（commit `df3f0c5`）：移除 DDC 待机/系统级熄灭/唤醒阶梯，拓扑成为唯一路径（260 tests）　← 前序：**v2.03.1**（commit `1b472cc`）：滚轮改进程级路由，修 `unbind_all` 清空全局绑定（212 tests）　← 前序：**v2.01.25**（commit `a95fcea`）：交互修复 + 三轮走查 + 配置便携化 + 默认拓扑断开（170 tests）　← 前序：**v2.01.0**（commit `9250e97`）：**设计纠偏**——程序不再维护任何屏幕状态账（删 `screen_state` 三字段与全部读写点）；拓扑接回改为「现读当前拓扑 + 现算 mode」，不再恢复历史快照（94 tests）　← 更早：**v2.00.1**（commit `1c5c0de`）：E3/E4 + GUI 显示断开屏 + 场景走查第 1、2 轮（76 tests）　← 更早：`f24514b`（第 1 轮，69 tests）：2026-11-27（commit `7ea0b07`）按单项目规范 2.1.5 整理：README / DEVELOPMENT 拆分、13 篇问题记录、repo-kit 2.9.1、CI 接入回归测试　← 更早：2026-11-17（commit `9777404`）接入机器层并压缩 AGENTS
 > **更新文档/代码后，请更新此行**（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 > 🗂 阶段总结：`docs/阶段总结-2026-12-03.md`（v2.11.2 阶段；v2.12.x 为失效提示增量）
-> 🧠 经验总结：`docs/经验总结-2026-12-03.md`（持久标识 / Tk 布局 / MRO / 部署闭环等）
+> 🧠 经验总结：`docs/经验总结-2026-12-03.md`（持久标识 / Tk 布局 / MRO / 部署闭环等）；
+> `docs/经验总结-2026-12-15.md`（onedir 分发 / 启动零写入 / 任务归属 / 部署清单）
 
 ## 最高优先级硬约束（v1.9.3 起，高于其它一切规则）
 
@@ -38,7 +39,7 @@
 - 显示器控制：**Windows `dxva2` 原生 DDC/CI**（VCP `0x10` 亮度 / `0x60` 输入源 /
   `0xD6` 电源模式）。v1.7.0 起**不再使用 `monitorcontrol`**（它在 Python 3.14 上枚举会崩，
   且与自己的枚举各排一次序）
-- 打包：**PyInstaller** `--onefile --windowed`
+- 打包：**PyInstaller**，`_build.py` 默认 `--onedir --windowed`；`MB_BUILD_ONEFILE=1` 出单文件便携版
 - 定时：Windows **任务计划程序**，v1.1.0 起改用 **PowerShell `Register-ScheduledTask`**
   （**不再用 `schtasks.exe`**，原因见下方关键坑）
 
@@ -55,7 +56,7 @@
 ## 约定
 
 - UI 文案、代码注释、文档统一用**中文**
-- 单文件交付：主脚本独立可运行，无外部资源依赖
+- 源码单文件：主脚本独立可运行，无外部资源依赖（exe 默认 onedir，部署需带 `_internal/`）
 - **公开仓库红线**：禁止提交 token / 密码 / API Key / 本地绝对路径 / 个人信息
 
 ## 常用命令
@@ -73,8 +74,8 @@ python monitor_brightness.py --set-refresh 0 144  # 只改刷新率（支持档�
 python -m unittest discover -s tests -v         # 不碰硬件的回归测试
 ```
 
-- 打包：见 [README](README.md)「从源码运行」
-- 验证 exe（**无副作用**）：`MonitorBrightness.exe --set 0 abc` → 应退出码 `2` 并报参数错误；
+- 打包：`py _build.py`（默认 onedir，产物 `dist/MonitorBrightness/`；`MB_BUILD_ONEFILE=1` 出单文件）；见 [README](README.md)「从源码运行」
+- 验证 exe（**无副作用**）：`dist/MonitorBrightness/MonitorBrightness.exe --set 0 abc` → 应退出码 `2` 并报参数错误；
   `--selftest` 应打印档位表且退出码 `0`。
   ⚠️ **不要**拿真参数试跑（`--set 0 50` 会真的改显示器的亮度）。
 

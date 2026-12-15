@@ -38,6 +38,7 @@ last_reviewed: 2026-12-01
 | [架构](架构.md) | 数据流、分层与真实函数名、GUI 结构、持久化、健康度与已知债务 |
 | [问题记录](问题记录/) | 16 篇一坑一篇（模板与 knowledge-base 完全一致，可直接提炼） |
 | [计划任务生命周期设计](计划任务生命周期设计.md) | 计划任务的归属判据、补齐/回收分离、9 条缺陷与 P0/P1/P2 改造方案（含初审复核附录） |
+| [经验总结-2026-12-15](经验总结-2026-12-15.md) | onedir 分发与启动零写入的可复用经验：测量口径、任务归属、部署核对清单 |
 | [architecture-review.md](architecture-review.md) | 架构复盘：模块边界与耦合点 |
 | [rollback-classification.md](rollback-classification.md) | 回滚分类：哪些改动可回滚、哪些不可 |
 | [rootcause-latency.md](rootcause-latency.md) | 延迟根因分析：从测量到定位 |
