@@ -75,14 +75,24 @@ class SnapshotPanel:
 
     def _build_restore_head(self, head, cfg):
         """右上角：模板下拉 + 秒数 + 「倒计时恢复」。从右往左 pack：
-        恢复在最右（角上），依次向左是秒、秒数框、模板下拉。
+        恢复在最右（角上），依次向左是反馈位、秒数框、模板下拉。
+
+        v2.16.8：标题行可用宽度实测只有 301px（窗口 801 宽，右栏就这么多），
+        原来的 16 字下拉 + 左侧提示会整整溢出 77px，文字被裁。现在：
+        下拉收窄到 10 字（名称左对齐、超长由控件裁切），秒数 4→3 位，
+        再用**固定像素宽**的反馈位顶替原来的「秒」字 —— 平时显示「秒」，
+        保存后显示「已保存✓」，切换文本不影响整行宽度。
         """
         self.restore_btn = Button(head, "倒计时恢复", self._do_restore,
                                   kind="primary", height=26, width=80)
         self.restore_btn.pack(side="right")
-        Label(head, "秒", size=8, color=UI["text3"],
-              bg=UI["card"]).pack(side="right")
-        self.sec_spin = ttk.Spinbox(head, from_=0, to=60, width=4,
+        self.save_box = tk.Frame(head, width=60, height=18, bg=UI["card"])
+        self.save_box.pack_propagate(False)
+        self.save_box.pack(side="right", padx=(0, 4))
+        self.save_label = Label(self.save_box, "秒", size=8,
+                                color=UI["text3"], bg=UI["card"])
+        self.save_label.pack(side="right")
+        self.sec_spin = ttk.Spinbox(head, from_=0, to=60, width=3,
                                     justify="center")
         # v2.16.6：秒数进配置，不再写死 3 秒（用户：改了重启就变回去）
         self.sec_spin.set(_safe_int(cfg.get("restore_seconds"), 3))
@@ -92,13 +102,10 @@ class SnapshotPanel:
         for seq in ("<<Increment>>", "<<Decrement>>", "<KeyRelease>",
                     "<Return>", "<FocusOut>"):
             self.sec_spin.bind(seq, self._save_sec)
-        self.tpl_box = ttk.Combobox(head, state="readonly", width=16)
+        # ttk.Combobox 不支持 -anchor（那是 tk.Entry 的选项），默认就是左对齐；
+        # 名称过长由控件自己裁切，get() 仍返回全名，render() 的选中项匹配不受影响。
+        self.tpl_box = ttk.Combobox(head, state="readonly", width=10)
         self.tpl_box.pack(side="right", padx=(0, 6))
-        # v2.16.7：保存后给一行轻提示（用户：保存了要有反馈）。
-        # 挂在标题行左侧空白处，不挤动右侧那组控件；1.5 秒自动消失。
-        self.save_hint = Label(head, "", size=8, color=UI["green"],
-                               bg=UI["card"])
-        self.save_hint.pack(side="left", padx=(0, 6))
         self._save_hint_job = None
 
     def _save_sec(self, _event=None):
@@ -111,22 +118,22 @@ class SnapshotPanel:
             return
         self.cfg["restore_seconds"] = sec     # 立刻生效，避免同一会话里读旧值
         self.app.apply_setting("restore_seconds", sec)
-        self._flash_saved(sec)
+        self._flash_saved()
 
-    def _flash_saved(self, sec):
-        """「已保存」提示：重复保存时重置计时，不会叠出多条 after。"""
+    def _flash_saved(self):
+        """「已保存」提示：1.5 秒后回到「秒」；重复保存重置计时。"""
         if self._save_hint_job is not None:
             try:
-                self.save_hint.after_cancel(self._save_hint_job)
+                self.save_box.after_cancel(self._save_hint_job)
             except Exception:
                 pass
-        self.save_hint.configure(text="已保存 %d 秒 ✓" % sec)
-        self._save_hint_job = self.save_hint.after(1500, self._clear_saved)
+        self.save_label.configure(text="已保存✓", fg=UI["green"])
+        self._save_hint_job = self.save_box.after(1500, self._clear_saved)
 
     def _clear_saved(self):
         self._save_hint_job = None
         try:
-            self.save_hint.configure(text="")
+            self.save_label.configure(text="秒", fg=UI["text3"])
         except Exception:
             pass
 

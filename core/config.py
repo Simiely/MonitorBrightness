@@ -22,7 +22,7 @@ from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
-APP_VERSION = "2.16.7"     # 保存倒计时秒数后给 UI 反馈（「已保存 N 秒 ✓」）
+APP_VERSION = "2.16.8"     # 倒计时恢复标题行重排：反馈位固定 60px，文字不再被裁
 
 # ============================================================
 # 一、配置读写（设置项的唯一声明表在此，其余全部由它派生）

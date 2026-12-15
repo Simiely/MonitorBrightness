@@ -659,20 +659,31 @@ class SnapshotPanelStatusTest(unittest.TestCase):
         self.assertEqual(panel.saved, [])
 
     def test_restore_seconds_save_shows_hint(self):
-        """v2.16.7：保存秒数要有 UI 反馈，且 1.5s 后自动消失。"""
+        """v2.16.8：反馈位上显示「已保存✓」，1.5s 后回到「秒」。"""
         panel = self._panel()
         panel.sec_spin.set("9")
         panel._save_sec()
-        self.assertIn("已保存 9 秒", panel.save_hint.cget("text"))
+        self.assertEqual(panel.save_label.cget("text"), "已保存✓")
         panel._clear_saved()
-        self.assertEqual(panel.save_hint.cget("text"), "")
+        self.assertEqual(panel.save_label.cget("text"), "秒")
 
     def test_restore_seconds_unchanged_does_not_flash(self):
         """值没变时不该闪提示（点进点出、重复回车都不算保存）。"""
         panel = self._panel()               # 配置默认 3，框里也是 3
         panel._save_sec()
-        self.assertEqual(panel.save_hint.cget("text"), "")
+        self.assertEqual(panel.save_label.cget("text"), "秒")
         self.assertEqual(panel.saved, [])
+
+    def test_head_row_uses_fixed_feedback_width(self):
+        """v2.16.8：反馈位固定像素宽，切文本不能让整行变宽（标题行只有 301px）。"""
+        panel = self._panel()
+        panel.save_label.configure(text="秒")
+        before = panel.save_label.master.winfo_reqwidth()
+        panel.save_label.configure(text="已保存✓")
+        after = panel.save_label.master.winfo_reqwidth()
+        self.assertEqual(before, after)
+        self.assertLessEqual(panel.save_label.winfo_reqwidth(), 60,
+                             "提示文字必须塞得进 60px 的反馈位")
 
     def test_do_restore_persists_seconds(self):
         panel = self._panel()
