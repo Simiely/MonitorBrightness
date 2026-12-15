@@ -297,6 +297,12 @@ function Write-Log([string]$msg) {
     } catch { }
 }
 
+function Clear-Temp {
+    # 失败路径也要清掉暂存与下载包，否则一次失败就在安装目录留下 ~44MB
+    Remove-Item -LiteralPath $Staging -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $LogDir 'update.zip') -Force -ErrorAction SilentlyContinue
+}
+
 function Undo-Update {
     # 先清掉放了一半的新文件，再把 .old 改回来
     if ($script:newPlaced) {
@@ -322,6 +328,7 @@ while ((Get-Date) -lt $deadline) {
 }
 if (Get-Process -Id $OldPid -ErrorAction SilentlyContinue) {
     Write-Log ('旧进程 {0} 30 秒内没退出，放弃（文件未改动）' -f $OldPid)
+    Clear-Temp
     exit 3
 }
 
@@ -335,6 +342,7 @@ while ($true) {
     } catch {
         if ((Get-Date) -gt $deadline) {
             Write-Log 'exe 仍被占用（可能还有另一份实例在跑），放弃（文件未改动）'
+            Clear-Temp
             exit 4
         }
         Start-Sleep -Milliseconds 250
@@ -356,6 +364,7 @@ try {
     Write-Log ('换文件失败：{0}' -f $_.Exception.Message)
     Undo-Update
     Start-Process -FilePath $Exe -WorkingDirectory $AppDir -ErrorAction SilentlyContinue | Out-Null
+    Clear-Temp
     exit 5
 }
 
@@ -366,6 +375,7 @@ try {
     Write-Log ('新版本无法启动：{0}，回滚' -f $_.Exception.Message)
     Undo-Update
     Start-Process -FilePath $Exe -WorkingDirectory $AppDir -ErrorAction SilentlyContinue | Out-Null
+    Clear-Temp
     exit 6
 }
 Start-Sleep -Milliseconds 1500
@@ -374,6 +384,7 @@ if ($proc.HasExited) {
     Write-Log ('新版本启动后立即退出（ExitCode={0}），回滚' -f $proc.ExitCode)
     Undo-Update
     Start-Process -FilePath $Exe -WorkingDirectory $AppDir -ErrorAction SilentlyContinue | Out-Null
+    Clear-Temp
     exit 7
 }
 

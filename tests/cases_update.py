@@ -274,7 +274,7 @@ class ApplyScriptTest(_Tmp):
     def test_key_steps_present(self):
         text = updater.build_apply_script(self.APP, self.STAGING, 4321, "2.16.1")
         for must in ("Local\\MonitorBrightness.UpdateApply", "WaitOne",
-                     "$ExeOld", "'_internal.old'", "Undo-Update",
+                     "$ExeOld", "'_internal.old'", "Undo-Update", "Clear-Temp",
                      "Start-Sleep -Milliseconds 1500", "exit 7", "exit 0",
                      "$proc.HasExited", "Add-Content -LiteralPath $LogFile"):
             self.assertIn(must, text)
