@@ -49,6 +49,20 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "--selftest 退出码 $($p.ExitCode)" }
 
+      - name: 清理运行期文件
+        # --selftest 会把 app.start 写进 exe 同目录的 diag.log（v2.16.0 首版踩到，
+        # 资产里带上了 CI runner 的日志）。清掉并断言根目录只剩 exe 与 _internal。
+        shell: pwsh
+        run: |
+          $dir = "dist/MonitorBrightness"
+          Remove-Item "$dir/*.log", "$dir/*.log.1", "$dir/config.json",
+                      "$dir/default_layout.json" -Force -ErrorAction SilentlyContinue
+          $extra = Get-ChildItem $dir |
+                   Where-Object { $_.Name -notin @('MonitorBrightness.exe', '_internal') }
+          if ($extra) {
+            throw ("安装包根目录只应有 exe 与 _internal，多出：" + ($extra.Name -join ', '))
+          }
+
       - name: 压缩（根目录 = exe + _internal）
         # 客户端解压后直接找 MonitorBrightness.exe 与 _internal，别再套一层目录
         shell: pwsh
