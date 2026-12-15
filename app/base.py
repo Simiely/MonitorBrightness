@@ -185,6 +185,10 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
                height=24, pad_bg=UI["bg"], font_size=8).pack(side="right")
         Button(top, "说明", self.open_help, kind="ghost", width=52,
                height=24, pad_bg=UI["bg"], font_size=8).pack(side="right", padx=(0, 6))
+        # v2.16.5：检查更新挪到主界面顶部（用户要求）：入口就在说明旁边，
+        # 不用再翻设置页；点击后的流程（确认/下载/替换）与原来完全一致。
+        Button(top, "更新", self.check_update_manual, kind="ghost", width=52,
+               height=24, pad_bg=UI["bg"], font_size=8).pack(side="right", padx=(0, 6))
 
         # 两栏容器：放在 top 之下、底部留白之上。列宽由内容决定，不做均分 ——
         # 右栏计划行有 3 行文字，需要的宽度比左栏控制区大。

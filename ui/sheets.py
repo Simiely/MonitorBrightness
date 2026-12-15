@@ -550,11 +550,6 @@ class SettingsSheet(Sheet):
         about = self.section("关于")
         self.row(about, "版本", "", right_text="v%s" % APP_VERSION)
 
-        self.row(about, "在线更新",
-                 tip="读 GitHub 上的版本清单；有新版会下载并重启完成替换",
-                 builder=lambda p: Button(p, "检查更新", app.check_update_manual,
-                                          kind="link", height=22, font_size=8,
-                                          width=52).pack())
 
         def _config_path(p):
             Label(p, CONFIG_DIR, size=8, color=UI["text3"],

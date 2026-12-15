@@ -126,7 +126,6 @@ class UiSmokeTest(unittest.TestCase):
             apply_autostart=lambda *a, **k: None,
             export_diag=lambda: None,
             open_log_dir=lambda: None,
-            check_update_manual=lambda: None,
         )
         with unittest.mock.patch.object(ui_sheets_mod, "get_autostart",
                                         return_value=(False, "")), \
@@ -148,7 +147,6 @@ class UiSmokeTest(unittest.TestCase):
             apply_autostart=lambda *a, **k: None,
             export_diag=lambda: None,
             open_log_dir=lambda: None,
-            check_update_manual=lambda: None,
         )
         with unittest.mock.patch.object(ui_sheets_mod, "get_autostart",
                                         return_value=(False, "")), \
@@ -822,6 +820,14 @@ class TwoColumnLayoutTest(unittest.TestCase):
                        'BrightnessPanel(self, current_level(self.cfg)',
                        'SnapshotPanel(self, self.cfg, parent=right)'):
             self.assertIn(needle, src)
+
+    def test_update_button_sits_next_to_help(self):
+        """v2.16.5：检查更新入口在主界面顶部、说明旁边；设置页不再重复一行。"""
+        src = inspect.getsource(app_base_mod.App._build_ui)
+        self.assertIn('"更新", self.check_update_manual', src)
+        self.assertIn('"说明", self.open_help', src)
+        sheet_src = inspect.getsource(ui_sheets_mod.SettingsSheet._build_about)
+        self.assertNotIn("check_update_manual", sheet_src)
 
     def test_panels_honor_parent(self):
         """parent 注入后控件必须真的挂到对应栏，不是仍回退到 app.body。"""

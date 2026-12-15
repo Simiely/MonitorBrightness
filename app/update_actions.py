@@ -71,7 +71,7 @@ class _UpdateActions:
         if not is_newer(result["version"], APP_VERSION):
             return
         dlog("update.available", version=result["version"])
-        self.status_var.set("发现新版本 v%s，可在「设置 → 关于」里更新"
+        self.status_var.set("发现新版本 v%s，点右上角「更新」即可升级"
                             % result["version"])
 
     # ---------- 下载 ----------
