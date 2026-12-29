@@ -4,6 +4,7 @@
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 import snapshot_schedule as snap_mod
 import app.snapshot_actions as snap_actions
+import core.task_scheduler as task_sched_mod
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
     TempConfigCase, app_base_mod, app_cli_entry_mod, datetime, html, mb,
@@ -168,7 +169,7 @@ class ScheduleSubprocessTest(unittest.TestCase):
     def test_timeout_returns_124(self):
         import subprocess
         with unittest.mock.patch.object(
-                schedule_mod.subprocess, "run",
+                task_sched_mod.subprocess, "run",
                 side_effect=subprocess.TimeoutExpired("powershell", 90)):
             code, out = schedule_mod._ps("Write-Output ok", timeout=90)
         self.assertEqual(code, 124)
@@ -176,7 +177,7 @@ class ScheduleSubprocessTest(unittest.TestCase):
 
     def test_missing_powershell_returns_127(self):
         with unittest.mock.patch.object(
-                schedule_mod.subprocess, "run",
+                task_sched_mod.subprocess, "run",
                 side_effect=OSError("access denied")):
             code, out = schedule_mod._ps("Write-Output ok")
         self.assertEqual(code, 127)
@@ -940,3 +941,83 @@ class SnapshotOwnershipTest(TempConfigCase):
         fake = types.SimpleNamespace()
         self.assertEqual(
             snap_actions._SnapshotActions._log_pruned(fake, "REGISTER_OK"), 0)
+
+
+class SharedTaskAdapterTest(TempConfigCase):
+    """架构治理 P1：PowerShell 计划任务原语收口到 core.task_scheduler。"""
+
+    def _register(self, **over):
+        cfg = mb.default_config()
+        cfg.update(over)
+        return mb.build_register_script(cfg)
+
+    def test_both_families_share_one_adapter(self):
+        """两族用的引号/触发器/settings 原语必须是同一份实现（DRY）。"""
+        self.assertIs(schedule_mod._ps_quote, task_sched_mod._ps_quote)
+        self.assertIs(snap_mod._ps_quote, schedule_mod._ps_quote)
+        self.assertIs(snap_mod._ps_trigger_expr, schedule_mod._ps_trigger_expr)
+        self.assertIs(snap_mod._ps_script, schedule_mod._ps_script)
+        self.assertIs(schedule_mod._task_definition, task_sched_mod._task_definition)
+        self.assertIs(snap_mod._read_task_xml, task_sched_mod._read_task_xml)
+
+    def test_action_builder_shared(self):
+        exe, arg = schedule_mod._task_action(mb.default_config())
+        want_exe, want_arg = task_sched_mod.task_action("--apply-schedule", schedule_mod.__file__)
+        self.assertEqual(exe, want_exe)
+        self.assertEqual(arg, want_arg)
+        self.assertIn("--apply-schedule", arg)
+
+    def test_schedule_register_scripts_carry_ownership_guard(self):
+        for catch_up in (True, False):
+            script = self._register(catch_up_on_logon=catch_up)
+            self.assertIn("function Is-Mine", script)
+            self.assertIn("function Test-CanTake", script)
+            self.assertIn("REBUILT=SKIPPED_FOREIGN", script)
+            if catch_up:
+                self.assertIn("CATCHUP=SKIPPED_FOREIGN", script)
+            self.assertIn("if (-not (Test-CanTake $t)) { continue }", script)
+
+    def test_schedule_unregister_never_deletes_by_name_only(self):
+        """档位族清理：每条 Unregister 之前必须有归属/接管判据，不能只凭名字删。"""
+        script = schedule_mod.build_unregister_script()
+        self.assertIn("function Is-Mine", script)
+        self.assertIn("function Test-CanTake", script)
+        self.assertIn("UNREGISTER_OK", script)
+        pos = 0
+        seen = 0
+        while True:
+            i = script.find("Unregister-ScheduledTask", pos)
+            if i < 0:
+                break
+            seen += 1
+            guard = script.rfind("if (-not (Test-CanTake $t)) { continue }", 0, i)
+            self.assertGreaterEqual(guard, 0, "unregister 前缺少归属校验")
+            pos = i + 1
+        self.assertGreaterEqual(seen, 1)
+        self.assertNotIn("foreach ($n in @(", script)
+
+    def test_foreign_install_task_is_not_mine(self):
+        """语义复刻：action 指向别家 exe → 不属于本安装，注册/清理都会跳过。"""
+        exe, script_path = schedule_mod.owner_signature(mb.__file__)
+        xml = (
+            "<Task><Actions><Exec>"
+            "<Command>D:\\OtherInstall\\MonitorBrightness.exe</Command>"
+            "<Arguments>--apply-schedule</Arguments>"
+            "</Exec></Actions></Task>")
+        command, arguments = mb._task_definition(xml)
+        self.assertNotEqual(os.path.normcase(command), os.path.normcase(exe))
+        self.assertNotIn("OtherInstall", exe)
+        self.assertIn("monitor_brightness.py", script_path)
+        self.assertFalse(task_sched_mod.is_owner_match(
+            exe, script_path, command, arguments))
+        # 别家 exe 仍在 → 不可接管（不删、不改注册）
+        self.assertFalse(task_sched_mod.can_take(
+            exe, script_path, command, arguments,
+            path_exists=lambda p: True))
+        # 旧构建目录已不存在 → 允许接管本安装历史残留
+        self.assertTrue(task_sched_mod.can_take(
+            exe, script_path, "D:\\OldBuild\\MonitorBrightness.exe",
+            "--apply-schedule", path_exists=lambda p: False))
+        # 本安装（同 exe + 同脚本路径）→ 归属本安装
+        self.assertTrue(task_sched_mod.is_owner_match(
+            exe, script_path, exe, '"%s" --apply-schedule' % script_path))

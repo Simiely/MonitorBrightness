@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core.config as cfg_mod
 from core import state as _core_state
 import core.logging as log_mod
+import core.task_scheduler as task_sched_mod
 import domain.slots as slots_mod
 import hw.ccd as hw_ccd
 import hw.ccd_structs as hw_structs
@@ -47,15 +48,16 @@ import hw.winfollow as hw_winfollow
 import monitor_brightness as mb
 import schedule as schedule_mod
 import schedule_report as sched_report_mod
+import snapshot_schedule as snapshot_sched_mod
 import service as svc_mod
 import ui.sheets as ui_sheets_mod
 
 # R2：同一个函数可能同时绑在主文件与多个 hw/service 模块里。测试 patch 必须
 # 覆盖**调用方所在的那个绑定**，否则 mock 根本不会被调用到。这里用同一个
 # mock 实例同时 patch 所有持有该名字的模块，`as x` 拿到的仍是这个实例。
-_PATCH_MODULES = (mb, cfg_mod, log_mod, slots_mod, hw_ddc, hw_structs, hw_ccd,
+_PATCH_MODULES = (mb, cfg_mod, log_mod, task_sched_mod, slots_mod, hw_ddc, hw_structs, hw_ccd,
                   hw_topology, hw_geometry, hw_winfollow, svc_mod,
-                  schedule_mod, sched_report_mod, cli_mod, ui_sheets_mod,
+                  schedule_mod, sched_report_mod, snapshot_sched_mod, cli_mod, ui_sheets_mod,
                   app_settings_mod, app_diag_mod, app_common_mod,
                   app_bright_mod, app_power_mod, app_schedule_mod,
                   app_layout_mod, app_base_mod)

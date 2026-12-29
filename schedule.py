@@ -3,20 +3,23 @@
 
 负责 PowerShell 脚本生成、注册/查询/自检与档位下发；界面控制器在上层。
 """
-import html
 import os
-import re
-import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 
 from core.config import load_config
 from core.logging import _write_event_log, dlog
+from core.task_scheduler import (
+    NO_WINDOW as _NO_WINDOW, TASKS_DIR,
+    _fp_text, _ps, _ps_quote, _ps_script, _ps_trigger_expr,
+    _ps_trigger_line, _read_task_xml as _read_task_xml_raw, _same_path,
+    _settings_block, _slot_trigger_fingerprint, _task_definition, _xml_flag,
+    _xml_trigger_fingerprint, owner_signature, ownership_lines,
+    settings_command, source_runner, takeover_lines, task_action,
+)
 from core.util import _short_dt
 from domain.slots import _minutes, active_slot_dict
-from domain.timeutil import (
-    WEEKDAY_LABELS, WEEKDAY_NAMES_PS, normalize_days, parse_hhmm, slots_for_weekday,
-)
+from domain.timeutil import parse_hhmm, slots_for_weekday
 from hw.ddc import set_brightness_many
 from service import resolve_monitors, screen_off_cfg, screen_on_cfg
 from schedule_report import (
@@ -78,45 +81,6 @@ def apply_schedule(cfg=None):
 #       必须走 PowerShell 的 -StartWhenAvailable，
 #       否则电脑关机 / 睡眠错过时间点后任务不会补跑（v1.0.0 的定时 bug 根因）。
 # ============================================================
-_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-
-def _ps(script, timeout=90):
-    """执行一段 PowerShell，返回 (returncode, 输出文本)。"""
-    exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
-                       "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-    if not os.path.exists(exe):
-        exe = "powershell"
-    try:
-        proc = subprocess.run(
-            [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-Command", script],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=timeout,
-            creationflags=_NO_WINDOW,
-        )
-    except subprocess.TimeoutExpired:
-        # 计划任务被安全软件/组策略卡住时，不能让 TimeoutExpired 冒到 CLI
-        # 入口变成 traceback；返回统一的 124（与 timeout(1) 同口径）。
-        return 124, "PowerShell 超时（%ss）" % timeout
-    except OSError as e:
-        return 127, "无法启动 PowerShell：%s" % e
-    out = proc.stdout.decode("mbcs", "replace") if proc.stdout else ""
-    return proc.returncode, out.strip()
-
-def _ps_quote(text):
-    return "'" + str(text).replace("'", "''") + "'"
-
-def _ps_script(lines):
-    """把 PowerShell 语句拼成一段脚本。
-
-    ⚠️ 必须用**换行**拼接，绝不能用 '; '：
-    `foreach (...) { ... ; else { ... } }` 这种把分号插在 `}` 和 `else` 之间的写法
-    在 PowerShell 里是**语法错误**（实测报「无法将"else"项识别为 cmdlet」），
-    整段解析失败 → 退出码非 0 → 界面显示「任务计划状态：读取失败」。
-    """
-    return "\n".join(lines)
-
 def task_target():
     """返回 (要执行的程序, 需要前置的参数)。
 
@@ -126,15 +90,19 @@ def task_target():
     """
     if getattr(sys, "frozen", False):
         return sys.executable, ""
-    script = os.path.abspath(__file__)
-    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    runner = pyw if os.path.exists(pyw) else sys.executable
-    return runner, '"%s"' % script
+    return source_runner(), '"%s"' % os.path.abspath(__file__)
+
 
 def _task_action(cfg):
     """当前进程应写进任务的 (程序路径, 参数)。"""
-    exe, prefix = task_target()
-    return exe, (prefix + " --apply-schedule").strip()
+    return task_action("--apply-schedule", os.path.abspath(__file__))
+
+
+def _ownership_lines():
+    """档位族脚本的 PowerShell 头：归属判据（Is-Mine）+ 接管判据（Test-CanTake）。"""
+    exe, script = owner_signature(os.path.abspath(__file__))
+    return ownership_lines(exe, script) + takeover_lines()
+
 
 def task_signature(cfg):
     """任务"指纹"：程序路径 + 参数 + 全部触发时间。用于启动自检与日志。"""
@@ -142,55 +110,43 @@ def task_signature(cfg):
     times = ",".join(str(s.get("time", "")) for s in cfg.get("slots", []))
     return "%s|%s|%s" % (os.path.normcase(os.path.abspath(exe)), arg, times)
 
-def _ps_trigger_expr(slot):
-    """一档 → 一条 `New-ScheduledTaskTrigger` 表达式（不带外层括号）。
-
-    v2.02.0：`days` 非空且不是全 7 天时用 `-Weekly`（任务计划程序里能直接看到
-    "只在周一、三、五"）；空 = 每天，仍用 `-Daily`，与旧版注册结果完全一致。
-    v2.05.1 拆出 expr：快照任务要逐条 `$t0 = <expr>`，旧的 `@( (expr), ... )`
-    写法带括号，不能直接赋值。
-    """
-    days = normalize_days(slot.get("days"))
-    at = _ps_quote(slot["time"])
-    if not days:
-        return "New-ScheduledTaskTrigger -Daily -At %s" % at
-    names = ",".join(WEEKDAY_NAMES_PS[d - 1] for d in days)
-    return ("New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 "
-            "-DaysOfWeek %s -At %s" % (names, at))
-
-
-def _ps_trigger_line(slot):
-    """一档 → 触发器数组里的一行（带缩进与外层括号，保持旧输出逐字不变）。"""
-    return "  (%s)" % _ps_trigger_expr(slot)
 
 def _register_header_lines(exe, arg, slots):
-    """PowerShell 头：执行策略、动作、设置、清遗留任务、触发器数组。"""
+    """PowerShell 头：执行策略、归属判据、动作、设置、清遗留任务、触发器数组。"""
     lines = [
         "$ErrorActionPreference = 'Stop'",
+    ]
+    lines += _ownership_lines()
+    lines += [
         # -AtLogOn 必须带 -User，否则会被当成"任意用户登录"、非管理员注册直接拒绝访问
         "$me = $env:USERNAME; if (-not $me) "
         "{ $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name }",
         "$action = New-ScheduledTaskAction -Execute %s -Argument %s" % (_ps_quote(exe), _ps_quote(arg)),
         # StartWhenAvailable = 错过计划时间（关机/睡眠）后尽快补跑；schtasks.exe 无此开关
-        "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable "
-        "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
-        "-MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)",
-        # 只清历史遗留任务名；当前任务不再先删后建
-        "foreach ($n in @(%s)) { Unregister-ScheduledTask -TaskName $n "
-        "-Confirm:$false -ErrorAction SilentlyContinue }"
-        % ", ".join(_ps_quote(x) for x in _LEGACY_TASKS),
+        settings_command(exec_limit_minutes=10),
+        # 只清历史遗留任务名，且必须通过归属/接管判据（v2.16.x 架构治理：不再只凭名字删）
+        "$watched = @(%s)" % ", ".join(_ps_quote(x) for x in _LEGACY_TASKS),
+        "foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {",
+        "  $n = [string]$t.TaskName",
+        "  if (-not ($watched -contains $n)) { continue }",
+        "  if (-not (Test-CanTake $t)) { continue }",
+        "  Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue",
+        "}",
         "$triggers = @(",
     ]
     for x in slots:
         lines.append(_ps_trigger_line(x))
     return lines
 
+
 def _register_task_lines(slots):
-    """主定时任务：原地更新优先，失败回退删后建。"""
+    """主定时任务：原地更新优先，失败回退删后建；别家安装的任务不接管。"""
     return [
         ")",
         "$old = Get-ScheduledTask -TaskName '%s' -ErrorAction SilentlyContinue" % TASK_SCHEDULE,
-        "if ($old) {",
+        "if ($old -and -not (Test-CanTake $old)) {",
+        "  Write-Output 'REBUILT=SKIPPED_FOREIGN'",
+        "} elseif ($old) {",
         "  try {",
         "    Set-ScheduledTask -TaskName '%s' -Action $action -Trigger $triggers "
         "-Settings $settings -Description %s -ErrorAction Stop | Out-Null"
@@ -211,8 +167,9 @@ def _register_task_lines(slots):
         "}",
     ]
 
+
 def _register_catchup_lines(enabled):
-    """登录补跑任务：独立 try/catch，失败不影响主任务。"""
+    """登录补跑任务：独立 try/catch，失败不影响主任务；别家安装的任务不接管。"""
     lines = []
     if enabled:
         # 单独 try/catch：这条失败也不能拖垮定时任务，失败原因要能带回界面
@@ -220,22 +177,29 @@ def _register_catchup_lines(enabled):
             "$tLogon = New-ScheduledTaskTrigger -AtLogOn -User $me",
             "$tLogon.Delay = 'PT30S'",
             "$g = Get-ScheduledTask -TaskName '%s' -ErrorAction SilentlyContinue" % TASK_CATCHUP,
-            "try {",
-            "  if ($g) {",
-            "    Set-ScheduledTask -TaskName '%s' -Action $action -Trigger $tLogon -Settings $settings "
+            "if ($g -and -not (Test-CanTake $g)) {",
+            "  Write-Output 'CATCHUP=SKIPPED_FOREIGN'",
+            "} else {",
+            "  try {",
+            "    if ($g) {",
+            "      Set-ScheduledTask -TaskName '%s' -Action $action -Trigger $tLogon -Settings $settings "
             "-Description 'MonitorBrightness: 登录后按当前时间校准亮度（补上错过的切换点）' "
             "-ErrorAction Stop | Out-Null" % TASK_CATCHUP,
-            "  } else {",
-            "    Register-ScheduledTask -TaskName '%s' -Action $action -Trigger $tLogon -Settings $settings "
+            "    } else {",
+            "      Register-ScheduledTask -TaskName '%s' -Action $action -Trigger $tLogon -Settings $settings "
             "-Description 'MonitorBrightness: 登录后按当前时间校准亮度（补上错过的切换点）' "
             "-ErrorAction Stop | Out-Null" % TASK_CATCHUP,
-            "  }",
-            "  Write-Output 'CATCHUP=OK'",
-            "} catch { Write-Output ('CATCHUP=FAIL ' + $_.Exception.Message) }",
+            "    }",
+            "    Write-Output 'CATCHUP=OK'",
+            "  } catch { Write-Output ('CATCHUP=FAIL ' + $_.Exception.Message) }",
+            "}",
         ]
     else:
-        lines.append("Unregister-ScheduledTask -TaskName '%s' -Confirm:$false "
-                     "-ErrorAction SilentlyContinue" % TASK_CATCHUP)
+        lines += [
+            "$g = Get-ScheduledTask -TaskName '%s' -ErrorAction SilentlyContinue" % TASK_CATCHUP,
+            "if ($g -and (Test-CanTake $g)) { Unregister-ScheduledTask -TaskName '%s' "
+            "-Confirm:$false -ErrorAction SilentlyContinue }" % TASK_CATCHUP,
+        ]
     return lines
 
 def _register_report_lines():
@@ -287,78 +251,10 @@ def register_tasks(cfg):
 #   现在每次启动读一次落盘的任务 XML，路径/参数/触发点/设置任一项和当前进程不一致
 #   就静默重建，并写一条事件日志（界面可见）。
 # ------------------------------------------------------------
-TASKS_DIR = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "Tasks")
-
 def _read_task_xml(name=TASK_SCHEDULE):
-    """读任务计划落盘的 XML；读不到返回 ""。"""
-    path = os.path.join(TASKS_DIR, name)
-    try:
-        with open(path, "rb") as f:
-            raw = f.read()
-    except Exception:
-        return ""
-    return (raw.decode("utf-16", "replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff")
-            else raw.decode("utf-8", "replace"))
+    """读任务计划落盘的 XML；读不到返回 ""（默认读主定时任务）。"""
+    return _read_task_xml_raw(name)
 
-def _task_definition(xml_text):
-    """从任务 XML 取 (Command, Arguments)。"""
-    m = re.search(r"<Actions[^>]*>(.*?)</Actions>", xml_text or "", re.S)
-    block = m.group(1) if m else ""
-    cm = re.search(r"<Command>(.*?)</Command>", block, re.S)
-    am = re.search(r"<Arguments>(.*?)</Arguments>", block, re.S)
-    return (html.unescape(cm.group(1).strip()) if cm else "",
-            html.unescape(am.group(1).strip()) if am else "")
-
-def _same_path(a, b):
-    try:
-        return os.path.normcase(os.path.abspath(str(a).strip().strip('"'))) == \
-            os.path.normcase(os.path.abspath(str(b).strip().strip('"')))
-    except Exception:
-        return str(a).strip().strip('"').lower() == str(b).strip().strip('"').lower()
-
-def _slot_trigger_fingerprint(slots):
-    """配置侧触发器指纹：[(当日分钟, 星期frozenset)]，全 7 天归成空集。"""
-    out = []
-    for s in slots or []:
-        days = frozenset(normalize_days(s.get("days")))
-        out.append((parse_hhmm(s.get("time"), (0, 0)), days))
-    return sorted(out)
-
-def _xml_trigger_fingerprint(xml_text):
-    """任务 XML 侧触发器指纹。
-
-    一个 `<CalendarTrigger>` 里若有 `<DaysOfWeek>` 就是 Weekly，否则是 Daily
-    （空集）。选满 7 天与"每天"等价，统一归成空集，避免每次启动都误判要重建。
-    """
-    out = []
-    for block in re.finditer(r"<CalendarTrigger>(.*?)</CalendarTrigger>",
-                             xml_text or "", re.S):
-        body = block.group(1)
-        m = re.search(r"<StartBoundary>([^<]+)</StartBoundary>", body)
-        if not m:
-            continue
-        mins = _boundary_to_minutes(m.group(1).strip())
-        if mins is None:
-            continue
-        days = set()
-        dw = re.search(r"<DaysOfWeek>(.*?)</DaysOfWeek>", body, re.S)
-        if dw:
-            for i, name in enumerate(WEEKDAY_NAMES_PS, start=1):
-                if re.search(r"<%s\s*/>" % name, dw.group(1)):
-                    days.add(i)
-        out.append((mins, frozenset() if len(days) >= 7 else frozenset(days)))
-    return sorted(out)
-
-def _fp_text(fp):
-    """指纹 → 人话，只用于不一致时的事件/状态文案。"""
-    if not fp:
-        return "无触发器"
-    parts = []
-    for mins, days in fp:
-        d = ("每天" if not days
-             else "周" + ",".join(WEEKDAY_LABELS[n - 1] for n in sorted(days)))
-        parts.append("%02d:%02d(%s)" % (mins // 60, mins % 60, d))
-    return " ".join(parts)
 
 def task_match_reason(cfg, xml_text=None):
     """任务是否与当前进程/配置一致；一致返回空串，否则返回人话原因。"""
@@ -430,12 +326,21 @@ def ensure_task_registration(cfg, force=False):
     return False, event
 
 def build_unregister_script():
-    return _ps_script([
-        "$ErrorActionPreference = 'SilentlyContinue'",
-        "foreach ($n in @(%s)) { Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue }"
-        % ", ".join(_ps_quote(x) for x in (TASK_SCHEDULE, TASK_CATCHUP) + _LEGACY_TASKS),
-        "Write-Output 'UNREGISTER_OK'",
-    ])
+    """归属受限地清理档位族任务：只删本安装的，或旧路径已不存在的残留。"""
+    watched = (TASK_SCHEDULE, TASK_CATCHUP) + tuple(_LEGACY_TASKS)
+    return _ps_script(
+        ["$ErrorActionPreference = 'SilentlyContinue'"]
+        + _ownership_lines()
+        + [
+            "$watched = @(%s)" % ", ".join(_ps_quote(x) for x in watched),
+            "foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {",
+            "  $n = [string]$t.TaskName",
+            "  if (-not ($watched -contains $n)) { continue }",
+            "  if (-not (Test-CanTake $t)) { continue }",
+            "  Unregister-ScheduledTask -TaskName $n -Confirm:$false -ErrorAction SilentlyContinue",
+            "}",
+            "Write-Output 'UNREGISTER_OK'",
+        ])
 
 def unregister_tasks():
     code, out = _ps(build_unregister_script())
@@ -459,19 +364,6 @@ def build_query_script():
         "  }",
         "}",
     ])
-
-def _xml_flag(block, tag):
-    """从 XML 片段里取布尔标记；取不到返回 None。"""
-    m = re.search(r"<%s>(true|false)</%s>" % (tag, tag), block or "", re.I)
-    return (m.group(1).lower() == "true") if m else None
-
-def _settings_block(xml_text):
-    """只取 <Settings>…</Settings>：<Enabled> 在触发器里也有，必须限定作用域。"""
-    m = re.search(r"<Settings>(.*?)</Settings>", xml_text or "", re.S)
-    return m.group(1) if m else ""
-
-
-
 
 
 def query_task_status_local():

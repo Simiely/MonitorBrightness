@@ -4,8 +4,12 @@
 只做文本解析/格式化；任务注册与脚本生成在 schedule.py，依赖方向单向。
 """
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 
+from core.task_scheduler import (
+    boundary_minutes_all as _boundary_minutes_all,
+    boundary_to_minutes as _boundary_to_minutes,
+)
 from core.util import _short_dt
 from domain.timeutil import (
     WEEKDAY_LABELS, WEEKDAY_NAMES_PS, normalize_days, parse_hhmm,
@@ -20,29 +24,6 @@ _LEGACY_TASKS = ("MonitorBrightness_Day", "MonitorBrightness_Night")
 
 # 任务名 → 界面短名（顺序即显示顺序）
 TASK_SHORT = {TASK_SCHEDULE: "定时", TASK_CATCHUP: "登录校准"}
-
-def _boundary_to_minutes(b):
-    """'2026-11-27T08:30:00' → 510（当日分钟）；解析失败返回 None。"""
-    b = (b or "").strip()
-    parts = re.match(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})", b)
-    if not parts:
-        return None
-    y, mo, d, h, mi, sec = (int(v) for v in parts.groups())
-    try:
-        dt = (datetime(y, mo, d, h, mi, sec, tzinfo=timezone.utc).astimezone()
-              if b.endswith("Z") else datetime(y, mo, d, h, mi, sec))
-    except Exception:
-        return None
-    return dt.hour * 60 + dt.minute
-
-def _boundary_minutes_all(xml_text):
-    """任务 XML 里全部触发器的 StartBoundary（本地当日分钟列表）。"""
-    out = []
-    for m in re.finditer(r"<StartBoundary>([^<]+)</StartBoundary>", xml_text or ""):
-        mins = _boundary_to_minutes(m.group(1))
-        if mins is not None:
-            out.append(mins)
-    return out
 
 def _next_run_text(minutes_list, now=None, days_by_min=None):
     """多触发器取「离现在最近的下一次」。

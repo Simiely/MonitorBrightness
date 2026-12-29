@@ -24,12 +24,15 @@ from datetime import datetime, timedelta
 
 from domain.timeutil import parse_hhmm
 from core.logging import dlog
-from core.util import _short_dt
-from schedule import (
-    _LEGACY_TASKS, _fp_text, _ps, _ps_quote, _ps_script, _ps_trigger_expr,
+from core.task_scheduler import (
+    _fp_text, _ps, _ps_quote, _ps_script, _ps_trigger_expr,
     _read_task_xml, _same_path, _settings_block, _slot_trigger_fingerprint,
     _task_definition, _xml_flag, _xml_trigger_fingerprint,
+    can_take, is_owner_match, owner_signature as _owner_signature,
+    ownership_lines, settings_command, task_action,
 )
+from core.util import _short_dt
+from schedule_report import _LEGACY_TASKS
 
 TASK_PREFIX = "MonitorBrightness_Snapshot"
 TASK_SNAPSHOT = TASK_PREFIX          # v2.05.0 的单任务名：只用于清理，不再创建
@@ -65,15 +68,15 @@ def _template_name(cfg, schedule):
     return "布局模板"
 
 
+def _entry_script():
+    """源码态任务要执行的入口脚本（monitor_brightness.py）。"""
+    root = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(root, "monitor_brightness.py")
+
+
 def _action_for(arg):
     """(可执行文件, 参数) —— 源码态必须把脚本路径写进参数，否则任务只会启动 pythonw。"""
-    if getattr(sys, "frozen", False):
-        return sys.executable, arg
-    root = os.path.dirname(os.path.abspath(__file__))
-    script = os.path.join(root, "monitor_brightness.py")
-    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    runner = pyw if os.path.exists(pyw) else sys.executable
-    return runner, '"%s" %s' % (script, arg)
+    return task_action(arg, _entry_script())
 
 
 def _action_arg(task_id=None):
@@ -85,53 +88,22 @@ def _action_arg(task_id=None):
 
 
 def _settings_line():
-    return ("$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable "
-            "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
-            "-MultipleInstances IgnoreNew "
-            # v2.07.0：失败重试。只给 RestartCount 不生效，必须同时给 RestartInterval。
-            # 亮度/拓扑本身幂等，失败多是瞬时原因（屏刚从睡眠醒、DDC 没就绪），
-            # 重试 3 次 × 1 分钟能把"偶发失败等下一个计划点"变成 1 分钟内自愈。
-            "-RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) "
-            "-ExecutionTimeLimit (New-TimeSpan -Minutes 10)")
+    """v2.07.0：失败重试 3 次 × 1 分钟（亮度/拓扑幂等，瞬时失败可自愈）。"""
+    return settings_command(
+        restart_count=_TASK_RESTART_COUNT,
+        restart_interval_minutes=1,
+        exec_limit_minutes=10,
+    )
 
 
 def owner_signature():
-    """(可执行文件, 源码态脚本路径)。冻结态第二个是空串。
-
-    Windows 已经替我们存了"属主指针"：任务的 action 里写着是谁建的。
-    归属只认这个，不认任务名前缀 —— 前缀只能说明"名字长得像"。
-    """
-    exe, _arg = _action_for("")
-    if getattr(sys, "frozen", False):
-        return exe, ""
-    return exe, os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             "monitor_brightness.py")
+    """(可执行文件, 源码态脚本路径)。冻结态第二个是空串。"""
+    return _owner_signature(_entry_script())
 
 
 def _ownership_lines():
-    """PowerShell 归属判据：`Is-Mine <task>` 为真 = 这条任务由本安装创建。
-
-    冻结态比 `Execute`；源码态 `Execute` 是 pythonw.exe（同一台机器上多个检出
-    会完全一样），必须再比 `Arguments` 里的脚本路径。`Execute` 读回来是注册时
-    写入的原样字符串（可能带引号），所以先去引号再比。
-    """
-    exe, script = owner_signature()
-    return [
-        "$me = %s" % _ps_quote(exe),
-        "$meScript = %s" % _ps_quote(script),
-        "$meL = $me.ToLower()",
-        "$scL = $meScript.ToLower()",
-        "function Is-Mine($t) {",
-        "  if (-not $t) { return $false }",
-        "  $a = @($t.Actions)[0]",
-        "  if (-not $a) { return $false }",
-        "  $ex = ([string]$a.Execute) -replace '\"', ''",
-        "  if ($ex.Trim().ToLower() -ne $meL) { return $false }",
-        "  if ($scL -and -not ([string]$a.Arguments).ToLower().Contains($scL)) "
-        "{ return $false }",
-        "  return $true",
-        "}",
-    ]
+    """PowerShell 归属判据：`Is-Mine <task>` 为真 = 这条任务由本安装创建。"""
+    return ownership_lines(*owner_signature())
 
 
 def _prune_lines(keep, include_selfcheck=False):
@@ -306,11 +278,7 @@ def _task_is_mine(xml_text):
     """任务 action 是否指向本安装（冻结态比 exe，源码态再比脚本路径）。"""
     exe, script = owner_signature()
     command, arguments = _task_definition(xml_text)
-    if not command or not _same_path(command, exe):
-        return False
-    if script and script.lower() not in (arguments or "").lower():
-        return False
-    return True
+    return is_owner_match(exe, script, command, arguments)
 
 
 def _task_takeover_ok(xml_text):
@@ -320,11 +288,9 @@ def _task_takeover_ok(xml_text):
     历史残留，可以按当前路径重建（见 docs/pitfalls/task-action-path-stale.md）。
     如果旧路径仍然存在，则可能是另一份安装/源码检出，启动自检不碰它。
     """
-    if _task_is_mine(xml_text):
-        return True
-    command, _arguments = _task_definition(xml_text)
-    path = command.strip().strip('"')
-    return bool(path) and not os.path.exists(path)
+    exe, script = owner_signature()
+    command, arguments = _task_definition(xml_text)
+    return can_take(exe, script, command, arguments)
 
 
 def _task_mismatch(xml_text, exe, arg, expected_fp):

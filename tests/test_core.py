@@ -34,6 +34,7 @@ from tests.cases_schedule import (  # noqa: F401
     WeekdayScheduleTest,
     MainDispatchTest,
     CliSmokeTest,
+    SharedTaskAdapterTest,
 )
 
 from tests.cases_screen import (  # noqa: F401
