@@ -3,9 +3,10 @@
 
 供任务计划静默调用与排障使用；GUI 入口 main() 仍留在主文件。
 """
+import json
 import sys
 
-from core.config import APP_VERSION, load_config
+from core.config import APP_TITLE, APP_VERSION, load_config
 from core.logging import diag_file, write_event_log, diag_enabled, dlog
 from core.paths import APP_DIR, CONFIG_FILE, LOG_DIR
 from core.updater import RELEASES_URL, fetch_manifest, is_newer
@@ -390,15 +391,77 @@ def cli_ensure_schedule():
             write_out("  " + line)
     sys.exit(0 if ok else 1)
 
+SELFTEST_TIMES = ((0, 0), (8, 28), (8, 30), (8, 32), (12, 0),
+                  (20, 58), (21, 0), (21, 2), (23, 59))
+
+
+def _struct_sizes():
+    """CCD 结构体尺寸（跨机器核对 ctypes 布局是否一致，只读纯计算）。"""
+    import ctypes
+    import hw.ccd_structs as ccd_structs
+    out = {}
+    for name in sorted(dir(ccd_structs)):
+        obj = getattr(ccd_structs, name)
+        if isinstance(obj, type) and issubclass(obj, ctypes.Structure):
+            out[name] = ctypes.sizeof(obj)
+    return out
+
+
+def _enum_summary():
+    """关键枚举/标志位摘要（跨机器核对用，值不在运行期改）。"""
+    import hw.ccd_structs as cs
+    return {
+        "ccd_qdc_flags": {"all_paths": cs.QDC_ALL_PATHS,
+                          "virtual_mode_aware": cs.QDC_VIRTUAL_MODE_AWARE},
+        "ccd_path_flags": {"active": cs.CCD_PATH_ACTIVE},
+        "ccd_device_info_type": {"source_name": cs.CCD_GET_SOURCE_NAME,
+                                 "target_name": cs.CCD_GET_TARGET_NAME,
+                                 "target_preferred_mode": cs.DC_GET_TARGET_PREFERRED_MODE},
+        "ccd_mode_info_type": {"source": cs.CCD_TYPE_SOURCE,
+                               "target": cs.CCD_TYPE_TARGET,
+                               "desktop": cs.CCD_TYPE_DESKTOP},
+        "ccd_apply_flags": cs.CCD_APPLY_FLAGS,
+        "ddc_vcp": {"brightness": VCP_BRIGHTNESS,
+                    "input_source": VCP_INPUT_SOURCE,
+                    "power_mode": VCP_POWER_MODE},
+    }
+
+
+def _selftest_payload(cfg):
+    """`--selftest --json` 的可回传摘要：档位表 + 结构体尺寸 + 枚举摘要。"""
+    slots = slot_minutes(cfg)
+    return {
+        "app": APP_TITLE,
+        "version": APP_VERSION,
+        "ok": True,
+        "platform": sys.platform,
+        "python": "%d.%d.%d" % sys.version_info[:3],
+        "config": {
+            "enabled": bool(cfg.get("enabled")),
+            "slots": [{"time": x.get("time"), "level": x.get("level"),
+                       "days": x.get("days") or []}
+                      for x in cfg.get("slots", [])],
+        },
+        "active_level": active_slot(slots, minutes_of_day())[1],
+        "timeline": [{"at": "%02d:%02d" % (hh, mm),
+                      "level": active_slot(slots, hh * 60 + mm)[1]}
+                     for hh, mm in SELFTEST_TIMES],
+        "structs": _struct_sizes(),
+        "enums": _enum_summary(),
+    }
+
+
 def cli_selftest():
-    """打印 N 档调度自检表（不触碰显示器）。"""
+    """打印 N 档调度自检表（不触碰显示器）；`--json` 输出可回传的结构化摘要。"""
     cfg = load_config()
+    if "--json" in sys.argv:
+        write_out(json.dumps(_selftest_payload(cfg), ensure_ascii=False, sort_keys=True))
+        sys.exit(0)
     slots = slot_minutes(cfg)
     write_out("配置：%s" % " / ".join("%s->%s%%" % (x["time"], x["level"])
                                  for x in cfg.get("slots", [])))
     write_out("当前档：%s%%" % active_slot(slots, minutes_of_day())[1])
-    for hh, mm in [(0, 0), (8, 28), (8, 30), (8, 32), (12, 0),
-                   (20, 58), (21, 0), (21, 2), (23, 59)]:
+    for hh, mm in SELFTEST_TIMES:
         t = hh * 60 + mm
         write_out("  %02d:%02d -> %s%%" % (hh, mm, active_slot(slots, t)[1]))
     sys.exit(0)

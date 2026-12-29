@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """R6 批次 C：CLI 纯逻辑补强（不碰硬件、不碰 Tk）。"""
 
+import ctypes
+import json
 import unittest
 from unittest import mock
 
 import app.cli_entry as app_cli_entry_mod
+import hw.ccd_structs as hw_structs
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import TempConfigCase, cli_mod
 
@@ -183,6 +186,54 @@ class CliExitCodeTest(TempConfigCase):
                 cli_mod.cli_selftest()
         self.assertEqual(done.exception.code, 0)
         self.assertEqual(out.call_count, 11)   # 配置 + 当前档 + 9 个固定时刻
+
+
+class SelftestJsonTest(unittest.TestCase):
+    """P4：`--selftest --json` 输出结构稳定，含结构体尺寸/枚举摘要。"""
+
+    CFG = {"enabled": True,
+           "slots": [{"time": "08:30", "level": 80, "screen": "", "days": []},
+                     {"time": "21:00", "level": 0, "screen": "", "days": []}]}
+
+    def _run(self, argv):
+        out = []
+        with mock.patch.object(cli_mod, "load_config", return_value=dict(self.CFG)), \
+             mock.patch.object(cli_mod.sys, "argv", argv), \
+             mock.patch.object(cli_mod, "write_out", side_effect=out.append), \
+             mock.patch.object(cli_mod.sys, "exit", side_effect=_exit):
+            with self.assertRaises(SystemExit) as done:
+                cli_mod.cli_selftest()
+        return done.exception.code, out
+
+    def test_json_output_is_single_stable_object(self):
+        code, out = self._run(["MonitorBrightness.py", "--selftest", "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out), 1, "JSON 模式只输出一个对象，不混人读文本")
+        data = json.loads(out[0])
+        for key in ("app", "version", "ok", "platform", "python", "config",
+                    "active_level", "timeline", "structs", "enums"):
+            self.assertIn(key, data)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["config"]["slots"][0]["time"], "08:30")
+        self.assertEqual([p["at"] for p in data["timeline"]],
+                         ["00:00", "08:28", "08:30", "08:32", "12:00",
+                          "20:58", "21:00", "21:02", "23:59"])
+        self.assertEqual(data["active_level"],
+                         cli_mod.active_slot(
+                             cli_mod.slot_minutes(self.CFG),
+                             cli_mod.minutes_of_day())[1])
+        self.assertEqual(data["structs"]["CcdPathInfo"],
+                         ctypes.sizeof(hw_structs.CcdPathInfo))
+        self.assertEqual(data["structs"]["CcdTargetName"],
+                         ctypes.sizeof(hw_structs.CcdTargetName))
+        self.assertGreater(data["enums"]["ccd_apply_flags"], 0)
+        self.assertEqual(data["enums"]["ddc_vcp"]["brightness"], 0x10)
+
+    def test_plain_output_stays_human_table(self):
+        code, out = self._run(["MonitorBrightness.py", "--selftest"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out), 11)   # 配置 + 当前档 + 9 个固定时刻
+        self.assertTrue(out[0].startswith("配置："))
 
 
 class CliRefreshTest(TempConfigCase):
