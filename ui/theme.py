@@ -264,7 +264,7 @@ def install_dark_tickbox(style, root=None):
     ])
 
 
-def _ui_font(size, bold=False):
+def ui_font(size, bold=False):
     return ("Microsoft YaHei UI", size, "bold") if bold else ("Microsoft YaHei UI", size)
 
 
@@ -299,7 +299,7 @@ def _hex_rgba(color):
     return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16), 255)
 
 
-def _aa_rounded(w, h, radius, fill, outline=None, ow=0):
+def aa_rounded(w, h, radius, fill, outline=None, ow=0):
     """抗锯齿圆角矩形 PhotoImage（4x 超采样 + LANCZOS 缩小，带缓存）。"""
     _aa_sync_epoch()
     key = ("r", int(w), int(h), int(radius), fill, outline, int(ow))
@@ -319,7 +319,7 @@ def _aa_rounded(w, h, radius, fill, outline=None, ow=0):
     return ph
 
 
-def _aa_circle(dia, fill):
+def aa_circle(dia, fill):
     """抗锯齿圆形 PhotoImage（圆点 / 滑块手柄 / 开关圆钮共用）。"""
     _aa_sync_epoch()
     key = ("c", int(dia), fill)

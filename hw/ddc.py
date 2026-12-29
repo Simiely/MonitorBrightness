@@ -10,7 +10,7 @@ import re
 import threading
 from ctypes import wintypes
 
-from core.config import _CAPS_CACHE
+from core.config import CAPS_CACHE
 from core.logging import dlog
 from domain.timeutil import clamp_level
 
@@ -62,7 +62,7 @@ _DXVA2_READY = False
 _DXVA2_LOCK = threading.Lock()
 
 
-def _dxva2():
+def dxva2():
     """返回已声明好函数签名的 dxva2（线程安全，只声明一次）。
 
     为什么必须显式声明：
@@ -109,11 +109,11 @@ def _dxva2():
         _DXVA2_READY = True
         return lib
 
-def _read_vcp(handle, code):
+def read_vcp(handle, code):
     """读一个 VCP 特性，返回 (当前值, 最大值)；失败返回 None。"""
     try:
         cur, mx = wintypes.DWORD(), wintypes.DWORD()
-        if _dxva2().GetVCPFeatureAndVCPFeatureReply(
+        if dxva2().GetVCPFeatureAndVCPFeatureReply(
                 handle, wintypes.BYTE(code), None,
                 ctypes.byref(cur), ctypes.byref(mx)):
             return cur.value, mx.value
@@ -124,7 +124,7 @@ def _read_vcp(handle, code):
 def _write_vcp(handle, code, value):
     """写一个 VCP 特性，返回是否成功。"""
     try:
-        return bool(_dxva2().SetVCPFeature(handle, wintypes.BYTE(code),
+        return bool(dxva2().SetVCPFeature(handle, wintypes.BYTE(code),
                                            wintypes.DWORD(int(value))))
     except Exception:
         return False
@@ -164,7 +164,7 @@ def enumerate_targets():
         return []
 
     targets = []
-    lib = _dxva2()
+    lib = dxva2()
     for hmon, mi in hmons:
         rc = mi.rcMonitor
         base = {"dev": str(mi.szDevice).split("\\")[-1] or str(mi.szDevice),
@@ -194,7 +194,7 @@ def release_targets(targets):
 
     旧版从不释放：反复操作会一点点吃掉 DDC 句柄，长跑后表现为"越用越不灵"。
     """
-    lib = _dxva2()
+    lib = dxva2()
     for t in targets or []:
         try:
             lib.DestroyPhysicalMonitor(t["handle"])
@@ -209,10 +209,10 @@ def _select(targets, indices):
     picked = [t for t in targets if t["index"] in indices]
     return picked, [(i, "序号超出范围") for i in indices if i not in known]
 
-def _capabilities(handle):
+def capabilities(handle):
     """读 MCCS 能力串（实测约 3 秒/台，必须放后台线程）。失败返回 ""。"""
     try:
-        lib = _dxva2()
+        lib = dxva2()
         n = wintypes.DWORD()
         if not lib.GetCapabilitiesStringLength(handle, ctypes.byref(n)) or not n.value:
             return ""
@@ -269,7 +269,7 @@ def _display_uid(dev):
     _EDID_CACHE[dev] = uid
     return uid
 
-def _display_key(t):
+def display_key(t):
     """缓存键：`DISPLAY1#a1b2c3d4`。取不到显示器标识时退回 `DISPLAY1`。"""
     dev = str(t.get("dev") or "")
     uid = _display_uid(dev)
@@ -278,20 +278,20 @@ def _display_key(t):
 def _capabilities_cached(handle, key):
     """优先读缓存的能力串；key 为空或缓存未命中时实读（读到了就缓存）。"""
     if key:
-        got = _CAPS_CACHE.get(key)
+        got = CAPS_CACHE.get(key)
         if got:
             return got
-    caps = _capabilities(handle)
+    caps = capabilities(handle)
     if caps and key:
-        _CAPS_CACHE[key] = caps
+        CAPS_CACHE[key] = caps
     return caps
 
-def _caps_model(caps):
+def caps_model(caps):
     """从能力串里取型号（纯解析，不发 DDC 请求）。"""
     m = re.search(r"model\(([^)]*)\)", caps or "", re.I)
     return (m.group(1).strip() if m else "") or None
 
-def _caps_inputs(caps):
+def caps_inputs(caps):
     """从能力串里取 0x60 声明支持的输入源列表（纯解析）。
 
     ⚠️ 能力串里的数值是**不带 0x 的十六进制**。本机实测 `60(11 12 0F)`
@@ -305,13 +305,13 @@ def _caps_inputs(caps):
     for tok in m.group(1).split():
         try:
             code = int(tok, 16)
-        except Exception:
+        except ValueError:
             continue
         if 1 <= code <= 19:          # MCCS 0x60 的有效取值区间
             out.append(code)
     return out
 
-def _caps_power(caps):
+def caps_power(caps):
     """能力串里 0xD6 声明的电源模式取值（十六进制，如本机的 [1, 4, 5]）。
 
     ⚠️ 只能当"提示"用（ddcutil 文档原话：capabilities string 经常是错的），
@@ -328,7 +328,7 @@ def _caps_power(caps):
     for tok in m.group(1).split():
         try:
             code = int(tok, 16)
-        except Exception:
+        except ValueError:
             continue
         if 1 <= code <= 5:              # MCCS 0xD6 只有 01~05
             out.append(code)
@@ -337,9 +337,9 @@ def _caps_power(caps):
 def monitor_model(handle, key=None):
     """从能力串里取型号（如 'Legion R27qe Gen2'）。取不到返回 None。
 
-    传 display key（见 _display_key）走缓存；不传则实读（保持旧语义）。
+    传 display key（见 display_key）走缓存；不传则实读（保持旧语义）。
     """
-    return _caps_model(_capabilities_cached(handle, key))
+    return caps_model(_capabilities_cached(handle, key))
 
 def monitor_label(index, info=None, model=None):
     """显示器列表里那一行的文字。model 需要 DDC 往返，由后台线程补齐。"""
@@ -360,9 +360,9 @@ def monitor_label(index, info=None, model=None):
 _MAX_LUM = {}
 
 def _luminance_max(t):
-    key = _display_key(t)
+    key = display_key(t)
     if key not in _MAX_LUM:
-        got = _read_vcp(t["handle"], VCP_BRIGHTNESS)
+        got = read_vcp(t["handle"], VCP_BRIGHTNESS)
         _MAX_LUM[key] = got[1] if got and got[1] else 100
     return _MAX_LUM[key]
 
@@ -400,7 +400,7 @@ def get_brightness_many(indices):
         picked, bad = _select(targets, indices)
         errs.extend(bad)
         for t in picked:
-            got = _read_vcp(t["handle"], VCP_BRIGHTNESS)
+            got = read_vcp(t["handle"], VCP_BRIGHTNESS)
             if got is None:
                 values[t["index"]] = None
                 errs.append((t["index"], "读取失败"))
@@ -431,9 +431,9 @@ def probe_states(indices=None):
     try:
         picked, _bad = _select(targets, indices)
         for t in picked:
-            pr = _read_vcp(t["handle"], VCP_POWER_MODE)
+            pr = read_vcp(t["handle"], VCP_POWER_MODE)
             power = pr[0] if pr else None
-            br = _read_vcp(t["handle"], VCP_BRIGHTNESS)
+            br = read_vcp(t["handle"], VCP_BRIGHTNESS)
             bright = (int(round(br[0] * 100.0 / br[1])) if br[1] else br[0]) if br else None
             if power == POWER_ON:
                 state, why = "on", "0xD6=1 开"

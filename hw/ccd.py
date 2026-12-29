@@ -11,10 +11,10 @@ from datetime import datetime
 
 from core.logging import dlog
 from hw.ccd_structs import (
-    _CCD_APPLY_FLAGS, _CCD_EDID_IDS_VALID, _CCD_GET_SOURCE_NAME,
-    _CCD_GET_TARGET_NAME, _CCD_PATH_ACTIVE, _CCD_TARGET_IN_USE,
-    _CcdModeInfo, _CcdPathInfo, _CcdSourceName, _CcdTargetName,
-    _QDC_ALL_PATHS, _QDC_VIRTUAL_MODE_AWARE, TOPO_VERIFY_TIMEOUT,
+    CCD_APPLY_FLAGS, CCD_EDID_IDS_VALID, CCD_GET_SOURCE_NAME,
+    CCD_GET_TARGET_NAME, CCD_PATH_ACTIVE, CCD_TARGET_IN_USE,
+    CcdModeInfo, CcdPathInfo, CcdSourceName, CcdTargetName,
+    QDC_ALL_PATHS, QDC_VIRTUAL_MODE_AWARE, TOPO_VERIFY_TIMEOUT,
 )
 
 def _ccd_setup_probe_api(u32):
@@ -41,8 +41,8 @@ def _ccd_query_all_paths(u32, flags):
         if u32.GetDisplayConfigBufferSizes(flags, ctypes.byref(pc),
                                            ctypes.byref(mc)) != 0:
             return None
-        paths = (_CcdPathInfo * pc.value)()
-        modes = (_CcdModeInfo * mc.value)()
+        paths = (CcdPathInfo * pc.value)()
+        modes = (CcdModeInfo * mc.value)()
         rc = u32.QueryDisplayConfig(flags, ctypes.byref(pc), ctypes.byref(paths),
                                     ctypes.byref(mc), ctypes.byref(modes), None)
         if rc == 0:
@@ -58,15 +58,15 @@ def _ccd_rows_from_paths(u32, paths, modes):
         tgt = p.targetInfo
         if not tgt.targetAvailable:   # 线不在 / 设备不存在：不参与状态判定
             continue
-        tname = _CcdTargetName()
-        tname.header.type = _CCD_GET_TARGET_NAME
+        tname = CcdTargetName()
+        tname.header.type = CCD_GET_TARGET_NAME
         tname.header.size = ctypes.sizeof(tname)
         tname.header.adapterId = tgt.adapterId
         tname.header.id = tgt.id
         if u32.DisplayConfigGetDeviceInfo(ctypes.byref(tname.header)) != 0:
             continue
-        sname = _CcdSourceName()
-        sname.header.type = _CCD_GET_SOURCE_NAME
+        sname = CcdSourceName()
+        sname.header.type = CCD_GET_SOURCE_NAME
         sname.header.size = ctypes.sizeof(sname)
         sname.header.adapterId = p.sourceInfo.adapterId
         sname.header.id = p.sourceInfo.id
@@ -74,7 +74,7 @@ def _ccd_rows_from_paths(u32, paths, modes):
 
         # v2.11.1：锚点不带 adapter LUID —— LUID 是会话级的，登录/驱动重启后
         # 会变，旧模板/旧配置会全部“锚点不存在”。EDID + 连接器实例足够区分同型号屏。
-        if tname.flags & _CCD_EDID_IDS_VALID:
+        if tname.flags & CCD_EDID_IDS_VALID:
             anchor = "%04X/%04X/%d" % (tname.edidManufactureId,
                                        tname.edidProductCodeId,
                                        tname.connectorInstance)
@@ -88,9 +88,9 @@ def _ccd_rows_from_paths(u32, paths, modes):
             size = "%dx%d" % (sm.width, sm.height)
         rows.append({
             "anchor": anchor,
-            "active": bool(p.flags & _CCD_PATH_ACTIVE),
+            "active": bool(p.flags & CCD_PATH_ACTIVE),
             "connected": True,
-            "inUse": bool(tgt.statusFlags & _CCD_TARGET_IN_USE),
+            "inUse": bool(tgt.statusFlags & CCD_TARGET_IN_USE),
             "friendly": tname.monitorFriendlyDeviceName,
             "gdi": sname.viewGdiDeviceName,
             "vdd": any(k in (tname.monitorFriendlyDeviceName or "").lower()
@@ -132,7 +132,7 @@ def ccd_probe_topology():
     try:
         u32 = ctypes.windll.user32
         _ccd_setup_probe_api(u32)
-        got = _ccd_query_all_paths(u32, _QDC_ALL_PATHS | _QDC_VIRTUAL_MODE_AWARE)
+        got = _ccd_query_all_paths(u32, QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE)
         if not got:
             return []
         paths, modes, mc = got
@@ -192,7 +192,7 @@ def screen_verdict(cfg):
             "evidence": topo["detail"],
             "detail": "依据：" + topo["detail"] + ("｜" + tail if tail else "")}
 
-def _ccd_api():
+def ccd_api():
     """拿一份声明好函数签名的 user32；非 Windows 返回 None。"""
     if os.name != "nt":
         return None
@@ -210,14 +210,14 @@ def _ccd_api():
 
 def _ccd_query_raw_paths(u32):
     """取 QueryDisplayConfig 的原始缓冲；(paths, modes, pc, mc)，失败 None。"""
-    flags = _QDC_ALL_PATHS | _QDC_VIRTUAL_MODE_AWARE
+    flags = QDC_ALL_PATHS | QDC_VIRTUAL_MODE_AWARE
     for _ in range(4):
         pc, mc = wintypes.UINT(), wintypes.UINT()
         if u32.GetDisplayConfigBufferSizes(flags, ctypes.byref(pc),
                                            ctypes.byref(mc)) != 0:
             return None
-        paths = (_CcdPathInfo * pc.value)()
-        modes = (_CcdModeInfo * mc.value)()
+        paths = (CcdPathInfo * pc.value)()
+        modes = (CcdModeInfo * mc.value)()
         rc = u32.QueryDisplayConfig(flags, ctypes.byref(pc), ctypes.byref(paths),
                                     ctypes.byref(mc), ctypes.byref(modes), None)
         if rc == 0:
@@ -234,7 +234,7 @@ def _ccd_query_rows(u32, paths):
     for i, p in enumerate(list(paths)):
         tgt = p.targetInfo
         item = {"pathIndex": i, "anchor": "",
-                "active": bool(p.flags & _CCD_PATH_ACTIVE),
+                "active": bool(p.flags & CCD_PATH_ACTIVE),
                 "connected": bool(tgt.targetAvailable),
                 # 接回时要现算 modeInfoIdx，必须知道这条 path 用哪个 source/target。
                 # srcId 是 adapter 内的独占资源：已被 ACTIVE 占用的 id 不能再置 ACTIVE。
@@ -251,8 +251,8 @@ def _ccd_query_rows(u32, paths):
         if not tgt.targetAvailable:
             rows.append(item)
             continue
-        tname = _CcdTargetName()
-        tname.header.type = _CCD_GET_TARGET_NAME
+        tname = CcdTargetName()
+        tname.header.type = CCD_GET_TARGET_NAME
         tname.header.size = ctypes.sizeof(tname)
         tname.header.adapterId = tgt.adapterId
         tname.header.id = tgt.id
@@ -260,7 +260,7 @@ def _ccd_query_rows(u32, paths):
             rows.append(item)
             continue
         # v2.11.1：同 _ccd_probe_declared，锚点不带 adapter LUID（会话级、会变）。
-        if tname.flags & _CCD_EDID_IDS_VALID:
+        if tname.flags & CCD_EDID_IDS_VALID:
             item["anchor"] = "%04X/%04X/%d" % (
                 tname.edidManufactureId, tname.edidProductCodeId,
                 tname.connectorInstance)
@@ -269,8 +269,8 @@ def _ccd_query_rows(u32, paths):
         item["friendly"] = tname.monitorFriendlyDeviceName
         item["vdd"] = any(k in (tname.monitorFriendlyDeviceName or "").lower()
                           for k in ("vdd", "virtual", "iddcx"))
-        sname = _CcdSourceName()
-        sname.header.type = _CCD_GET_SOURCE_NAME
+        sname = CcdSourceName()
+        sname.header.type = CCD_GET_SOURCE_NAME
         sname.header.size = ctypes.sizeof(sname)
         sname.header.adapterId = p.sourceInfo.adapterId
         sname.header.id = p.sourceInfo.id
@@ -279,13 +279,13 @@ def _ccd_query_rows(u32, paths):
         rows.append(item)
     return rows
 
-def _ccd_query_raw(u32=None):
+def ccd_query_raw(u32=None):
     """返回 (paths, modes, pc, mc, rows)；失败返回 None。
 
     rows 每条 path 一项（不折叠）：anchor / active / connected / gdi /
     friendly / vdd / pathIndex。paths + modes 是原始字节快照的来源。
     """
-    u32 = u32 if u32 is not None else _ccd_api()
+    u32 = u32 if u32 is not None else ccd_api()
     if u32 is None:
         return None
     got = _ccd_query_raw_paths(u32)
@@ -294,7 +294,7 @@ def _ccd_query_raw(u32=None):
     paths, modes, pc, mc = got
     return paths, modes, pc, mc, _ccd_query_rows(u32, paths)
 
-def _ccd_slice_bytes(arr, count):
+def ccd_slice_bytes(arr, count):
     """只取数组**前 count 个元素**的原始字节。
 
     ⚠️ 不能用 `bytes(arr)`：`GetDisplayConfigBufferSizes` 给的是"够用的上限"
@@ -307,14 +307,14 @@ def _ccd_slice_bytes(arr, count):
     elem = ctypes.sizeof(arr) // max(1, len(arr))
     return ctypes.string_at(ctypes.addressof(arr), elem * int(count))
 
-def _ccd_make_snapshot(paths, modes, pc, mc, target_anchors):
+def ccd_make_snapshot(paths, modes, pc, mc, target_anchors):
     """把 CCD 原始字节打包成**内存内**回滚快照（用完即弃，绝不落盘）。"""
     return {
         "created": datetime.now().isoformat(timespec="seconds"),
         "note": "CCD 快照；pathsHex/modesHex 为原始 ctypes 字节，仅用于本次操作失败回滚",
         "pathCount": int(pc), "modeCount": int(mc),
-        "pathsHex": _ccd_slice_bytes(paths, pc).hex(),
-        "modesHex": _ccd_slice_bytes(modes, mc).hex(),
+        "pathsHex": ccd_slice_bytes(paths, pc).hex(),
+        "modesHex": ccd_slice_bytes(modes, mc).hex(),
         "targetAnchors": list(target_anchors),
     }
 
@@ -389,26 +389,26 @@ def ccd_session_info():
     return info
 
 
-def _ccd_apply(u32, paths, modes, pc, mc):
+def ccd_apply(u32, paths, modes, pc, mc):
     """提交拓扑变更（带 SAVE_TO_DATABASE），原样返回 Windows 错误码。"""
     u32.SetDisplayConfig.argtypes = [
         wintypes.UINT, ctypes.c_void_p, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
     u32.SetDisplayConfig.restype = wintypes.LONG
     rc = u32.SetDisplayConfig(pc, ctypes.byref(paths), mc, ctypes.byref(modes),
-                              _CCD_APPLY_FLAGS)
-    dlog("ccd.apply", pc=pc, mc=mc, flags="0x%08X" % _CCD_APPLY_FLAGS, rc=rc)
+                              CCD_APPLY_FLAGS)
+    dlog("ccd.apply", pc=pc, mc=mc, flags="0x%08X" % CCD_APPLY_FLAGS, rc=rc)
     if rc == 5:
         dlog("ccd.apply.denied", session=ccd_session_info())
     return rc
 
-def _ccd_restore_from_bytes(u32, snap):
+def ccd_restore_from_bytes(u32, snap):
     """回读失败后的唯一一次回滚：原样写回动作前的完整字节快照。
 
     从 hex 重新构造数组，绝不复用调用方已被改过的 paths/modes。
     **长度对不上就一个字都不写**：宁可少一次回滚，也不要越界写坏堆。
     """
-    paths = (_CcdPathInfo * int(snap["pathCount"]))()
-    modes = (_CcdModeInfo * int(snap["modeCount"]))()
+    paths = (CcdPathInfo * int(snap["pathCount"]))()
+    modes = (CcdModeInfo * int(snap["modeCount"]))()
     pb = bytes.fromhex(snap["pathsHex"])
     mb_ = bytes.fromhex(snap["modesHex"])
     if len(pb) != ctypes.sizeof(paths) or len(mb_) != ctypes.sizeof(modes):
@@ -417,9 +417,9 @@ def _ccd_restore_from_bytes(u32, snap):
         ctypes.memmove(ctypes.byref(paths), pb, len(pb))
     if len(mb_):
         ctypes.memmove(ctypes.byref(modes), mb_, len(mb_))
-    return _ccd_apply(u32, paths, modes, snap["pathCount"], snap["modeCount"])
+    return ccd_apply(u32, paths, modes, snap["pathCount"], snap["modeCount"])
 
-def _ccd_wait_state(anchors, expect_active, timeout=TOPO_VERIFY_TIMEOUT, probe=None,
+def ccd_wait_state(anchors, expect_active, timeout=TOPO_VERIFY_TIMEOUT, probe=None,
                     allow_vdd=False):
     """有界轮询回读；**目标每一个**都达到 expect_active 才算成功。
 
@@ -447,7 +447,7 @@ def _ccd_wait_state(anchors, expect_active, timeout=TOPO_VERIFY_TIMEOUT, probe=N
             return False
         time.sleep(0.1)
 
-def _ccd_mode_entries(modes, mc):
+def ccd_mode_entries(modes, mc):
     """把 modes 数组摘成 [(下标, infoType, id, adapterLow)]，供纯函数现算 modeInfoIdx。"""
     out = []
     for i in range(max(0, min(int(mc or 0), len(modes)))):
@@ -456,7 +456,7 @@ def _ccd_mode_entries(modes, mc):
                     int(m.adapterId.LowPart) & 0xFFFFFFFF))
     return out
 
-def _ccd_pick_mode(entries, info_type, ident, luid_low=None):
+def ccd_pick_mode(entries, info_type, ident, luid_low=None):
     """按 (infoType, adapter, id) 找 mode 下标；找不到返回 None。
 
     **必须带 adapter**：source/target id 只在 adapter 内唯一，不同显卡上撞 id

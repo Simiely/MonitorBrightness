@@ -17,8 +17,14 @@ from datetime import datetime
 from core import state as _state
 from core.paths import APP_DIR, CONFIG_DIR, CONFIG_FILE, EVENTS_FILE, LOG_DIR
 
+__all__ = [
+    "DIAG_LIMIT", "write_event_log", "read_session_events", "read_recent_events",
+    "diag_file", "dlog", "diag_dump", "diag_export", "diag_enabled",
+    "diag_set_enabled",
+]
 
-def _write_event_log(text):
+
+def write_event_log(text):
     """追加一行事件日志（线程安全）。返回写入的那一行。
 
     ⚠️ 只用于旁路记账（任务重建/配置恢复/降级重试等），不得在熄灭、点亮
@@ -63,7 +69,7 @@ def read_recent_events(limit=3):
         with open(EVENTS_FILE, "r", encoding="utf-8", errors="replace") as f:
             lines = [x.strip() for x in f.readlines() if x.strip()]
         return lines[-limit:]
-    except Exception:
+    except OSError:
         return []
 
 
@@ -83,10 +89,10 @@ def read_recent_events(limit=3):
 # ============================================================================
 _DIAG_LOCK = threading.Lock()
 # R6：开关由 core.state 持有（diag_log 同步）；旧名字只读兼容见文件末尾。
-_DIAG_LIMIT = 512 * 1024        # 超过就轮转到 diag.log.1，只留一份
+DIAG_LIMIT = 512 * 1024        # 超过就轮转到 diag.log.1，只留一份
 
 
-def _diag_file():
+def diag_file():
     """每次现算：测试会把 LOG_DIR 指到临时目录，不能在导入时就定死。"""
     return os.path.join(LOG_DIR, "diag.log")
 
@@ -125,32 +131,32 @@ def dlog(tag, **fields):
                 if len(json.dumps(as_json, ensure_ascii=False)) <= 600:
                     rec[k] = as_json
                     continue
-            except Exception:
+            except (TypeError, ValueError):
                 pass
         text = str(v)
         rec[k] = text if len(text) <= 600 else text[:600] + "…"
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
         line = json.dumps(rec, ensure_ascii=False)
-        path = _diag_file()
+        path = diag_file()
         with _DIAG_LOCK:
             try:
-                if os.path.getsize(path) > _DIAG_LIMIT:
+                if os.path.getsize(path) > DIAG_LIMIT:
                     os.replace(path, path + ".1")
             except OSError:
                 pass
             with open(path, "a", encoding="utf-8") as f:
                 f.write(line + "\n")
-    except Exception:
+    except (OSError, UnicodeError):
         pass
 
 
 def diag_dump(limit=400):
     """给界面/CLI 用：返回最近 limit 行原文（不解析，原样给）。"""
     try:
-        with open(_diag_file(), "r", encoding="utf-8", errors="replace") as f:
+        with open(diag_file(), "r", encoding="utf-8", errors="replace") as f:
             return [x.rstrip("\n") for x in f.readlines()[-limit:]]
-    except Exception:
+    except OSError:
         return []
 
 

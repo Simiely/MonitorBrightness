@@ -127,6 +127,63 @@ class ArchitectureContractTest(unittest.TestCase):
                             src_layer, dst))
         self.assertEqual(violations, [], "反向/越层 import：\n" + "\n".join(violations))
 
+    def test_no_private_cross_module_imports(self):
+        """P2a：项目内跨模块只准 import 公开名，禁止 `from x import _y`。
+
+        被跨模块使用的下划线函数已公开化（core.util / logging / paths、
+        domain.slots / decisions、hw.*、ui.theme、task_scheduler、app.* 等），
+        入口 shim 的旧私有再导出已清理。新代码若再跨模块引私有名，这里会失败。
+        """
+        violations = []
+        for path in _source_paths():
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ImportFrom) or not node.module:
+                    continue
+                if _layer_of_module(node.module) is None:
+                    continue  # 标准库 / 第三方
+                for alias in node.names:
+                    if alias.name.startswith("_") and not alias.name.startswith("__"):
+                        violations.append("%s:%d from %s import %s" % (
+                            path.relative_to(ROOT).as_posix(), node.lineno,
+                            node.module, alias.name))
+        self.assertEqual(violations, [], "跨模块私有 import：\n" + "\n".join(violations))
+
+    def test_declared_all_names_are_public_and_defined(self):
+        """声明了 __all__ 的模块：名字必须公开且在本模块有定义/导入，防止清单漂移。"""
+        bad = []
+        for path in _source_paths():
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            names = None
+            for node in tree.body:
+                if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                        and isinstance(node.targets[0], ast.Name)
+                        and node.targets[0].id == "__all__"
+                        and isinstance(node.value, (ast.List, ast.Tuple))):
+                    names = [e.value for e in node.value.elts
+                             if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+            if names is None:
+                continue
+            defined = set()
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    defined.add(node.name)
+                elif isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        if isinstance(t, ast.Name):
+                            defined.add(t.id)
+                elif isinstance(node, ast.ImportFrom):
+                    for a in node.names:
+                        defined.add(a.asname or a.name)
+            for name in names:
+                if name.startswith("_"):
+                    bad.append("%s: __all__ 含私有名 %s" % (
+                        path.relative_to(ROOT).as_posix(), name))
+                elif name not in defined:
+                    bad.append("%s: __all__ 含未定义名 %s" % (
+                        path.relative_to(ROOT).as_posix(), name))
+        self.assertEqual(bad, [], "__all__ 清单不一致：\n" + "\n".join(bad))
+
     def test_snapshot_modules_are_guarded(self):
         """快照族两模块必须纳入分层与依赖方向检查（此前是盲区）。"""
         for name in ("snapshots.py", "snapshot_schedule.py"):

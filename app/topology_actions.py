@@ -7,13 +7,13 @@
 from core.config import save_config
 from core.logging import dlog
 from hw.topology import topology_off
-from schedule_report import _as_ok_errs
+from schedule_report import as_ok_errs
 from service import anchor_is_vdd, topology_enable_anchor
 from ui.sheets import HeirSheet
 from app.layout import topology_heir_candidates
 
 
-class _TopologyActions:
+class TopologyActions:
     """断开屏的接回、主屏交接与完成回调。"""
 
     def _ask_heir(self, index, off_anchors):
@@ -65,7 +65,7 @@ class _TopologyActions:
         self.run_bg(job, self._finish_topology_enable, busy=True)
 
     def _finish_topology_enable(self, result):
-        ok, errs = _as_ok_errs(result)
+        ok, errs = as_ok_errs(result)
         if ok or not errs:
             save_config(self.cfg)
             self.status_var.set("显示器已启用")

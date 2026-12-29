@@ -7,7 +7,7 @@ from core.logging import diag_export
 from core.paths import LOG_DIR
 
 
-class _DiagActions:
+class DiagActions:
     """诊断：打开日志目录、导出诊断包。
 
     v2.03.0 U5-2：从 App 里按职责切出。方法体一字未改（`self.xxx`

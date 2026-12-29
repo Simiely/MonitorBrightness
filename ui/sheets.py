@@ -13,9 +13,9 @@ from tkinter import ttk
 from core.config import APP_VERSION, get_autostart
 from core.paths import CONFIG_DIR
 from core.updater import human_size
-from core.util import _safe_int
+from core.util import safe_int
 
-from ui.theme import UI, _aa_rounded, _ui_font, apply_dark_titlebar
+from ui.theme import UI, apply_dark_titlebar
 from ui.widgets import (
     Button, Card, Label, SectionTitle, Segmented, Switch, TimeField, Tooltip,
     WeekdayPicker,
@@ -238,7 +238,7 @@ class Sheet(tk.Toplevel):
         self.deiconify()
         self.wait_visibility()
         self.grab_set()
-        # 滚轮：v2.03.1 起交给进程级路由（见 _route_wheel）。
+        # 滚轮：v2.03.1 起交给进程级路由（见 route_wheel）。
         # P-27 原来在这里 bind_all、Destroy 时 unbind_all —— 后者会清掉**所有**
         # 滚轮绑定，导致"开一次设置页再关掉，主界面滚轮永久失效"（用户实测）。
         # 现在只挂标记，路由沿 master 链找到谁该滚。
@@ -527,7 +527,7 @@ class SettingsSheet(Sheet):
             if any(not t for t in texts):
                 return
             app.apply_setting(
-                "presets", [_safe_int(t, 50) for t in texts])
+                "presets", [safe_int(t, 50) for t in texts])
             _flash()
 
         for v in cfg.get("presets", [0, 75, 100]):

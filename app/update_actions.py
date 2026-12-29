@@ -16,7 +16,7 @@ from core.updater import (
 from ui.sheets import UpdateSheet
 
 
-class _UpdateActions:
+class UpdateActions:
     """设置页「检查更新」与启动静默检查共用一套流程。"""
 
     # ---------- 检查 ----------

@@ -7,7 +7,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-from core.util import _safe_int
+from core.util import safe_int
 from ui.theme import UI
 from ui.widgets import Button, Card, Label, SectionTitle, Switch, Tooltip
 
@@ -95,7 +95,7 @@ class SnapshotPanel:
         self.sec_spin = ttk.Spinbox(head, from_=0, to=60, width=3,
                                     justify="center")
         # v2.16.6：秒数进配置，不再写死 3 秒（用户：改了重启就变回去）
-        self.sec_spin.set(_safe_int(cfg.get("restore_seconds"), 3))
+        self.sec_spin.set(safe_int(cfg.get("restore_seconds"), 3))
         self.sec_spin.pack(side="right", padx=(0, 4))
         # 打字走 KeyRelease；箭头走 Increment/Decrement；FocusOut 兜底。
         # 与设置页预设框同一套绑法（点 × 关窗时 FocusOut 不派发）。
@@ -115,8 +115,8 @@ class SnapshotPanel:
         text = self.sec_spin.get().strip()
         if not text:
             return
-        sec = max(0, min(60, _safe_int(text, 3)))
-        if sec == _safe_int(self.cfg.get("restore_seconds"), 3):
+        sec = max(0, min(60, safe_int(text, 3)))
+        if sec == safe_int(self.cfg.get("restore_seconds"), 3):
             return
         self.cfg["restore_seconds"] = sec     # 立刻生效，避免同一会话里读旧值
         self.app.apply_setting("restore_seconds", sec)
@@ -150,7 +150,7 @@ class SnapshotPanel:
         if idx < 0:
             return
         self._save_sec()
-        sec = _safe_int(self.sec_spin.get(), 3)
+        sec = safe_int(self.sec_spin.get(), 3)
         self.app.restore_snapshot_with_countdown(idx, max(0, min(60, sec)))
 
     def render(self):

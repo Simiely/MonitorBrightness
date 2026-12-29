@@ -4,8 +4,8 @@
 其它 self.xxx 仍由 App 多继承解析，跨 Mixin 调用不需要 import。
 """
 from core.config import save_config
-from core.logging import _write_event_log, dlog
-from schedule import _as_ok_errs
+from core.logging import write_event_log, dlog
+from schedule_report import as_ok_errs
 from service import (
     anchor_is_vdd, screen_off_cfg, screen_on_cfg, screen_on_row,
     selection_anchors,
@@ -13,7 +13,7 @@ from service import (
 from app.common import row_action_blocker
 
 
-class _ScreenPowerActions:
+class ScreenPowerActions:
     """熄灭 / 点亮、逐台动作与忙时请求排队。"""
 
     def _row_action_blocker(self):
@@ -83,7 +83,7 @@ class _ScreenPowerActions:
         else:
             head = "正在处理其他操作…"
         self.status_var.set("%s%s请求已排队，完成后自动执行" % (head, label))
-        _write_event_log("忙时%s请求已排队（当前动作：%s）"
+        write_event_log("忙时%s请求已排队（当前动作：%s）"
                          % (label, {"on": "点亮", "off": "熄灭"}.get(
                              self._busy_action, "其它")))
 
@@ -93,7 +93,7 @@ class _ScreenPowerActions:
             return False
         action, self._pending_screen = self._pending_screen, None
         anchor, self._pending_anchor = getattr(self, "_pending_anchor", None), None
-        _write_event_log("补执行忙时排队的%s请求" % ("点亮" if action == "on" else "熄灭"))
+        write_event_log("补执行忙时排队的%s请求" % ("点亮" if action == "on" else "熄灭"))
         if action == "on" and anchor:
             self.topology_enable(anchor)
         elif action == "on":
@@ -118,7 +118,7 @@ class _ScreenPowerActions:
 
     def _finish_screen_off(self, result):
         row_action, self._row_action = getattr(self, "_row_action", False), False
-        ok, errs = _as_ok_errs(result)
+        ok, errs = as_ok_errs(result)
         if ok or not errs:
             # 行内逐台操作不碰"勾选"：用户点的是这一行，不是改选择
             if not row_action:
@@ -150,7 +150,7 @@ class _ScreenPowerActions:
 
     def _finish_screen_on(self, result):
         row_action, self._row_action = getattr(self, "_row_action", False), False
-        ok, errs = _as_ok_errs(result)
+        ok, errs = as_ok_errs(result)
         if ok:
             if not row_action:
                 self._remember_selection()

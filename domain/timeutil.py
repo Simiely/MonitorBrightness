@@ -28,7 +28,7 @@ def normalize_days(value):
         for d in value:
             try:
                 n = int(d)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             if 1 <= n <= 7:
                 out.add(n)
@@ -106,7 +106,7 @@ def parse_hhmm(text, default=(9, 0)):
         h, m = int(parts[0]), int(parts[1])
         if 0 <= h <= 23 and 0 <= m <= 59:
             return h * 60 + m
-    except Exception:
+    except (TypeError, ValueError, IndexError):
         pass
     return default[0] * 60 + default[1]
 

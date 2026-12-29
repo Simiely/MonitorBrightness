@@ -7,8 +7,8 @@
   1. 把该屏的 SOURCE mode 项从 modes 数组里**真的删掉**（Windows 断开后就这么干）；
   2. 重排下标，修正其它 path 的 sourceInfo.modeInfoIdx；
   3. 清掉该 path 的 ACTIVE、两个 modeInfoIdx 置 INVALID（复刻 topology_off）；
-  4. 用产品代码 topology_plan_on → _ccd_fill_missing_source_modes →
-     _ccd_apply_plan_on 生成接回提交；
+  4. 用产品代码 topology_plan_on → ccd_fill_missing_source_modes →
+     ccd_apply_plan_on 生成接回提交；
   5. SDC_VALIDATE 试提交，看 rc。
 
 和真实断开的差别只剩"Windows 是否还会保留别的东西"，比拿 VDD 当样本更贴近现场。
@@ -30,7 +30,7 @@ _ERR = {0: "OK", 87: "ERROR_INVALID_PARAMETER", 31: "ERROR_GEN_FAILURE",
 
 
 def clone_paths(paths, n):
-    out = (mb._CcdPathInfo * n)()
+    out = (mb.CcdPathInfo * n)()
     ctypes.memmove(ctypes.byref(out), ctypes.byref(paths), ctypes.sizeof(out))
     return out
 
@@ -38,10 +38,10 @@ def clone_paths(paths, n):
 def drop_mode(modes, mc, drop_idx):
     """删掉 modes[drop_idx]，返回 (新数组, {旧下标: 新下标})。"""
     keep = [i for i in range(mc) if i != drop_idx]
-    out = (mb._CcdModeInfo * len(keep))()
+    out = (mb.CcdModeInfo * len(keep))()
     for j, i in enumerate(keep):
         ctypes.memmove(ctypes.byref(out[j]), ctypes.byref(modes[i]),
-                       ctypes.sizeof(mb._CcdModeInfo))
+                       ctypes.sizeof(mb.CcdModeInfo))
     return out, {old: new for new, old in enumerate(keep)}
 
 
@@ -49,16 +49,16 @@ def remap_source_idx(paths, pc, remap):
     """mode 项被删之后，修正所有 path 的 sourceInfo.modeInfoIdx。"""
     for i in range(pc):
         v = int(paths[i].sourceInfo.modeInfoIdx)
-        if v == mb._CCD_MODE_IDX_INVALID:
+        if v == mb.CCD_MODE_IDX_INVALID:
             continue
         s = (v >> 16) & 0xFFFF
         g = v & 0xFFFF
         paths[i].sourceInfo.modeInfoIdx = (
-            mb._CCD_MODE_IDX_INVALID if s not in remap else ((remap[s] << 16) | g))
+            mb.CCD_MODE_IDX_INVALID if s not in remap else ((remap[s] << 16) | g))
 
 
 def main():
-    u32 = mb._ccd_api()
+    u32 = mb.ccd_api()
     if u32 is None:
         print("非 Windows")
         return 2
@@ -66,7 +66,7 @@ def main():
                                      wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
     u32.SetDisplayConfig.restype = wintypes.LONG
 
-    raw = mb._ccd_query_raw(u32)
+    raw = mb.ccd_query_raw(u32)
     if raw is None:
         print("CCD 查询失败")
         return 2
@@ -74,12 +74,12 @@ def main():
 
     targets = mb.enumerate_targets()
     try:
-        primary = {mb._short_dev(t.get("dev")) for t in targets if t.get("primary")}
+        primary = {mb.short_dev(t.get("dev")) for t in targets if t.get("primary")}
     finally:
         mb.release_targets(targets)
     cand = [r for r in rows if r.get("active") and r.get("connected")
             and not r.get("vdd") and r.get("anchor")
-            and mb._short_dev(r.get("gdi")) not in primary]
+            and mb.short_dev(r.get("gdi")) not in primary]
     if not cand:
         print("没有副屏可模拟")
         return 1
@@ -91,7 +91,7 @@ def main():
     # ---- 1) 删掉这块屏的 SOURCE mode 项（真实断开后 Windows 就这么干）----
     smi = int(paths[p_idx].sourceInfo.modeInfoIdx)
     print("该 path 当前 sourceInfo.modeInfoIdx=0x%08X" % smi)
-    if smi == mb._CCD_MODE_IDX_INVALID:
+    if smi == mb.CCD_MODE_IDX_INVALID:
         print("它现在就没有 source mode，直接进入模拟")
         sim_modes, sim_mc, remap = modes, mc, {}
     else:
@@ -105,9 +105,9 @@ def main():
     sim_paths = clone_paths(paths, pc)
     remap_source_idx(sim_paths, pc, remap)
     p = sim_paths[p_idx]
-    p.flags &= ~mb._CCD_PATH_ACTIVE
-    p.sourceInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
-    p.targetInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
+    p.flags &= ~mb.CCD_PATH_ACTIVE
+    p.sourceInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
+    p.targetInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
     p.sourceInfo.statusFlags = 0
     p.targetInfo.statusFlags = 0
 
@@ -120,13 +120,13 @@ def main():
     print("\n① 校验「断开后」状态本身")
     rc = u32.SetDisplayConfig(pc, ctypes.byref(clone_paths(sim_paths, pc)),
                               sim_mc, ctypes.byref(sim_modes),
-                              (mb._CCD_APPLY_FLAGS | _SDC_VALIDATE)
-                              & ~(mb._SDC_APPLY | mb._SDC_SAVE_TO_DATABASE))
+                              (mb.CCD_APPLY_FLAGS | _SDC_VALIDATE)
+                              & ~(mb.SDC_APPLY | mb.SDC_SAVE_TO_DATABASE))
     print("   rc=%d %s（期望 0，说明断开合法）" % (rc, _ERR.get(rc, "")))
 
     # ---- 3) 用产品代码生成接回提交 ----
     plan, errs, noop = mb.topology_plan_on(
-        [victim["anchor"]], sim_rows, mb._ccd_mode_entries(sim_modes, sim_mc))
+        [victim["anchor"]], sim_rows, mb.ccd_mode_entries(sim_modes, sim_mc))
     print("\n② 接回计划：%s" % plan)
     print("   errs=%s noop=%s" % (errs, noop))
     if errs or noop:
@@ -138,7 +138,7 @@ def main():
         print("   ⚠️ 没走到合成路径，本次验证无效")
         return 1
 
-    cur_modes, cur_mc = mb._ccd_fill_missing_source_modes(
+    cur_modes, cur_mc = mb.ccd_fill_missing_source_modes(
         u32, sim_paths, sim_modes, sim_mc, sim_rows, plan)
     print("③ 补齐后 modes：%d → %d 条，sourceModeIdx=%s"
           % (sim_mc, cur_mc, plan[0]["sourceModeIdx"]))
@@ -146,42 +146,42 @@ def main():
     print("   合成内容：%dx%d pf=%d pos=(%d,%d)  ← 没记位置：落在桌面最右边"
           % (sm.width, sm.height, sm.pixelFormat, sm.position.x, sm.position.y))
 
-    done = mb._ccd_apply_plan_on(sim_paths, plan)
+    done = mb.ccd_apply_plan_on(sim_paths, plan)
     print("④ 已标记 ACTIVE：%s  sourceInfo.modeInfoIdx=0x%08X"
           % (done, int(sim_paths[p_idx].sourceInfo.modeInfoIdx)))
 
     print("\n⑤ 校验「接回」提交")
     rc2 = u32.SetDisplayConfig(pc, ctypes.byref(clone_paths(sim_paths, pc)),
                                cur_mc, ctypes.byref(cur_modes),
-                               (mb._CCD_APPLY_FLAGS | _SDC_VALIDATE)
-                               & ~(mb._SDC_APPLY | mb._SDC_SAVE_TO_DATABASE))
+                               (mb.CCD_APPLY_FLAGS | _SDC_VALIDATE)
+                               & ~(mb.SDC_APPLY | mb.SDC_SAVE_TO_DATABASE))
     print("   rc=%d %s" % (rc2, _ERR.get(rc2, "")))
 
     # ---- ⑥ 带上"断开前的位置"，看会不会摆回原处 ----
     # 真实的 topology_off 会在断开前把位置写进 cfg["monitor_positions"]，
     # 这里用**当前**位置当那份记录（它就是断开前那一刻的值）。
     print("\n⑥ 再算一次：这次带着「断开前的位置」")
-    want = mb._ccd_capture_positions([victim["anchor"]], paths, modes, mc, rows)
+    want = mb.ccd_capture_positions([victim["anchor"]], paths, modes, mc, rows)
     print("   记录到的位置：%s" % want)
     plan2, _e2, _n2 = mb.topology_plan_on(
-        [victim["anchor"]], sim_rows, mb._ccd_mode_entries(sim_modes, sim_mc))
+        [victim["anchor"]], sim_rows, mb.ccd_mode_entries(sim_modes, sim_mc))
     sim2 = clone_paths(sim_paths, pc)          # 还没被 ④ 改过
     p2 = sim2[p_idx]
-    p2.flags &= ~mb._CCD_PATH_ACTIVE
-    p2.sourceInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
-    p2.targetInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
-    cur2, cur2_mc = mb._ccd_fill_missing_source_modes(
+    p2.flags &= ~mb.CCD_PATH_ACTIVE
+    p2.sourceInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
+    p2.targetInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
+    cur2, cur2_mc = mb.ccd_fill_missing_source_modes(
         u32, sim2, sim_modes, sim_mc, sim_rows, plan2, want=want)
     sm2 = cur2[plan2[0]["sourceModeIdx"]].sourceMode
     got = (int(sm2.position.x), int(sm2.position.y))
     exp = (want.get(victim["anchor"]) or [None, None])[:2]
     print("   合成位置：%s   期望（原位置）：%s  %s"
           % (got, tuple(exp), "✅ 一致" if got == tuple(exp) else "❌ 不一致"))
-    mb._ccd_apply_plan_on(sim2, plan2)
+    mb.ccd_apply_plan_on(sim2, plan2)
     rc3 = u32.SetDisplayConfig(pc, ctypes.byref(clone_paths(sim2, pc)),
                                cur2_mc, ctypes.byref(cur2),
-                               (mb._CCD_APPLY_FLAGS | _SDC_VALIDATE)
-                               & ~(mb._SDC_APPLY | mb._SDC_SAVE_TO_DATABASE))
+                               (mb.CCD_APPLY_FLAGS | _SDC_VALIDATE)
+                               & ~(mb.SDC_APPLY | mb.SDC_SAVE_TO_DATABASE))
     print("   校验 rc=%d %s（摆回原位也要 Windows 认）" % (rc3, _ERR.get(rc3, "")))
 
     print("\n结论")

@@ -7,7 +7,7 @@
 """
 
 
-class _ScheduleActions:
+class ScheduleActions:
     """托盘入口：切换快照任务总开关。"""
 
     def _tray_toggle_schedule(self):

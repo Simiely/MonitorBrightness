@@ -8,7 +8,7 @@ from domain.decisions import (
     ccd_friendly_name, is_vdd_index, plan_model_updates, restore_selection,
 )
 from hw.ccd import ccd_probe_topology, screen_verdict
-from hw.ddc import _display_key, _dxva2, enumerate_targets, monitor_model, release_targets
+from hw.ddc import display_key, dxva2, enumerate_targets, monitor_model, release_targets
 from service import (
     resolve_monitors, selection_anchors,
 )
@@ -36,7 +36,7 @@ def topology_heir_candidates(off_anchors=(), rows=None):
     out.sort(key=lambda c: (c["vdd"], not c["active"]))
     return out
 
-class _LayoutActions:
+class LayoutActions:
     """布局：拓扑断开/接回、主屏交接、位置记忆、显示器数据。
 
     v2.03.0 U5-2：从 App 里按职责切出。方法体一字未改（`self.xxx`
@@ -112,12 +112,12 @@ class _LayoutActions:
         def job_models():
             out = {}
             targets_now = enumerate_targets()
-            lib = _dxva2()
+            lib = dxva2()
             used = [t for t in targets_now if t["index"] in missing]
 
             def one(t):
                 try:
-                    out[t["index"]] = monitor_model(t["handle"], _display_key(t))
+                    out[t["index"]] = monitor_model(t["handle"], display_key(t))
                 finally:
                     # 句柄由线程自己销毁，避免 join 超时后 UAF
                     try:

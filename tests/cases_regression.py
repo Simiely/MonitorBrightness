@@ -19,7 +19,7 @@ class WalkthroughRound2Test(TempConfigCase):
         """
         cfg = mb.default_config()
         # 走 screen_off_cfg 这条路时也不写状态（v2.04 起它固定走拓扑）。
-        cfg["slots"] = mb._coerce_slots([{"time": "08:30", "level": 80, "screen": "off"}])
+        cfg["slots"] = mb.coerce_slots([{"time": "08:30", "level": 80, "screen": "off"}])
         with patch_any("active_slot_dict",
                                         return_value={"level": 80, "screen": "off"}), \
                 patch_any("set_brightness_many", return_value=([0], [])), \
@@ -38,7 +38,7 @@ class WalkthroughRound2Test(TempConfigCase):
         logged = []
         with unittest.mock.patch.object(cfg_mod, "_atomic_write_text",
                                         side_effect=OSError("磁盘只读")), \
-                unittest.mock.patch.object(cfg_mod, "_write_event_log",
+                unittest.mock.patch.object(cfg_mod, "write_event_log",
                                            side_effect=lambda m: logged.append(m)):
             ok, err = mb.save_config(mb.default_config())
         self.assertFalse(ok)
@@ -50,7 +50,7 @@ class WalkthroughRound2Test(TempConfigCase):
         """"保存失败"不能升级成"程序崩溃"——日志再失败也要吞掉。"""
         with unittest.mock.patch.object(cfg_mod, "_atomic_write_text",
                                         side_effect=OSError("磁盘只读")), \
-                unittest.mock.patch.object(cfg_mod, "_write_event_log",
+                unittest.mock.patch.object(cfg_mod, "write_event_log",
                                            side_effect=OSError("日志也写不了")):
             ok, err = mb.save_config(mb.default_config())
         self.assertFalse(ok)
@@ -61,13 +61,13 @@ class WalkthroughRound2Test(TempConfigCase):
         cfg = mb.default_config()
         cfg["tray_enabled"] = False
         self.assertTrue(mb.save_config(cfg)[0])
-        self.assertFalse(os.path.exists(mb._LEGACY_CONFIG_DIR),
+        self.assertFalse(os.path.exists(mb.LEGACY_CONFIG_DIR),
                          "不迁移策略下不能创建/写入旧目录")
 
     def test_old_config_present_detects_but_does_not_copy(self):
         """旧配置只在存在时被报告，绝不自动拷到程序目录。"""
-        os.makedirs(mb._LEGACY_CONFIG_DIR, exist_ok=True)
-        old = os.path.join(mb._LEGACY_CONFIG_DIR, "config.json")
+        os.makedirs(mb.LEGACY_CONFIG_DIR, exist_ok=True)
+        old = os.path.join(mb.LEGACY_CONFIG_DIR, "config.json")
         with open(old, "w", encoding="utf-8") as f:
             f.write('{"legacy": true}')
         self.assertEqual(mb.old_config_present(), old)
@@ -225,21 +225,21 @@ class CliOutputEncodingTest(unittest.TestCase):
     """v2.06.1：输出编码 —— 编不下也不许整行消失。
 
     GitHub Actions 的 repo-check 从 v2.04.6 起一直红在 `--selftest`/`--diag`：
-    runner 的代码页是 cp1252，`_out` 里 `sys.stdout.write` 抛 UnicodeEncodeError，
+    runner 的代码页是 cp1252，`write_out` 里 `sys.stdout.write` 抛 UnicodeEncodeError，
     被 `except Exception: pass` 吞掉，含中文的行**整行不见**，断言找不到「配置：」。
     """
 
     def test_out_degrades_instead_of_dropping_line(self):
         import io
         import sys as _sys
-        from core.util import _out
+        from core.util import write_out
 
         raw = io.BytesIO()
         stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
         old = _sys.stdout
         _sys.stdout = stream
         try:
-            _out("配置：中文行")
+            write_out("配置：中文行")
         finally:
             _sys.stdout = old
         text = raw.getvalue().decode("cp1252")
@@ -249,14 +249,14 @@ class CliOutputEncodingTest(unittest.TestCase):
     def test_ensure_utf8_stdio_switches_encoding(self):
         import io
         import sys as _sys
-        from core.util import _ensure_utf8_stdio
+        from core.util import ensure_utf8_stdio
 
         raw = io.BytesIO()
         stream = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
         old = _sys.stdout
         _sys.stdout = stream
         try:
-            _ensure_utf8_stdio()
+            ensure_utf8_stdio()
             self.assertEqual(stream.encoding.lower().replace("-", ""), "utf8")
         finally:
             _sys.stdout = old

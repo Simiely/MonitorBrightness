@@ -23,23 +23,23 @@ _ERR = {0: "OK", 87: "ERROR_INVALID_PARAMETER", 31: "ERROR_GEN_FAILURE"}
 
 
 def clone(paths, n):
-    out = (mb._CcdPathInfo * n)()
+    out = (mb.CcdPathInfo * n)()
     ctypes.memmove(ctypes.byref(out), ctypes.byref(paths), ctypes.sizeof(out))
     return out
 
 
 def clone_modes(modes, mc):
-    out = (mb._CcdModeInfo * mc)()
+    out = (mb.CcdModeInfo * mc)()
     ctypes.memmove(ctypes.byref(out), ctypes.byref(modes),
-                   ctypes.sizeof(mb._CcdModeInfo) * mc)
+                   ctypes.sizeof(mb.CcdModeInfo) * mc)
     return out
 
 
 def validate(u32, paths, pc, modes, mc, label):
     rc = u32.SetDisplayConfig(
         pc, ctypes.byref(paths), mc, ctypes.byref(modes),
-        (mb._CCD_APPLY_FLAGS | _SDC_VALIDATE)
-        & ~(mb._SDC_APPLY | mb._SDC_SAVE_TO_DATABASE))
+        (mb.CCD_APPLY_FLAGS | _SDC_VALIDATE)
+        & ~(mb.SDC_APPLY | mb.SDC_SAVE_TO_DATABASE))
     print("  %-56s rc=%d %s" % (label, rc, _ERR.get(rc, "")))
     return rc
 
@@ -51,7 +51,7 @@ def active_source_modes(paths, modes, mc, rows):
         if not (r.get("active") and r.get("connected")):
             continue
         idx = int(paths[r["pathIndex"]].sourceInfo.modeInfoIdx)
-        if idx == mb._CCD_MODE_IDX_INVALID:
+        if idx == mb.CCD_MODE_IDX_INVALID:
             continue
         s = (idx >> 16) & 0xFFFF
         if s >= mc:
@@ -63,7 +63,7 @@ def active_source_modes(paths, modes, mc, rows):
 
 
 def main():
-    u32 = mb._ccd_api()
+    u32 = mb.ccd_api()
     if u32 is None:
         print("非 Windows")
         return 2
@@ -71,7 +71,7 @@ def main():
                                      wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
     u32.SetDisplayConfig.restype = wintypes.LONG
 
-    raw = mb._ccd_query_raw(u32)
+    raw = mb.ccd_query_raw(u32)
     if raw is None:
         print("CCD 查询失败")
         return 2
@@ -98,9 +98,9 @@ def main():
     m1 = clone_modes(modes, mc)
     for r in rows:
         if r.get("anchor") == primary and r.get("active"):
-            p1[r["pathIndex"]].flags &= ~mb._CCD_PATH_ACTIVE
-            p1[r["pathIndex"]].sourceInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
-            p1[r["pathIndex"]].targetInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
+            p1[r["pathIndex"]].flags &= ~mb.CCD_PATH_ACTIVE
+            p1[r["pathIndex"]].sourceInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
+            p1[r["pathIndex"]].targetInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
             p1[r["pathIndex"]].sourceInfo.statusFlags = 0
             p1[r["pathIndex"]].targetInfo.statusFlags = 0
     for a, (mi, x, y, w, h) in live.items():
@@ -127,11 +127,11 @@ def main():
     else:
         p3 = clone(paths, pc)
         plan, errs, noop = mb.topology_plan_on(
-            [vdd["anchor"]], rows, mb._ccd_mode_entries(modes, mc), allow_vdd=True)
+            [vdd["anchor"]], rows, mb.ccd_mode_entries(modes, mc), allow_vdd=True)
         if errs or noop:
             print("  VDD 计划失败：errs=%s noop=%s" % (errs, noop))
         else:
-            m3, mc3 = mb._ccd_fill_missing_source_modes(
+            m3, mc3 = mb.ccd_fill_missing_source_modes(
                 u32, p3, clone_modes(modes, mc), mc, rows, plan, want={})
             idx = plan[0]["sourceModeIdx"]
             m3[idx].sourceMode.position.x = 0
@@ -140,12 +140,12 @@ def main():
                   % (idx, m3[idx].sourceMode.width, m3[idx].sourceMode.height))
             for r in rows:
                 if r.get("active") and not r.get("vdd"):
-                    p3[r["pathIndex"]].flags &= ~mb._CCD_PATH_ACTIVE
-                    p3[r["pathIndex"]].sourceInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
-                    p3[r["pathIndex"]].targetInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
+                    p3[r["pathIndex"]].flags &= ~mb.CCD_PATH_ACTIVE
+                    p3[r["pathIndex"]].sourceInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
+                    p3[r["pathIndex"]].targetInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
                     p3[r["pathIndex"]].sourceInfo.statusFlags = 0
                     p3[r["pathIndex"]].targetInfo.statusFlags = 0
-            mb._ccd_apply_plan_on(p3, plan)
+            mb.ccd_apply_plan_on(p3, plan)
             rc3 = validate(u32, p3, pc, m3, mc3, "VDD 当主屏 + 物理屏全摘")
         print("  说明：这条真跑就是「串流只留虚拟显示器」的形态")
 

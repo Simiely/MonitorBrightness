@@ -309,7 +309,7 @@ class ApplyScriptTest(_Tmp):
 
 class CheckUpdateCliTest(unittest.TestCase):
     def _run(self):
-        with unittest.mock.patch.object(cli_mod, "_out") as out:
+        with unittest.mock.patch.object(cli_mod, "write_out") as out:
             with self.assertRaises(SystemExit) as ctx:
                 cli_mod.cli_check_update()
         return ctx.exception.code, out
@@ -325,7 +325,7 @@ class CheckUpdateCliTest(unittest.TestCase):
     def test_latest_exits_0(self):
         with unittest.mock.patch.object(cli_mod, "fetch_manifest",
                                         return_value={"version": "0.0.1"}):
-            code, _out = self._run()
+            code, write_out = self._run()
         self.assertEqual(code, 0)
 
     def test_error_exits_1(self):
@@ -337,7 +337,7 @@ class CheckUpdateCliTest(unittest.TestCase):
         self.assertTrue(any("检查更新失败" in str(c) for c in out.call_args_list))
 
 
-class _FakeUpdateApp(update_actions._UpdateActions):
+class _FakeUpdateApp(update_actions.UpdateActions):
     """假 App：继承更新 mixin（方法之间互调要走真实现），其余全部记录不执行。"""
 
     def __init__(self, **kw):

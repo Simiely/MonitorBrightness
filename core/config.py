@@ -17,8 +17,8 @@ from datetime import datetime
 from core.util import stable_anchor
 
 from core import state as _state
-from core.logging import _write_event_log, diag_set_enabled
-from core.paths import CONFIG_DIR, CONFIG_FILE, _LEGACY_CONFIG_DIR
+from core.logging import write_event_log, diag_set_enabled
+from core.paths import CONFIG_DIR, CONFIG_FILE, LEGACY_CONFIG_DIR
 from domain.timeutil import normalize_days, normalize_time_input, parse_hhmm
 
 APP_TITLE = "显示器亮度定时调节"
@@ -98,7 +98,7 @@ def coerce_setting(key, value):
     if kind == "flag":
         return bool(value)
     if kind == "slots":
-        return _coerce_slots(value)
+        return coerce_slots(value)
     if kind == "snapshot_templates":
         return _coerce_snapshot_templates(value)
     if kind == "snapshot_schedules":
@@ -129,11 +129,11 @@ def coerce_setting(key, value):
                 break
         return out
     if kind == "positions":
-        return _coerce_positions(value)
+        return coerce_positions(value)
     return normalize_indices(value)
 
 
-def _coerce_positions(value):
+def coerce_positions(value):
     """{锚点: [x, y, w, h]}；坏项直接丢掉，不让一个坏值毁掉整份配置。"""
     if not isinstance(value, dict):
         return {}
@@ -143,7 +143,7 @@ def _coerce_positions(value):
             continue
         try:
             nums = [int(round(float(n))) for n in v]
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
         if nums[2] <= 0 or nums[3] <= 0:      # 宽高必须为正
             continue
@@ -166,7 +166,7 @@ def _coerce_levels(value, fallback):
             break
         try:
             out.append(max(0, min(100, int(float(item)))))
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
             continue
     while len(out) < want:
         out.append(fallback[len(out)])
@@ -188,7 +188,7 @@ def _valid_hhmm(text):
     try:
         h, m = str(text).strip().split(":")
         return 0 <= int(h) <= 23 and 0 <= int(m) <= 59
-    except Exception:
+    except (TypeError, ValueError, AttributeError):
         return False
 
 
@@ -196,7 +196,7 @@ def _to_index(item):
     """单个元素转成非负整数序号；非法返回 None。"""
     try:
         i = int(item)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     return i if i >= 0 else None
 
@@ -238,7 +238,7 @@ def normalize_indices(value):
 # R6：实际 dict 由 core.state 持有；这里保留旧名字的只读兼容（见文件末尾 __getattr__）。
 
 
-def _coerce_slots(value):
+def coerce_slots(value):
     """把各种写法规整成 [{time, level}]：按时间排序、时间去重、亮度 0-100、至少一档。"""
     out, seen = [], set()
     if isinstance(value, (list, tuple)):
@@ -567,7 +567,7 @@ def save_config(cfg):
         # 双层保护：日志本身再失败（比如整个目录只读）也不能把异常抛回调用方，
         # 否则"保存失败"会变成"程序崩溃"，那是更糟的结果。
         try:
-            _write_event_log("配置保存失败：%s" % e)
+            write_event_log("配置保存失败：%s" % e)
         except Exception:
             pass
         return False, str(e)
@@ -579,11 +579,11 @@ def old_config_present():
     v2.01.20：不自动迁移，但要让用户知道"旧配置还在那儿"，而不是以为丢了。
     只读判断，不碰文件。
     """
-    if os.path.abspath(CONFIG_DIR) == os.path.abspath(_LEGACY_CONFIG_DIR):
+    if os.path.abspath(CONFIG_DIR) == os.path.abspath(LEGACY_CONFIG_DIR):
         return ""
     if os.path.exists(CONFIG_FILE):
         return ""
-    old = os.path.join(_LEGACY_CONFIG_DIR, "config.json")
+    old = os.path.join(LEGACY_CONFIG_DIR, "config.json")
     return old if os.path.exists(old) else ""
 
 
@@ -632,6 +632,6 @@ def __getattr__(name):
     """
     if name == "CONFIG_LOAD_ERROR":
         return _state.get_load_error()
-    if name == "_CAPS_CACHE":
+    if name == "CAPS_CACHE":
         return _state.caps_cache()
     raise AttributeError("module %r has no attribute %r" % (__name__, name))

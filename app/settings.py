@@ -57,7 +57,7 @@ def load_tray_icon(size=64):
         return None
 
 
-class _SettingsActions:
+class SettingsActions:
     """设置与托盘：设置项写回、开机自启、托盘菜单。
 
     v2.03.0 U5-2：从 App 里按职责切出。方法体一字未改（`self.xxx`

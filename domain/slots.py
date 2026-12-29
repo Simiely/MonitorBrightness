@@ -9,13 +9,17 @@ from datetime import datetime
 
 from domain.timeutil import clamp_level, parse_hhmm
 
+__all__ = [
+    "minutes_of_day", "slot_minutes", "active_slot", "active_slot_dict",
+]
 
-def _minutes(now=None):
+
+def minutes_of_day(now=None):
     now = now or datetime.now()
     return now.hour * 60 + now.minute
 
 
-def _slot_minutes(cfg):
+def slot_minutes(cfg):
     """cfg["slots"] -> [(当日分钟, 亮度)]，按时间排序。"""
     out = []
     for x in cfg.get("slots", []):

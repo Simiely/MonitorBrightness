@@ -14,7 +14,7 @@ from tests.support import (  # noqa: F401
 
 class TaskTest(TempConfigCase):
     def _xml(self, cfg, command=None, arguments=None, times=None):
-        exe, arg = mb._task_action(cfg)
+        exe, arg = mb.task_action_for(cfg)
         command = command if command is not None else exe
         arguments = arguments if arguments is not None else arg
         times = times or [s["time"] for s in cfg["slots"]]
@@ -32,7 +32,7 @@ class TaskTest(TempConfigCase):
 
     def test_action_and_signature(self):
         cfg = mb.default_config()
-        exe, arg = mb._task_action(cfg)
+        exe, arg = mb.task_action_for(cfg)
         self.assertTrue(exe)
         self.assertIn("--apply-schedule", arg)
         sig = mb.task_signature(cfg)
@@ -42,7 +42,7 @@ class TaskTest(TempConfigCase):
         xml = ('<Actions><Exec><Command>C:\\Program Files\\x.exe</Command>'
                '<Arguments>&quot;D:\\a b\\s.py&quot; --apply-schedule</Arguments>'
                "</Exec></Actions>")
-        cmd, args = mb._task_definition(xml)
+        cmd, args = mb.task_definition(xml)
         self.assertEqual(cmd, "C:\\Program Files\\x.exe")
         self.assertEqual(args, '"D:\\a b\\s.py" --apply-schedule')
 
@@ -78,12 +78,12 @@ class TaskTest(TempConfigCase):
         self.assertEqual(info2["next"], "下次 11-04 21:00")
 
     def test_read_task_xml_reexport(self):
-        """R3-2 把 _read_task_xml 搬进 schedule.py 后，主文件 GUI 仍要能取到它。
+        """R3-2 把 read_task_xml 搬进 schedule.py 后，主文件 GUI 仍要能取到它。
 
         这个回归锁专门防「逐字搬移但漏了再导出」：单测靠 patch_any 能过，
-        但真实点击「启用每日定时」会在 mb._read_task_xml 上 NameError。
+        但真实点击「启用每日定时」会在 mb.read_task_xml 上 NameError。
         """
-        self.assertIs(mb._read_task_xml, schedule_mod._read_task_xml)
+        self.assertIs(mb.read_task_xml, schedule_mod.read_task_xml)
 
 
 class RegisterScriptTest(unittest.TestCase):
@@ -95,7 +95,7 @@ class RegisterScriptTest(unittest.TestCase):
     def _cfg(self, **kw):
         cfg = mb.default_config()
         cfg["enabled"] = True
-        cfg["slots"] = mb._coerce_slots([{"time": "08:30", "level": 80},
+        cfg["slots"] = mb.coerce_slots([{"time": "08:30", "level": 80},
                                          {"time": "21:00", "level": 0}])
         cfg.update(kw)
         return cfg
@@ -114,7 +114,7 @@ class RegisterScriptTest(unittest.TestCase):
 
     def test_weekly_trigger_for_weekday_slots(self):
         cfg = self._cfg()
-        cfg["slots"] = mb._coerce_slots([{"time": "08:30", "level": 80,
+        cfg["slots"] = mb.coerce_slots([{"time": "08:30", "level": 80,
                                           "days": [1, 3, 5]}])
         script = mb.build_register_script(cfg)
         self.assertIn("-Weekly", script)
@@ -131,7 +131,7 @@ class RegisterScriptTest(unittest.TestCase):
 
     def test_single_quote_in_path_is_escaped(self):
         """PowerShell 单引号字符串里 ' 要写成 ''，否则路径带引号时脚本语法错误。"""
-        self.assertEqual(mb._ps_quote("C:\\a'b\\x.exe"), "'C:\\a''b\\x.exe'")
+        self.assertEqual(mb.ps_quote("C:\\a'b\\x.exe"), "'C:\\a''b\\x.exe'")
         self.assertIn("--apply-schedule", mb.build_register_script(self._cfg()))
 
     def test_uses_set_scheduled_task_when_exists(self):
@@ -171,7 +171,7 @@ class ScheduleSubprocessTest(unittest.TestCase):
         with unittest.mock.patch.object(
                 task_sched_mod.subprocess, "run",
                 side_effect=subprocess.TimeoutExpired("powershell", 90)):
-            code, out = schedule_mod._ps("Write-Output ok", timeout=90)
+            code, out = schedule_mod.run_ps("Write-Output ok", timeout=90)
         self.assertEqual(code, 124)
         self.assertIn("超时", out)
 
@@ -179,14 +179,14 @@ class ScheduleSubprocessTest(unittest.TestCase):
         with unittest.mock.patch.object(
                 task_sched_mod.subprocess, "run",
                 side_effect=OSError("access denied")):
-            code, out = schedule_mod._ps("Write-Output ok")
+            code, out = schedule_mod.run_ps("Write-Output ok")
         self.assertEqual(code, 127)
         self.assertIn("无法启动 PowerShell", out)
 
     def test_register_tasks_turns_timeout_into_false(self):
         cfg = mb.default_config()
         with unittest.mock.patch.object(
-                schedule_mod, "_ps", return_value=(124, "PowerShell 超时（90s）")):
+                schedule_mod, "run_ps", return_value=(124, "PowerShell 超时（90s）")):
             ok, out = schedule_mod.register_tasks(cfg)
         self.assertFalse(ok)
         self.assertIn("超时", out)
@@ -220,15 +220,15 @@ class WeekdayScheduleTest(unittest.TestCase):
         self.assertEqual(len(mb.slots_for_weekday(only_work, 6)), 1)
 
     def test_trigger_line_daily_vs_weekly(self):
-        daily = mb._ps_trigger_line({"time": "08:30", "days": []})
+        daily = mb.ps_trigger_line({"time": "08:30", "days": []})
         self.assertIn("-Daily", daily)
         self.assertNotIn("DaysOfWeek", daily)
-        weekly = mb._ps_trigger_line({"time": "08:30", "days": [1, 3, 5]})
+        weekly = mb.ps_trigger_line({"time": "08:30", "days": [1, 3, 5]})
         self.assertIn("-Weekly", weekly)
         self.assertIn("Monday,Wednesday,Friday", weekly)
         self.assertIn("-WeeksInterval 1", weekly)
         # 全 7 天按每天注册，与旧版注册结果一致
-        all_days = mb._ps_trigger_line({"time": "08:30", "days": [1, 2, 3, 4, 5, 6, 7]})
+        all_days = mb.ps_trigger_line({"time": "08:30", "days": [1, 2, 3, 4, 5, 6, 7]})
         self.assertIn("-Daily", all_days)
 
     def test_xml_fingerprint_parses_daily_and_weekly(self):
@@ -247,7 +247,7 @@ class WeekdayScheduleTest(unittest.TestCase):
           </CalendarTrigger>
         </Triggers>
         """
-        fp = mb._xml_trigger_fingerprint(xml)
+        fp = mb.xml_trigger_fingerprint(xml)
         self.assertEqual(fp, [(510, frozenset()), (1200, frozenset({6, 7}))])
 
     def test_config_fingerprint_matches_equivalent_xml(self):
@@ -257,51 +257,51 @@ class WeekdayScheduleTest(unittest.TestCase):
           <StartBoundary>2026-11-27T08:30:00</StartBoundary>
           <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
         </CalendarTrigger>"""
-        self.assertEqual(mb._slot_trigger_fingerprint(slots),
-                         mb._xml_trigger_fingerprint(xml))
+        self.assertEqual(mb.slot_trigger_fingerprint(slots),
+                         mb.xml_trigger_fingerprint(xml))
 
     def test_next_run_respects_weekday(self):
         """周五 20:30 时，"仅周一"的档不能报成"明天"。"""
         now = datetime(2026, 11, 27, 20, 30)          # 周五
         self.assertEqual(
-            mb._next_run_text([510], now=now, days_by_min={510: frozenset({1})}),
+            mb.next_run_text([510], now=now, days_by_min={510: frozenset({1})}),
             "周一 08:30")
         self.assertEqual(
-            mb._next_run_text([510], now=now,
+            mb.next_run_text([510], now=now,
                               days_by_min={510: frozenset({1, 2, 3, 4, 5})}),
             "周一 08:30")
         # 每天的行为与旧版一致
         self.assertEqual(
-            mb._next_run_text([510], now=now, days_by_min={510: frozenset()}),
+            mb.next_run_text([510], now=now, days_by_min={510: frozenset()}),
             "明天 08:30")
-        self.assertEqual(mb._next_run_text([1260], now=now), "今天 21:00")
+        self.assertEqual(mb.next_run_text([1260], now=now), "今天 21:00")
         # 周六的档 = 明天
         self.assertEqual(
-            mb._next_run_text([540], now=now, days_by_min={540: frozenset({6})}),
+            mb.next_run_text([540], now=now, days_by_min={540: frozenset({6})}),
             "明天 09:00")
 
     def test_days_by_min_from_fp(self):
         fp = [(510, frozenset({1, 2})), (510, frozenset({3})), (1260, frozenset())]
-        got = mb._days_by_min_from_fp(fp)
+        got = mb.days_by_min_from_fp(fp)
         self.assertEqual(got[510], frozenset({1, 2, 3}))
         self.assertEqual(got[1260], frozenset())
 
 
 class MainDispatchTest(unittest.TestCase):
-    """R4-5：main() 拆成 _run_cli/_start_gui 后，CLI 分流不能变形。"""
+    """R4-5：main() 拆成 run_cli/_start_gui 后，CLI 分流不能变形。"""
 
     def test_base_reexports(self):
         self.assertIs(mb.App, app_base_mod.App)
         self.assertIs(mb.main, app_base_mod.main)
-        self.assertIs(mb._route_wheel, app_base_mod._route_wheel)
+        self.assertIs(mb.route_wheel, app_base_mod.route_wheel)
 
     def test_unknown_or_empty_falls_through(self):
-        self.assertFalse(app_base_mod._run_cli([]))
-        self.assertFalse(app_base_mod._run_cli(["--not-a-command"]))
+        self.assertFalse(app_base_mod.run_cli([]))
+        self.assertFalse(app_base_mod.run_cli(["--not-a-command"]))
 
     def test_list_dispatches_and_returns_true(self):
         with unittest.mock.patch.object(app_cli_entry_mod, "cli_list") as fn:
-            self.assertTrue(app_base_mod._run_cli(["--list"]))
+            self.assertTrue(app_base_mod.run_cli(["--list"]))
             fn.assert_called_once_with()
 
     def test_screen_status_uses_live_verdict(self):
@@ -310,8 +310,8 @@ class MainDispatchTest(unittest.TestCase):
                 unittest.mock.patch.object(
                     app_cli_entry_mod, "screen_verdict",
                     return_value={"text": "亮着", "detail": ""}) as verdict, \
-                unittest.mock.patch.object(app_cli_entry_mod, "_out"):
-            self.assertTrue(app_base_mod._run_cli(["--screen", "status"]))
+                unittest.mock.patch.object(app_cli_entry_mod, "write_out"):
+            self.assertTrue(app_base_mod.run_cli(["--screen", "status"]))
             verdict.assert_called_once_with({"x": 1})
 
 
@@ -347,7 +347,7 @@ class CliSmokeTest(unittest.TestCase):
     def test_selftest_survives_non_utf8_code_page(self):
         """v2.06.1：输出被重定向时子进程继承系统代码页（CI runner 是 cp1252）。
 
-        以前 `_out` 里 `except Exception: pass` 把 UnicodeEncodeError 吞掉，
+        以前 `write_out` 里 `except Exception: pass` 把 UnicodeEncodeError 吞掉，
         含中文的行**整行消失**：`--selftest` 只剩纯 ASCII 的档位表，
         `--diag` 只剩几行英文。GitHub Actions 的 repo-check 从 v2.04.6
         起一直红在这里。现在入口把 stdio 固定成 UTF-8，中文行必须还在。
@@ -507,7 +507,7 @@ class SnapshotStatusGlueTest(unittest.TestCase):
     """v2.07.0：查询结果 → 界面文字这一步，两条容易撒谎的路径必须钉住。"""
 
     def test_missing_task_and_query_failure(self):
-        from app.snapshot_actions import _SnapshotActions
+        from app.snapshot_actions import SnapshotActions
 
         calls = []
         panel = types.SimpleNamespace(set_plan_status=calls.append)
@@ -518,7 +518,7 @@ class SnapshotStatusGlueTest(unittest.TestCase):
             _schedules=lambda: rows,
             sch_panel=panel, _task_status_busy=True)
 
-        _SnapshotActions._finish_task_status(
+        SnapshotActions._finish_task_status(
             fake, {"aa": {"state": "Ready", "result": 0,
                           "last_run": "2026-11-30 21:00",
                           "next_run": "2026-12-01 21:00"}}, allow_reconcile=False)
@@ -527,7 +527,7 @@ class SnapshotStatusGlueTest(unittest.TestCase):
         self.assertIn("未注册", texts["bb"])           # 配置里有、Windows 里没有
         self.assertFalse(fake._task_status_busy)
 
-        _SnapshotActions._finish_task_status(fake, None, allow_reconcile=False)
+        SnapshotActions._finish_task_status(fake, None, allow_reconcile=False)
         self.assertIsNone(calls[-1])
 
 
@@ -547,7 +547,7 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
             _snapshot_checked=checked,
             _finish_auto_reconcile=lambda r: calls.append("done"))
         # 把被测方法挂上去：_maybe_reconcile 内部会调 self._reconcile_gap
-        fake._reconcile_gap = lambda m: snap_actions._SnapshotActions._reconcile_gap(
+        fake._reconcile_gap = lambda m: snap_actions.SnapshotActions._reconcile_gap(
             fake, m)
         return fake
 
@@ -555,13 +555,13 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
         cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
         fake = self._fake(cfg, [])
         self.assertEqual(
-            snap_actions._SnapshotActions._reconcile_gap(fake, {"aa": {}}),
+            snap_actions.SnapshotActions._reconcile_gap(fake, {"aa": {}}),
             (set(), set()))
 
     def test_gap_missing_and_orphan(self):
         cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}, {"id": "bb"}]}
         fake = self._fake(cfg, [])
-        missing, orphans = snap_actions._SnapshotActions._reconcile_gap(
+        missing, orphans = snap_actions.SnapshotActions._reconcile_gap(
             fake, {"bb": {}, "cc": {}})
         self.assertEqual(missing, {"aa"})
         self.assertEqual(orphans, {"cc"})
@@ -571,14 +571,14 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
         cfg = {"enabled": False, "snapshot_schedules": [{"id": "aa"}]}
         fake = self._fake(cfg, [])
         self.assertEqual(
-            snap_actions._SnapshotActions._reconcile_gap(fake, {"aa": {}}),
+            snap_actions.SnapshotActions._reconcile_gap(fake, {"aa": {}}),
             (set(), set()))
 
     def test_disabled_never_writes(self):
         cfg = {"enabled": False, "snapshot_schedules": [{"id": "aa"}]}
         calls = []
         fake = self._fake(cfg, calls)
-        snap_actions._SnapshotActions._maybe_reconcile(fake, {"aa": {}, "bb": {}})
+        snap_actions.SnapshotActions._maybe_reconcile(fake, {"aa": {}, "bb": {}})
         self.assertEqual(calls, [])
 
     def test_orphans_are_reported_not_deleted(self):
@@ -586,8 +586,8 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
         cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
         calls = []
         fake = self._fake(cfg, calls)
-        with unittest.mock.patch.object(snap_actions, "_write_event_log") as log:
-            snap_actions._SnapshotActions._maybe_reconcile(fake, {"aa": {}, "zz": {}})
+        with unittest.mock.patch.object(snap_actions, "write_event_log") as log:
+            snap_actions.SnapshotActions._maybe_reconcile(fake, {"aa": {}, "zz": {}})
         self.assertEqual(calls.count("bg"), 0, "只有多余项时不许写系统")
         self.assertTrue(any("未删除" in c for c in calls), calls)
         self.assertIn("未删除", log.call_args[0][0])
@@ -596,18 +596,18 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
         cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
         calls = []
         fake = self._fake(cfg, calls)
-        snap_actions._SnapshotActions._maybe_reconcile(fake, {"aa": {}})
+        snap_actions.SnapshotActions._maybe_reconcile(fake, {"aa": {}})
         self.assertEqual(calls, [])          # 一致就什么都不做
 
     def test_write_once_on_drift(self):
         cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
         calls = []
         fake = self._fake(cfg, calls)
-        snap_actions._SnapshotActions._maybe_reconcile(fake, {})   # 缺 aa
+        snap_actions.SnapshotActions._maybe_reconcile(fake, {})   # 缺 aa
         self.assertEqual(calls.count("bg"), 1)
         self.assertIn("正在自动对齐", calls[0])
         # 正在进行时不重复触发
-        snap_actions._SnapshotActions._maybe_reconcile(fake, {})
+        snap_actions.SnapshotActions._maybe_reconcile(fake, {})
         self.assertEqual(calls.count("bg"), 1)
 
     def test_skips_before_startup_check(self):
@@ -615,7 +615,7 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
         cfg = {"enabled": True, "snapshot_schedules": [{"id": "aa"}]}
         calls = []
         fake = self._fake(cfg, calls, checked=False)
-        snap_actions._SnapshotActions._maybe_reconcile(fake, {})      # 缺 aa 也不动
+        snap_actions.SnapshotActions._maybe_reconcile(fake, {})      # 缺 aa 也不动
         self.assertEqual(calls, [])
 
     def test_skips_while_autocheck_busy(self):
@@ -624,7 +624,7 @@ class SnapshotAutoReconcileTest(unittest.TestCase):
         calls = []
         fake = self._fake(cfg, calls)
         fake._autocheck_busy = True
-        snap_actions._SnapshotActions._maybe_reconcile(fake, {})
+        snap_actions.SnapshotActions._maybe_reconcile(fake, {})
         self.assertEqual(calls, [])
 
 
@@ -674,7 +674,7 @@ class SnapshotTaskMatchTest(TempConfigCase):
 
     def _inspect(self, cfg, xmls):
         with unittest.mock.patch.object(
-                snap_mod, "_read_task_xml",
+                snap_mod, "read_task_xml",
                 side_effect=lambda name: xmls.get(name, "")):
             return snap_mod.inspect_snapshot_tasks(cfg)
 
@@ -802,7 +802,7 @@ class SnapshotStartupNoWipeTest(unittest.TestCase):
                 snap_actions, "sync_snapshot_tasks", return_value=(True, "ok")) as syn, \
                 unittest.mock.patch.object(
                     snap_actions, "apply_snapshot_tasks") as ens:
-            snap_actions._SnapshotActions._start_snapshot_auto_checks(fake)
+            snap_actions.SnapshotActions._start_snapshot_auto_checks(fake)
         syn.assert_called_once()
         ens.assert_not_called()
 
@@ -850,11 +850,11 @@ class SnapshotOwnershipTest(TempConfigCase):
         self.assertEqual(exe, snap_mod._action_for("")[0])
         text = self._scripts()["register"]
         self.assertIn("function Is-Mine", text)
-        self.assertIn(snap_mod._ps_quote(exe), text)
+        self.assertIn(snap_mod.ps_quote(exe), text)
         if not getattr(sys, "frozen", False):
             # 源码态 Execute 是 pythonw.exe，多个检出完全一样 —— 必须再比脚本路径
             self.assertTrue(script_path.endswith("monitor_brightness.py"))
-            self.assertIn(snap_mod._ps_quote(script_path), text)
+            self.assertIn(snap_mod.ps_quote(script_path), text)
 
     def test_other_install_task_would_be_skipped(self):
         """语义复刻：Execute 指向别人 → 判定为不属于本安装 → 不删。"""
@@ -906,7 +906,7 @@ class SnapshotOwnershipTest(TempConfigCase):
     def test_prune_is_written_to_event_log(self):
         """删了哪几条必须留痕 —— 事故当天就是查不到这一行。"""
         fake = types.SimpleNamespace()
-        n = snap_actions._SnapshotActions._log_pruned(
+        n = snap_actions.SnapshotActions._log_pruned(
             fake, "PRUNED=MonitorBrightness_Snapshot_aa\nPRUNED=MonitorBrightness_Snapshot_bb")
         self.assertEqual(n, 2)
         with open(mb.EVENTS_FILE, "r", encoding="utf-8") as f:
@@ -940,7 +940,7 @@ class SnapshotOwnershipTest(TempConfigCase):
     def test_nothing_pruned_writes_nothing(self):
         fake = types.SimpleNamespace()
         self.assertEqual(
-            snap_actions._SnapshotActions._log_pruned(fake, "REGISTER_OK"), 0)
+            snap_actions.SnapshotActions._log_pruned(fake, "REGISTER_OK"), 0)
 
 
 class SharedTaskAdapterTest(TempConfigCase):
@@ -953,15 +953,15 @@ class SharedTaskAdapterTest(TempConfigCase):
 
     def test_both_families_share_one_adapter(self):
         """两族用的引号/触发器/settings 原语必须是同一份实现（DRY）。"""
-        self.assertIs(schedule_mod._ps_quote, task_sched_mod._ps_quote)
-        self.assertIs(snap_mod._ps_quote, schedule_mod._ps_quote)
-        self.assertIs(snap_mod._ps_trigger_expr, schedule_mod._ps_trigger_expr)
-        self.assertIs(snap_mod._ps_script, schedule_mod._ps_script)
-        self.assertIs(schedule_mod._task_definition, task_sched_mod._task_definition)
-        self.assertIs(snap_mod._read_task_xml, task_sched_mod._read_task_xml)
+        self.assertIs(schedule_mod.ps_quote, task_sched_mod.ps_quote)
+        self.assertIs(snap_mod.ps_quote, schedule_mod.ps_quote)
+        self.assertIs(snap_mod.ps_trigger_expr, task_sched_mod.ps_trigger_expr)
+        self.assertIs(snap_mod.ps_script, schedule_mod.ps_script)
+        self.assertIs(schedule_mod.task_definition, task_sched_mod.task_definition)
+        self.assertIs(snap_mod.read_task_xml, task_sched_mod.read_task_xml)
 
     def test_action_builder_shared(self):
-        exe, arg = schedule_mod._task_action(mb.default_config())
+        exe, arg = schedule_mod.task_action_for(mb.default_config())
         want_exe, want_arg = task_sched_mod.task_action("--apply-schedule", schedule_mod.__file__)
         self.assertEqual(exe, want_exe)
         self.assertEqual(arg, want_arg)
@@ -1004,7 +1004,7 @@ class SharedTaskAdapterTest(TempConfigCase):
             "<Command>D:\\OtherInstall\\MonitorBrightness.exe</Command>"
             "<Arguments>--apply-schedule</Arguments>"
             "</Exec></Actions></Task>")
-        command, arguments = mb._task_definition(xml)
+        command, arguments = mb.task_definition(xml)
         self.assertNotEqual(os.path.normcase(command), os.path.normcase(exe))
         self.assertNotIn("OtherInstall", exe)
         self.assertIn("monitor_brightness.py", script_path)

@@ -71,10 +71,10 @@ class TopologyActionTest(_TopoFixture):
         """topology_on 需要的全套 mock（含现造 source mode 与索引回映）。"""
         return self._base_patches(fake_query, apply_rc=apply_rc, verify=verify) + (
             patch_any(
-                "_ccd_fill_missing_source_modes",
+                "ccd_fill_missing_source_modes",
                 side_effect=lambda u32, p, m, mc, rows, plan, want=None: (m, mc)),
             patch_any(
-                "_ccd_apply_plan_on",
+                "ccd_apply_plan_on",
                 return_value=list(restored or ["A2"])),
             patch_any(
                 "topology_indices_for_anchors", return_value=[1]),
@@ -108,7 +108,7 @@ class TopologyActionTest(_TopoFixture):
         self.assertEqual(apply.call_count, 0)
 
     def test_on_without_ccd_reports_windows_only(self):
-        with patch_any("_ccd_api", return_value=None):
+        with patch_any("ccd_api", return_value=None):
             ok, errs, restored = mb.topology_on(["A1"])
         self.assertEqual((ok, restored), ([], []))
         self.assertIn("仅支持 Windows", errs[0][1])
@@ -142,7 +142,7 @@ class TopologyActionTest(_TopoFixture):
 
         patches = self._base_patches(fake_query)
         with patches[0], patches[1], patches[2] as apply, patches[3], patches[4], patches[5], \
-                patch_any("_ccd_make_snapshot",
+                patch_any("ccd_make_snapshot",
                                            side_effect=fake_snap):
             ok, errs = mb.topology_off([1])
         self.assertEqual(ok, [1])
@@ -180,7 +180,7 @@ class TopologyActionTest(_TopoFixture):
         self.assertEqual(int(modes[3].sourceMode.position.x), 0)
         self.assertEqual(int(modes[3].sourceMode.position.y), 0)
         # 原主屏被摘掉
-        self.assertFalse(paths[0].flags & mb._CCD_PATH_ACTIVE)
+        self.assertFalse(paths[0].flags & mb.CCD_PATH_ACTIVE)
         self.assertEqual(int(paths[0].sourceInfo.modeInfoIdx), 0xFFFFFFFF)
         # 位置记录按**平移后**的坐标存：接回时正好落在新主屏右边
         self.assertEqual(cfg["monitor_positions"]["A1"][:2], [2560, 0])
@@ -192,12 +192,12 @@ class TopologyActionTest(_TopoFixture):
         rollback = []
         patches = self._base_patches(fake_query, verify=False)
         with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], \
-                patch_any("_ccd_make_snapshot",
+                patch_any("ccd_make_snapshot",
                                            return_value={"pathCount": 3, "modeCount": 3,
                                                          "pathsHex": "", "modesHex": "",
                                                          "targetAnchors": ["A2"]}), \
                 patch_any(
-                    "_ccd_restore_from_bytes",
+                    "ccd_restore_from_bytes",
                     side_effect=lambda u32, snap: rollback.append(snap) or 0):
             ok, errs = mb.topology_off([1])
         self.assertEqual(ok, [])
@@ -220,12 +220,12 @@ class TopologyActionTest(_TopoFixture):
         """接回 = 现读当前拓扑 → 现算 mode → 提交 → 回读 → 写亮度。"""
         calls = []
         cfg = self._cfg()
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_apply",
+                patch_any("ccd_apply",
                                            side_effect=lambda *a: calls.append("apply") or 0), \
-                patch_any("_ccd_wait_state",
+                patch_any("ccd_wait_state",
                                            side_effect=lambda *a, **k: calls.append("verify") or True), \
                 patch_any("topology_indices_for_anchors",
                                            return_value=[1]), \
@@ -243,11 +243,11 @@ class TopologyActionTest(_TopoFixture):
         """回归：断开源接回后才回到 EnumDisplayMonitors，不能拿断开前的旧序号写亮度。"""
         cfg = self._cfg()
         # 断开期间算出的 indices 只有主屏 [0]；接回后 A2 重新成为 [1]。
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_apply", return_value=0), \
-                patch_any("_ccd_wait_state", return_value=True), \
+                patch_any("ccd_apply", return_value=0), \
+                patch_any("ccd_wait_state", return_value=True), \
                 patch_any("topology_indices_for_anchors",
                                            return_value=[1]), \
                 patch_any("current_level", return_value=80), \
@@ -274,10 +274,10 @@ class TopologyActionTest(_TopoFixture):
 
     def test_on_does_not_write_brightness_when_apply_fails(self):
         cfg = self._cfg()
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_apply", return_value=87), \
+                patch_any("ccd_apply", return_value=87), \
                 patch_any("set_brightness_many") as bright:
             ok, errs = mb.screen_on_cfg(cfg, [1])
         self.assertEqual(ok, [])
@@ -286,11 +286,11 @@ class TopologyActionTest(_TopoFixture):
 
     def test_on_does_not_write_brightness_when_verify_fails(self):
         cfg = self._cfg()
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_apply", return_value=0), \
-                patch_any("_ccd_wait_state", return_value=False), \
+                patch_any("ccd_apply", return_value=0), \
+                patch_any("ccd_wait_state", return_value=False), \
                 patch_any("set_brightness_many") as bright:
             ok, errs = mb.screen_on_cfg(cfg, [1])
         self.assertEqual(ok, [])
@@ -301,11 +301,11 @@ class TopologyActionTest(_TopoFixture):
     def test_on_access_denied_stops_retrying_tiers(self):
         """锁屏/非控制台会话 rc=5：换参数不会放行，只提交一次并给可行动提示。"""
         cfg = self._cfg()
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_apply", return_value=5) as apply, \
-                patch_any("_write_event_log") as event_log, \
+                patch_any("ccd_apply", return_value=5) as apply, \
+                patch_any("write_event_log") as event_log, \
                 patch_any("set_brightness_many") as bright:
             ok, errs = mb.screen_on_cfg(cfg, [1])
         self.assertEqual(ok, [])
@@ -327,7 +327,7 @@ class TopologySubmitShapeTest(_TopoFixture):
     """
 
     class _Fn:
-        """够 `_ccd_apply` 用的假 SetDisplayConfig（能挂 argtypes、能记 flags）。"""
+        """够 `ccd_apply` 用的假 SetDisplayConfig（能挂 argtypes、能记 flags）。"""
 
         def __init__(self, rc=0):
             self.argtypes = None
@@ -346,10 +346,10 @@ class TopologySubmitShapeTest(_TopoFixture):
     def test_ccd_apply_always_uses_one_submit_mode(self):
         """只有一种提交方式：SDC_USE_SUPPLIED 全量，且绝不带 SDC_TOPOLOGY_SUPPLIED。"""
         u32, fn = self._fake_u32()
-        paths = (mb._CcdPathInfo * 2)()
-        mb._ccd_apply(u32, paths, (mb._CcdModeInfo * 1)(), 2, 1)
+        paths = (mb.CcdPathInfo * 2)()
+        mb.ccd_apply(u32, paths, (mb.CcdModeInfo * 1)(), 2, 1)
         flags = fn.seen[-1]
-        self.assertTrue(flags & mb._SDC_USE_SUPPLIED)
+        self.assertTrue(flags & mb.SDC_USE_SUPPLIED)
         self.assertFalse(flags & 0x00000010)      # SDC_TOPOLOGY_SUPPLIED
         self.assertFalse(hasattr(mb, "_CCD_PARTIAL_FLAGS"))
         self.assertFalse(hasattr(mb, "_ccd_plan_paths"))
@@ -376,19 +376,19 @@ class TopologySubmitShapeTest(_TopoFixture):
 
     def test_apply_plan_never_writes_invalid_source(self):
         """source mode 缺失时宁可不写这条 path，也不写 INVALID 去换 rc=87。"""
-        paths = (mb._CcdPathInfo * 1)()
+        paths = (mb.CcdPathInfo * 1)()
         plan = [{"pathIndex": 0, "anchor": "A2", "sourceModeIdx": None,
                  "targetModeIdx": 4, "desktopModeIdx": 5}]
-        done = mb._ccd_apply_plan_on(paths, plan)
+        done = mb.ccd_apply_plan_on(paths, plan)
         self.assertEqual(done, [])
         self.assertEqual(int(paths[0].sourceInfo.modeInfoIdx), 0)   # 没被动过
-        self.assertFalse(paths[0].flags & mb._CCD_PATH_ACTIVE)
+        self.assertFalse(paths[0].flags & mb.CCD_PATH_ACTIVE)
 
     def test_apply_plan_writes_invalid_target_only(self):
-        paths = (mb._CcdPathInfo * 1)()
+        paths = (mb.CcdPathInfo * 1)()
         plan = [{"pathIndex": 0, "anchor": "A2", "sourceModeIdx": 3,
                  "targetModeIdx": None, "desktopModeIdx": None}]
-        mb._ccd_apply_plan_on(paths, plan)
+        mb.ccd_apply_plan_on(paths, plan)
         self.assertEqual(int(paths[0].sourceInfo.modeInfoIdx), 0x0003FFFF)
         self.assertEqual(int(paths[0].targetInfo.modeInfoIdx), 0xFFFFFFFF)
 
@@ -404,12 +404,12 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
 
     def _active_layout(self):
         """一块 2560x1440 活在 (0,0)，mo=des 数组里它能被引用。"""
-        paths = (mb._CcdPathInfo * 2)()
-        modes = (mb._CcdModeInfo * 4)()
-        paths[0].flags = mb._CCD_PATH_ACTIVE
+        paths = (mb.CcdPathInfo * 2)()
+        modes = (mb.CcdModeInfo * 4)()
+        paths[0].flags = mb.CCD_PATH_ACTIVE
         paths[0].sourceInfo.modeInfoIdx = ((1 << 16) | 0xFFFF)
         paths[0].targetInfo.targetAvailable = 1
-        modes[1].infoType = mb._CCD_TYPE_SOURCE
+        modes[1].infoType = mb.CCD_TYPE_SOURCE
         modes[1].id = 0
         modes[1].sourceMode.width = 2560
         modes[1].sourceMode.height = 1440
@@ -424,33 +424,33 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
     def test_append_source_mode_uses_nongdi_and_does_not_touch_original(self):
         modes = self._modes()
         before = bytes(modes).hex()
-        grown, idx = mb._ccd_append_source_mode(modes, 6, 0x00010CBD, 0, 2,
+        grown, idx = mb.ccd_append_source_mode(modes, 6, 0x00010CBD, 0, 2,
                                                 2560, 1440, 2560, 0)
         self.assertEqual(idx, 6)
         self.assertEqual(len(grown), 7)
-        self.assertEqual(int(grown[idx].infoType), mb._CCD_TYPE_SOURCE)
+        self.assertEqual(int(grown[idx].infoType), mb.CCD_TYPE_SOURCE)
         self.assertEqual(int(grown[idx].id), 2)
         self.assertEqual(int(grown[idx].adapterId.LowPart), 0x00010CBD)
         self.assertEqual(int(grown[idx].sourceMode.width), 2560)
         self.assertEqual(int(grown[idx].sourceMode.height), 1440)
         # Windows 自己给 source mode 填的就是 NONGDI；填 32BPP 会被拒
         self.assertEqual(int(grown[idx].sourceMode.pixelFormat),
-                         mb._CCD_PIXELFORMAT_NONGDI)
+                         mb.CCD_PIXELFORMAT_NONGDI)
         self.assertEqual(int(grown[idx].sourceMode.position.x), 2560)
         self.assertEqual(bytes(modes).hex(), before)     # 原数组没被带脏
 
     def test_free_origin_is_right_edge_of_current_desktop(self):
         paths, modes, _pc, _mc, rows = self._active_layout()
-        self.assertEqual(mb._ccd_free_origin(rows, paths, modes), 2560)
+        self.assertEqual(mb.ccd_free_origin(rows, paths, modes), 2560)
 
     def test_live_size_copies_an_active_screen(self):
         paths, modes, _pc, _mc, rows = self._active_layout()
-        self.assertEqual(mb._ccd_live_size(rows, paths, modes), (2560, 1440))
+        self.assertEqual(mb.ccd_live_size(rows, paths, modes), (2560, 1440))
 
     def test_live_size_falls_back_when_nothing_active(self):
         paths, modes, _pc, _mc, rows = self._active_layout()
         rows[0]["active"] = False
-        self.assertEqual(mb._ccd_live_size(rows, paths, modes), (1920, 1080))
+        self.assertEqual(mb.ccd_live_size(rows, paths, modes), (1920, 1080))
 
     def test_on_synthesizes_source_mode_and_grows_mode_array(self):
         """端到端：plan 缺 source mode → 造一条 → 提交时 mc 多 1、下标指向新项。"""
@@ -463,27 +463,27 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
             seen["srcIdx"] = int(paths[1].sourceInfo.modeInfoIdx)
             return 0
 
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_mode_entries", return_value=[]), \
-                patch_any("_ccd_preferred_size",
+                patch_any("ccd_mode_entries", return_value=[]), \
+                patch_any("ccd_preferred_size",
                                            return_value=(2560, 1440)), \
-                patch_any("_ccd_apply", side_effect=fake_apply), \
-                patch_any("_ccd_wait_state", return_value=True), \
+                patch_any("ccd_apply", side_effect=fake_apply), \
+                patch_any("ccd_wait_state", return_value=True), \
                 patch_any("topology_indices_for_anchors",
                                            return_value=[1]), \
                 patch_any("current_level", return_value=80), \
                 patch_any("set_brightness_many",
                                            return_value=([1], [])), \
-                patch_any("_write_event_log") as evt:
+                patch_any("write_event_log") as evt:
             ok, errs = mb.screen_on_cfg(cfg, [1])
         self.assertEqual(errs, [])
         self.assertEqual(seen["mc"], 7)                       # 原 6 条 + 补 1 条
         self.assertEqual(seen["srcIdx"], (6 << 16) | 0xFFFF)  # 指向新补的 modes[6]
         self.assertEqual(int(seen["modes"][6].sourceMode.width), 2560)
         self.assertEqual(int(seen["modes"][6].sourceMode.pixelFormat),
-                         mb._CCD_PIXELFORMAT_NONGDI)
+                         mb.CCD_PIXELFORMAT_NONGDI)
         # 成功的接回不往 events.log 写实现细节（那是 diag.log 的事）
         evt.assert_not_called()
 
@@ -498,17 +498,17 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
             return 87 if len(seq) < 2 else 0
 
         cfg = self._cfg()
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_apply", side_effect=fake_apply), \
-                patch_any("_ccd_wait_state", return_value=True), \
+                patch_any("ccd_apply", side_effect=fake_apply), \
+                patch_any("ccd_wait_state", return_value=True), \
                 patch_any("topology_indices_for_anchors",
                                            return_value=[1]), \
                 patch_any("current_level", return_value=80), \
                 patch_any("set_brightness_many",
                                            return_value=([1], [])), \
-                patch_any("_write_event_log",
+                patch_any("write_event_log",
                                            side_effect=logs.append):
             ok, errs = mb.screen_on_cfg(cfg, [1])
         self.assertEqual(errs, [])
@@ -532,17 +532,17 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
         """回归：旧代码在第一档里无条件写"现算 mode 被拒"，一次成功也说降级过。"""
         logs = []
         cfg = self._cfg()
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_apply", return_value=0), \
-                patch_any("_ccd_wait_state", return_value=True), \
+                patch_any("ccd_apply", return_value=0), \
+                patch_any("ccd_wait_state", return_value=True), \
                 patch_any("topology_indices_for_anchors",
                                            return_value=[1]), \
                 patch_any("current_level", return_value=80), \
                 patch_any("set_brightness_many",
                                            return_value=([1], [])), \
-                patch_any("_write_event_log",
+                patch_any("write_event_log",
                                            side_effect=logs.append):
             mb.screen_on_cfg(cfg, [1])
         self.assertEqual(logs, [])
@@ -558,13 +558,13 @@ class TopologySnapshotShapeTest(_TopoFixture):
     """
 
     def test_snapshot_only_captures_used_elements(self):
-        paths = (mb._CcdPathInfo * 10)()          # 分配 10 条
-        modes = (mb._CcdModeInfo * 40)()          # 分配 40 条
-        snap = mb._ccd_make_snapshot(paths, modes, 3, 2, [])
+        paths = (mb.CcdPathInfo * 10)()          # 分配 10 条
+        modes = (mb.CcdModeInfo * 40)()          # 分配 40 条
+        snap = mb.ccd_make_snapshot(paths, modes, 3, 2, [])
         self.assertEqual(len(bytes.fromhex(snap["pathsHex"])),
-                         3 * ctypes.sizeof(mb._CcdPathInfo))
+                         3 * ctypes.sizeof(mb.CcdPathInfo))
         self.assertEqual(len(bytes.fromhex(snap["modesHex"])),
-                         2 * ctypes.sizeof(mb._CcdModeInfo))
+                         2 * ctypes.sizeof(mb.CcdModeInfo))
         self.assertEqual((snap["pathCount"], snap["modeCount"]), (3, 2))
 
     def test_restore_refuses_mismatched_snapshot(self):
@@ -576,18 +576,18 @@ class TopologySnapshotShapeTest(_TopoFixture):
 
         snap = {"pathCount": 2, "modeCount": 2,
                 "pathsHex": "00" * 10, "modesHex": "00" * 10}
-        self.assertEqual(mb._ccd_restore_from_bytes(_U(), snap), -1)
+        self.assertEqual(mb.ccd_restore_from_bytes(_U(), snap), -1)
 
     def test_snapshot_roundtrip_keeps_bytes(self):
-        paths = (mb._CcdPathInfo * 4)()
-        modes = (mb._CcdModeInfo * 3)()
+        paths = (mb.CcdPathInfo * 4)()
+        modes = (mb.CcdModeInfo * 3)()
         paths[0].sourceInfo.id = 7
         modes[0].id = 11
-        snap = mb._ccd_make_snapshot(paths, modes, 4, 3, [])
+        snap = mb.ccd_make_snapshot(paths, modes, 4, 3, [])
         self.assertEqual(bytes.fromhex(snap["pathsHex"])[:16],
-                         bytes(mb._ccd_slice_bytes(paths, 1))[:16])
+                         bytes(mb.ccd_slice_bytes(paths, 1))[:16])
         self.assertEqual(len(bytes.fromhex(snap["modesHex"])),
-                         3 * ctypes.sizeof(mb._CcdModeInfo))
+                         3 * ctypes.sizeof(mb.CcdModeInfo))
 
 
 class TopologyPositionTest(_TopoFixture):
@@ -608,25 +608,25 @@ class TopologyPositionTest(_TopoFixture):
         return paths, modes, pc, mc, rows
 
     def test_coerce_positions_drops_bad_entries(self):
-        got = mb._coerce_positions({
+        got = mb.coerce_positions({
             "A": [1, 2, 3, 4], "B": [0, 0, 0, 100], "C": "x",
             "D": [1, 2, 3], "E": [1.4, 2.6, 100, 200]})
         self.assertEqual(sorted(got), ["A", "E"])
         self.assertEqual(got["E"], [1, 3, 100, 200])
-        self.assertEqual(mb._coerce_positions(None), {})
+        self.assertEqual(mb.coerce_positions(None), {})
         self.assertEqual(mb.default_config()["monitor_positions"], {})
 
     def test_place_prefers_saved_position_when_free(self):
         rects = [(0, 0, 2560, 1440)]
-        self.assertEqual(mb._ccd_place((-1920, 0), 1920, 1080, rects), (-1920, 0))
+        self.assertEqual(mb.ccd_place((-1920, 0), 1920, 1080, rects), (-1920, 0))
 
     def test_place_falls_back_to_right_edge_on_overlap(self):
         """重叠必须避开：实测把新屏放在主屏位置，SetDisplayConfig 直接 rc=87。"""
         rects = [(0, 0, 2560, 1440)]
-        self.assertEqual(mb._ccd_place((0, 0), 1920, 1080, rects), (2560, 0))
+        self.assertEqual(mb.ccd_place((0, 0), 1920, 1080, rects), (2560, 0))
 
     def test_place_without_saved_goes_right(self):
-        self.assertEqual(mb._ccd_place(None, 1920, 1080, [(0, 0, 2560, 1440)]),
+        self.assertEqual(mb.ccd_place(None, 1920, 1080, [(0, 0, 2560, 1440)]),
                          (2560, 0))
 
     def test_off_captures_position_before_disconnecting(self):
@@ -657,20 +657,20 @@ class TopologyPositionTest(_TopoFixture):
                             int(sm.width), int(sm.height))
             return 0
 
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_mode_entries", return_value=[]), \
-                patch_any("_ccd_preferred_size",
+                patch_any("ccd_mode_entries", return_value=[]), \
+                patch_any("ccd_preferred_size",
                                            return_value=(2560, 1440)), \
-                patch_any("_ccd_apply", side_effect=fake_apply), \
-                patch_any("_ccd_wait_state", return_value=True), \
+                patch_any("ccd_apply", side_effect=fake_apply), \
+                patch_any("ccd_wait_state", return_value=True), \
                 patch_any("topology_indices_for_anchors",
                                            return_value=[1]), \
                 patch_any("current_level", return_value=80), \
                 patch_any("set_brightness_many",
                                            return_value=([1], [])), \
-                patch_any("_write_event_log"):
+                patch_any("write_event_log"):
             ok, errs = mb.screen_on_cfg(cfg, [1])
         self.assertEqual(errs, [])
         # 记过位置就用记的（连尺寸一起），不去问首选分辨率
@@ -686,20 +686,20 @@ class TopologyPositionTest(_TopoFixture):
                             int(sm.width), int(sm.height))
             return 0
 
-        with patch_any("_ccd_api", return_value=object()), \
-                patch_any("_ccd_query_raw",
+        with patch_any("ccd_api", return_value=object()), \
+                patch_any("ccd_query_raw",
                                            side_effect=lambda *a, **k: self._off_raw()), \
-                patch_any("_ccd_mode_entries", return_value=[]), \
-                patch_any("_ccd_preferred_size",
+                patch_any("ccd_mode_entries", return_value=[]), \
+                patch_any("ccd_preferred_size",
                                            return_value=(2560, 1440)), \
-                patch_any("_ccd_apply", side_effect=fake_apply), \
-                patch_any("_ccd_wait_state", return_value=True), \
+                patch_any("ccd_apply", side_effect=fake_apply), \
+                patch_any("ccd_wait_state", return_value=True), \
                 patch_any("topology_indices_for_anchors",
                                            return_value=[1]), \
                 patch_any("current_level", return_value=80), \
                 patch_any("set_brightness_many",
                                            return_value=([1], [])), \
-                patch_any("_write_event_log"):
+                patch_any("write_event_log"):
             mb.screen_on_cfg(cfg, [1])
         self.assertEqual(seen["rect"], (0, 0, 2560, 1440))
 
@@ -823,20 +823,20 @@ class TopologyPlanOnTest(unittest.TestCase):
         self.assertIsNone(plan[0]["desktopModeIdx"])
 
     def test_apply_plan_writes_bitexact_layout(self):
-        paths = (mb._CcdPathInfo * 1)()
+        paths = (mb.CcdPathInfo * 1)()
         plan = [{"pathIndex": 0, "anchor": "A2", "sourceModeIdx": 3,
                  "targetModeIdx": 4, "desktopModeIdx": 5}]
-        mb._ccd_apply_plan_on(paths, plan)
-        self.assertTrue(paths[0].flags & mb._CCD_PATH_ACTIVE)
+        mb.ccd_apply_plan_on(paths, plan)
+        self.assertTrue(paths[0].flags & mb.CCD_PATH_ACTIVE)
         self.assertEqual(int(paths[0].sourceInfo.modeInfoIdx), 0x0003FFFF)
         self.assertEqual(int(paths[0].targetInfo.modeInfoIdx), 0x00040005)
 
     def test_apply_plan_keeps_source_and_lets_target_be_invalid(self):
         """真机矩阵：source 必须有效，target/desktop 可以 INVALID。"""
-        paths = (mb._CcdPathInfo * 1)()
+        paths = (mb.CcdPathInfo * 1)()
         plan = [{"pathIndex": 0, "anchor": "A2", "sourceModeIdx": 3,
                  "targetModeIdx": None, "desktopModeIdx": None}]
-        mb._ccd_apply_plan_on(paths, plan)
+        mb.ccd_apply_plan_on(paths, plan)
         self.assertEqual(int(paths[0].sourceInfo.modeInfoIdx), 0x0003FFFF)
         self.assertEqual(int(paths[0].targetInfo.modeInfoIdx), 0xFFFFFFFF)
 
@@ -845,8 +845,8 @@ class TopologyPlanOnTest(unittest.TestCase):
         for name in ("_ccd_save_snapshot", "_ccd_load_snapshot",
                      "topology_snapshot_path", "TOPO_SNAPSHOT_FILE"):
             self.assertFalse(hasattr(mb, name), name)
-        self.assertTrue(callable(mb._ccd_make_snapshot))
-        self.assertTrue(callable(mb._ccd_restore_from_bytes))
+        self.assertTrue(callable(mb.ccd_make_snapshot))
+        self.assertTrue(callable(mb.ccd_restore_from_bytes))
 
     def test_wanted_anchors_prefers_selection_else_all_disconnected(self):
         cfg = mb.default_config()

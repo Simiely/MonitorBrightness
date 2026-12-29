@@ -587,10 +587,10 @@ class SnapshotTaskTest(unittest.TestCase):
         rows = [{"anchor": "A1", "active": True, "connected": True, "vdd": False,
                  "friendly": "P1", "gdi": "DISPLAY1", "primary": True,
                  "pathIndex": 0}]
-        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
-                mock.patch.object(snapshots, "_ccd_query_raw",
+        with mock.patch.object(snapshots, "ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "ccd_query_raw",
                                   return_value=([], [], 0, 0, rows)), \
-                mock.patch.object(snapshots, "_ccd_layout_by_anchor",
+                mock.patch.object(snapshots, "ccd_layout_by_anchor",
                                   return_value={"A1": (0, 0, 1920, 1080)}), \
                 mock.patch.object(snapshots, "topology_index_map",
                                   return_value={"A1": 0}), \
@@ -660,7 +660,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         def showerror(self, *a, **kw):
             self.errors.append(a)
 
-    class _Fake(snap_actions_mod._SnapshotActions):
+    class _Fake(snap_actions_mod.SnapshotActions):
         """真继承：要测的正是 _register_snapshot_async / _revert_enabled 的协作。"""
 
     def _fake(self):
@@ -684,13 +684,13 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
 
     def test_startup_check_failure_never_pops_dialog(self):
         fake = self._fake()
-        snap_actions_mod._SnapshotActions._finish_snapshot_autocheck(
+        snap_actions_mod.SnapshotActions._finish_snapshot_autocheck(
             fake, (False, "拒绝访问"))
         self.assertEqual(fake.msg.errors, [], "开机自检失败不许弹模态框")
 
     def test_startup_check_writes_event_log(self):
         fake = self._fake()
-        snap_actions_mod._SnapshotActions._finish_snapshot_autocheck(
+        snap_actions_mod.SnapshotActions._finish_snapshot_autocheck(
             fake, (False, "拒绝访问"))
         with open(mb.EVENTS_FILE, "r", encoding="utf-8") as f:
             self.assertIn("计划任务自检失败", f.read())
@@ -702,7 +702,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         fake._plan_status_ok = True
         fake.refresh_snapshot_task_status = (
             lambda allow_reconcile=True: calls.append("refresh"))
-        snap_actions_mod._SnapshotActions._finish_snapshot_autocheck(
+        snap_actions_mod.SnapshotActions._finish_snapshot_autocheck(
             fake, (True, snap_actions_mod.SYNC_SKIP_PREFIX
                    + "任务与配置一致，跳过写入"))
         self.assertEqual(calls, [])
@@ -711,7 +711,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         fake = self._fake()
         with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
                                return_value=(False, "拒绝访问")) as app:
-            snap_actions_mod._SnapshotActions.toggle_snapshot_tasks(fake, True)
+            snap_actions_mod.SnapshotActions.toggle_snapshot_tasks(fake, True)
         self.assertFalse(fake.cfg["enabled"], "注册失败必须回滚开关")
         self.assertEqual(fake.flags[-1], False, "界面开关也要跟着回滚")
         self.assertEqual(len(fake.msg.errors), 1)
@@ -725,7 +725,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         fake.refresh_snapshot_task_status = lambda: None   # 成功分支会顺手刷状态，别真查
         with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
                                return_value=(True, "UNREGISTER_OK")) as app:
-            snap_actions_mod._SnapshotActions.toggle_snapshot_tasks(fake, False)
+            snap_actions_mod.SnapshotActions.toggle_snapshot_tasks(fake, False)
         self.assertTrue(app.call_args.kwargs.get("allow_disable"))
 
     def test_delete_last_schedule_allows_task_cleanup(self):
@@ -736,7 +736,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         fake.refresh_snapshot_task_status = lambda: None
         with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
                                return_value=(True, "UNREGISTER_OK")) as app:
-            snap_actions_mod._SnapshotActions.delete_snapshot_schedule(fake, 0)
+            snap_actions_mod.SnapshotActions.delete_snapshot_schedule(fake, 0)
         self.assertTrue(app.call_args.kwargs.get("allow_disable"))
         self.assertEqual(fake.cfg["snapshot_schedules"], [])
 
@@ -746,7 +746,7 @@ class SnapshotRegisterCallbackTest(TempConfigCase):
         fake.refresh_snapshot_task_status = lambda: None
         with mock.patch.object(snap_actions_mod, "apply_snapshot_tasks",
                                return_value=(True, "ok")) as app:
-            snap_actions_mod._SnapshotActions._register_snapshot_async(fake)
+            snap_actions_mod.SnapshotActions._register_snapshot_async(fake)
         self.assertFalse(app.call_args.kwargs.get("allow_disable"))
 
 
@@ -761,10 +761,10 @@ class SnapshotVirtualScreenTest(TempConfigCase):
     ]
 
     def test_capture_lists_inactive_vdd(self):
-        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
-                mock.patch.object(snapshots, "_ccd_query_raw",
+        with mock.patch.object(snapshots, "ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "ccd_query_raw",
                                   return_value=([], [], 0, 0, self.ROWS)), \
-                mock.patch.object(snapshots, "_ccd_layout_by_anchor",
+                mock.patch.object(snapshots, "ccd_layout_by_anchor",
                                   return_value={"P": (0, 0, 2560, 1440)}), \
                 mock.patch.object(snapshots, "topology_index_map",
                                   return_value={"P": 0}), \
@@ -791,10 +791,10 @@ class SnapshotVirtualScreenTest(TempConfigCase):
         rows.append({"anchor": "P2", "active": False, "connected": True,
                      "vdd": False, "friendly": "Second",
                      "gdi": "\\\\.\\DISPLAY2", "primary": False})
-        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
-                mock.patch.object(snapshots, "_ccd_query_raw",
+        with mock.patch.object(snapshots, "ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "ccd_query_raw",
                                   return_value=([], [], 0, 0, rows)), \
-                mock.patch.object(snapshots, "_ccd_layout_by_anchor",
+                mock.patch.object(snapshots, "ccd_layout_by_anchor",
                                   return_value={"P": (0, 0, 2560, 1440)}), \
                 mock.patch.object(snapshots, "topology_index_map",
                                   return_value={"P": 0}), \
@@ -869,10 +869,10 @@ class SnapshotRefreshTest(TempConfigCase):
               "dev": "\\\\.\\DISPLAY1", "w": 2560, "h": 1440, "hz": 144}
 
     def test_capture_records_physical_refresh(self):
-        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
-                mock.patch.object(snapshots, "_ccd_query_raw",
+        with mock.patch.object(snapshots, "ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "ccd_query_raw",
                                   return_value=([], [], 0, 0, self.ROWS)), \
-                mock.patch.object(snapshots, "_ccd_layout_by_anchor",
+                mock.patch.object(snapshots, "ccd_layout_by_anchor",
                                   return_value={"P": (0, 0, 2560, 1440)}), \
                 mock.patch.object(snapshots, "topology_index_map",
                                   return_value={"P": 0}), \
@@ -983,7 +983,7 @@ class SnapshotEditorDeviceTest(unittest.TestCase):
                 mock.patch("hw.display_mode.current_mode",
                            return_value=(2560, 1440, 120)), \
                 mock.patch("ui.snapshot_editor.TemplateEditor", _FakeEditor):
-            snap_actions_mod._SnapshotActions._open_template_editor(
+            snap_actions_mod.SnapshotActions._open_template_editor(
                 fake_app, tpl, 0)
         self.assertEqual(captured["tpl"]["screens"][0]["dev"],
                          "\\\\.\\DISPLAY19")
@@ -1010,7 +1010,7 @@ class SnapshotEditorDeviceTest(unittest.TestCase):
                            return_value=[(1920, 1080, 60)]), \
                 mock.patch("hw.display_mode.current_mode", return_value=None), \
                 mock.patch("ui.snapshot_editor.TemplateEditor", _FakeEditor):
-            snap_actions_mod._SnapshotActions._open_template_editor(
+            snap_actions_mod.SnapshotActions._open_template_editor(
                 types.SimpleNamespace(), tpl, 0)
         self.assertEqual(captured["modes"]["X"], [(1920, 1080, 60)])
 
@@ -1145,11 +1145,11 @@ class SnapshotPositionVerifyTest(unittest.TestCase):
     """锁屏/VDD 下位置回读超时不能把已写回的位置判成失败。"""
 
     def _call(self, wait_ok):
-        with mock.patch.object(snapshots, "_ccd_api", return_value=object()), \
-                mock.patch.object(snapshots, "_ccd_query_raw",
+        with mock.patch.object(snapshots, "ccd_api", return_value=object()), \
+                mock.patch.object(snapshots, "ccd_query_raw",
                                   return_value=([], [], 0, 0, [])), \
-                mock.patch.object(snapshots, "_ccd_apply", return_value=0), \
-                mock.patch.object(snapshots, "_ccd_wait_state",
+                mock.patch.object(snapshots, "ccd_apply", return_value=0), \
+                mock.patch.object(snapshots, "ccd_wait_state",
                                   return_value=wait_ok) as wait:
             err = snapshots._apply_positions({"V": [0, 0, 1920, 1080]})
         return err, wait
@@ -1222,15 +1222,15 @@ class RestoreCountdownTest(unittest.TestCase):
             after=lambda ms, fn: "job",
             after_cancel=lambda job: None)
         fake._cancel_restore_countdown = lambda: (
-            snap_actions_mod._SnapshotActions._cancel_restore_countdown(fake))
+            snap_actions_mod.SnapshotActions._cancel_restore_countdown(fake))
         fake._tick_restore_countdown = lambda: (
-            snap_actions_mod._SnapshotActions._tick_restore_countdown(fake))
+            snap_actions_mod.SnapshotActions._tick_restore_countdown(fake))
         return fake
 
     def test_countdown_then_apply(self):
         calls = []
         fake = self._fake(calls)
-        snap_actions_mod._SnapshotActions.restore_snapshot_with_countdown(
+        snap_actions_mod.SnapshotActions.restore_snapshot_with_countdown(
             fake, 1, 2)
         fake._tick_restore_countdown()
         self.assertEqual(calls, [])
@@ -1240,6 +1240,6 @@ class RestoreCountdownTest(unittest.TestCase):
     def test_zero_seconds_applies_now(self):
         calls = []
         fake = self._fake(calls)
-        snap_actions_mod._SnapshotActions.restore_snapshot_with_countdown(
+        snap_actions_mod.SnapshotActions.restore_snapshot_with_countdown(
             fake, 0, 0)
         self.assertEqual(calls, [0])

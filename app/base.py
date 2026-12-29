@@ -14,25 +14,25 @@ import tkinter as tk
 from core.paths import CONFIG_DIR, ERROR_FILE, ICON_FILE, LOG_DIR
 import core.config as _config
 from core.config import APP_TITLE, APP_VERSION, load_config, old_config_present
-from core.logging import _write_event_log, dlog
-from core.util import _ensure_utf8_stdio
+from core.logging import write_event_log, dlog
+from core.util import ensure_utf8_stdio
 from service import current_level
 from ui.theme import PIL_OK, UI, apply_dark_theme, apply_tk_scaling, apply_dark_titlebar
 from ui.widgets import Button, ScrollArea
 from ui.sheets import DarkBox, HelpSheet, SettingsSheet
 from ui.panels import BrightnessPanel, MonitorPanel, StatusCard
 from ui.snapshot_panel import SnapshotPanel
-from app.diag import _DiagActions
-from app.settings import _SettingsActions
-from app.brightness import _BrightnessActions
-from app.screen_power import _ScreenPowerActions
-from app.schedule import _ScheduleActions
-from app.snapshot_actions import _SnapshotActions
-from app.layout import _LayoutActions
-from app.cli_entry import _run_cli
+from app.diag import DiagActions
+from app.settings import SettingsActions
+from app.brightness import BrightnessActions
+from app.screen_power import ScreenPowerActions
+from app.schedule import ScheduleActions
+from app.snapshot_actions import SnapshotActions
+from app.layout import LayoutActions
+from app.cli_entry import run_cli
 from app.runtime_state import RUNTIME_STATE
-from app.topology_actions import _TopologyActions
-from app.update_actions import _UpdateActions
+from app.topology_actions import TopologyActions
+from app.update_actions import UpdateActions
 
 
 def _migrate_old_logs():
@@ -67,7 +67,7 @@ def _raster_line(x0, y0, x1, y1, thick=2):
     return pts
 
 
-def _route_wheel(event):
+def route_wheel(event):
     """把滚轮事件交给鼠标下最近的「可滚动容器」。
 
     为什么不再让各个容器自己 bind_all：Tk 的 `unbind_all("<MouseWheel>")`
@@ -90,12 +90,12 @@ def _route_wheel(event):
 
 def install_wheel_router(root):
     """进程级滚轮路由：只装一次（main 里调），谁都不许 unbind_all。"""
-    root.bind_all("<MouseWheel>", _route_wheel, add="+")
+    root.bind_all("<MouseWheel>", route_wheel, add="+")
 
 
-class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
-          _SnapshotActions, _LayoutActions, _TopologyActions,
-          _SettingsActions, _DiagActions, _UpdateActions):
+class App(BrightnessActions, ScreenPowerActions, ScheduleActions,
+          SnapshotActions, LayoutActions, TopologyActions,
+          SettingsActions, DiagActions, UpdateActions):
     """协调者：服务调用、异步编排、弹窗；界面细节都在上面的控件里。"""
 
     def __init__(self, root, start_minimized=False):
@@ -249,7 +249,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         # 延迟到首屏探测之后，避免被启动期的其它状态文案盖掉。
         old_cfg = old_config_present()
         if old_cfg:
-            _write_event_log("检测到旧版配置（未自动迁移）：%s" % old_cfg)
+            write_event_log("检测到旧版配置（未自动迁移）：%s" % old_cfg)
             self.root.after(1400, lambda p=old_cfg: self.status_var.set(
                 "旧版配置在 %s；要沿用就手动复制 config.json 到程序目录" % p))
 
@@ -440,7 +440,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
             pass
         short = "%s: %s" % (getattr(exc, "__name__", "错误"), val)
         try:
-            _write_event_log("界面异常 %s" % short)
+            write_event_log("界面异常 %s" % short)
         except Exception:
             pass
         try:
@@ -544,7 +544,7 @@ def _start_gui(args):
 def _log_cli_crash(exc):
     """CLI 路径的未捕获异常兜底（v2.07.0）。
 
-    打包成 --windowed 后 `sys.stderr` 是 None，`_err()` 写不出来；到点执行失败时
+    打包成 --windowed 后 `sys.stderr` 是 None，`write_err()` 写不出来；到点执行失败时
     任务计划程序只留一个退出码 1，**原因彻底丢失**。这里把完整堆栈写进 error.log，
     事件日志留一行摘要 —— 用户排障不用再靠猜。
     """
@@ -556,7 +556,7 @@ def _log_cli_crash(exc):
     except Exception:
         pass
     try:
-        _write_event_log("命令行执行异常：%s: %s" % (type(exc).__name__, exc))
+        write_event_log("命令行执行异常：%s: %s" % (type(exc).__name__, exc))
     except Exception:
         pass
     try:
@@ -568,8 +568,8 @@ def _log_cli_crash(exc):
 def main():
     args = sys.argv[1:]
     # v2.06.1：先把 stdio 固定成 UTF-8，否则重定向/管道下继承代码页写不了中文，
-    # --selftest / --diag 的中文行会被 _out 的兜底静默吞掉。
-    _ensure_utf8_stdio()
+    # --selftest / --diag 的中文行会被 write_out 的兜底静默吞掉。
+    ensure_utf8_stdio()
     # v2.01.20：不自动迁移旧配置（用户决策：每台电脑各用各的）。
     # 旧 APPDATA 文件只在界面上提示一句，由用户决定是否手动拷贝。
     _migrate_old_logs()
@@ -577,7 +577,7 @@ def main():
          packaged=bool(getattr(sys, "frozen", False)),
          py="%d.%d.%d" % sys.version_info[:3])
     try:
-        if _run_cli(args):
+        if run_cli(args):
             return
     except SystemExit:
         raise

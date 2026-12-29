@@ -9,50 +9,50 @@ from ctypes import wintypes
 # ---- CCD 只读拓扑（拓扑模式的状态层；只查不写）-------------------------
 # 依据：Windows CCD API（QueryDisplayConfig / DisplayConfigGetDeviceInfo）。
 # 只用于"现在这块屏在不在桌面拓扑里"的判断；真正的断开/接回在阶段 E3 才接入。
-class _CcdLuid(ctypes.Structure):
+class CcdLuid(ctypes.Structure):
     _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
 
-class _CcdRational(ctypes.Structure):
+class CcdRational(ctypes.Structure):
     _fields_ = [("Numerator", wintypes.DWORD), ("Denominator", wintypes.DWORD)]
 
-class _CcdSourceInfo(ctypes.Structure):
-    _fields_ = [("adapterId", _CcdLuid), ("id", wintypes.UINT),
+class CcdSourceInfo(ctypes.Structure):
+    _fields_ = [("adapterId", CcdLuid), ("id", wintypes.UINT),
                 ("modeInfoIdx", wintypes.UINT), ("statusFlags", wintypes.UINT)]
 
-class _CcdTargetInfo(ctypes.Structure):
-    _fields_ = [("adapterId", _CcdLuid), ("id", wintypes.UINT),
+class CcdTargetInfo(ctypes.Structure):
+    _fields_ = [("adapterId", CcdLuid), ("id", wintypes.UINT),
                 ("modeInfoIdx", wintypes.UINT), ("outputTechnology", wintypes.UINT),
                 ("rotation", wintypes.UINT), ("scaling", wintypes.UINT),
-                ("refreshRate", _CcdRational), ("scanLineOrdering", wintypes.UINT),
+                ("refreshRate", CcdRational), ("scanLineOrdering", wintypes.UINT),
                 ("targetAvailable", ctypes.c_int), ("statusFlags", wintypes.UINT)]
 
-class _CcdPathInfo(ctypes.Structure):
-    _fields_ = [("sourceInfo", _CcdSourceInfo), ("targetInfo", _CcdTargetInfo),
+class CcdPathInfo(ctypes.Structure):
+    _fields_ = [("sourceInfo", CcdSourceInfo), ("targetInfo", CcdTargetInfo),
                 ("flags", wintypes.UINT)]
 
-class _CcdPoint(ctypes.Structure):
+class CcdPoint(ctypes.Structure):
     _fields_ = [("x", wintypes.LONG), ("y", wintypes.LONG)]
 
-class _CcdSourceMode(ctypes.Structure):
+class CcdSourceMode(ctypes.Structure):
     _fields_ = [("width", wintypes.UINT), ("height", wintypes.UINT),
-                ("pixelFormat", wintypes.UINT), ("position", _CcdPoint),
+                ("pixelFormat", wintypes.UINT), ("position", CcdPoint),
                 ("reserved", wintypes.UINT)]
 
-class _CcdModeInfo(ctypes.Structure):
+class CcdModeInfo(ctypes.Structure):
     _fields_ = [("infoType", wintypes.UINT), ("id", wintypes.UINT),
-                ("adapterId", _CcdLuid), ("sourceMode", _CcdSourceMode),
+                ("adapterId", CcdLuid), ("sourceMode", CcdSourceMode),
                 ("tail", ctypes.c_uint64 * 3)]
 
-class _CcdInfoHeader(ctypes.Structure):
+class CcdInfoHeader(ctypes.Structure):
     _fields_ = [("type", wintypes.UINT), ("size", wintypes.UINT),
-                ("adapterId", _CcdLuid), ("id", wintypes.UINT)]
+                ("adapterId", CcdLuid), ("id", wintypes.UINT)]
 
-class _CcdSourceName(ctypes.Structure):
-    _fields_ = [("header", _CcdInfoHeader),
+class CcdSourceName(ctypes.Structure):
+    _fields_ = [("header", CcdInfoHeader),
                 ("viewGdiDeviceName", wintypes.WCHAR * 32)]
 
-class _CcdTargetName(ctypes.Structure):
-    _fields_ = [("header", _CcdInfoHeader), ("flags", wintypes.UINT),
+class CcdTargetName(ctypes.Structure):
+    _fields_ = [("header", CcdInfoHeader), ("flags", wintypes.UINT),
                 ("outputTechnology", wintypes.UINT),
                 ("edidManufactureId", wintypes.WORD),
                 ("edidProductCodeId", wintypes.WORD),
@@ -60,39 +60,39 @@ class _CcdTargetName(ctypes.Structure):
                 ("monitorFriendlyDeviceName", wintypes.WCHAR * 64),
                 ("monitorDevicePath", wintypes.WCHAR * 128)]
 
-class _Ccd2D(ctypes.Structure):
+class Ccd2D(ctypes.Structure):
     _fields_ = [("cx", wintypes.UINT), ("cy", wintypes.UINT)]
 
-class _CcdVideoSignalInfo(ctypes.Structure):
+class CcdVideoSignalInfo(ctypes.Structure):
     _fields_ = [("pixelRate", ctypes.c_uint64),
-                ("hSyncFreq", _CcdRational), ("vSyncFreq", _CcdRational),
-                ("activeSize", _Ccd2D), ("totalSize", _Ccd2D),
+                ("hSyncFreq", CcdRational), ("vSyncFreq", CcdRational),
+                ("activeSize", Ccd2D), ("totalSize", Ccd2D),
                 ("videoStandard", wintypes.UINT),
                 ("scanLineOrdering", wintypes.UINT)]
 
-class _CcdTargetPreferredMode(ctypes.Structure):
+class CcdTargetPreferredMode(ctypes.Structure):
     """DISPLAYCONFIG_TARGET_PREFERRED_MODE：这块屏的首选分辨率。"""
 
-    _fields_ = [("header", _CcdInfoHeader), ("width", wintypes.UINT),
-                ("height", wintypes.UINT), ("targetMode", _CcdVideoSignalInfo)]
+    _fields_ = [("header", CcdInfoHeader), ("width", wintypes.UINT),
+                ("height", wintypes.UINT), ("targetMode", CcdVideoSignalInfo)]
 
-_QDC_ALL_PATHS = 0x1
+QDC_ALL_PATHS = 0x1
 
-_QDC_VIRTUAL_MODE_AWARE = 0x10
+QDC_VIRTUAL_MODE_AWARE = 0x10
 
-_CCD_PATH_ACTIVE = 0x1
+CCD_PATH_ACTIVE = 0x1
 
-_CCD_GET_SOURCE_NAME = 1
+CCD_GET_SOURCE_NAME = 1
 
-_CCD_GET_TARGET_NAME = 2
+CCD_GET_TARGET_NAME = 2
 
-_DC_GET_TARGET_PREFERRED_MODE = 3          # DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE
+DC_GET_TARGET_PREFERRED_MODE = 3          # DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE
 
-_CCD_PIXELFORMAT_NONGDI = 4                # Windows 给 source mode 用的就是它，不是 32BPP
+CCD_PIXELFORMAT_NONGDI = 4                # Windows 给 source mode 用的就是它，不是 32BPP
 
-_CCD_EDID_IDS_VALID = 0x4          # DISPLAYCONFIG_TARGET_DEVICE_NAME_FLAGS.edidIdsValid
+CCD_EDID_IDS_VALID = 0x4          # DISPLAYCONFIG_TARGET_DEVICE_NAME_FLAGS.edidIdsValid
 
-_CCD_TARGET_IN_USE = 0x1          # DISPLAYCONFIG_TARGET_IN_USE
+CCD_TARGET_IN_USE = 0x1          # DISPLAYCONFIG_TARGET_IN_USE
 
 # ---- 拓扑动作层（E3）-----------------------------------------------------
 # v2.04 起熄灭固定走拓扑，这些结构体就是唯一的开关屏路径。
@@ -102,20 +102,20 @@ _CCD_TARGET_IN_USE = 0x1          # DISPLAYCONFIG_TARGET_IN_USE
 #   - inactive 时 DDC 读不到，所以「点亮」必须先恢复拓扑、再写亮度；
 #   - 回读失败时原始字节快照可原样恢复（C5 强制失败实验验证过）。
 # 快照落在 %APPDATA%\MonitorBrightness\topology-snapshot.json（仓库外，不入库）。
-_SDC_USE_SUPPLIED = 0x00000020
+SDC_USE_SUPPLIED = 0x00000020
 
-_SDC_APPLY = 0x00000080
+SDC_APPLY = 0x00000080
 
-_SDC_SAVE_TO_DATABASE = 0x00000200
+SDC_SAVE_TO_DATABASE = 0x00000200
 
-_SDC_ALLOW_CHANGES = 0x00000400
+SDC_ALLOW_CHANGES = 0x00000400
 
-_SDC_VIRTUAL_MODE_AWARE = 0x00008000
+SDC_VIRTUAL_MODE_AWARE = 0x00008000
 
-_CCD_APPLY_FLAGS = (_SDC_USE_SUPPLIED | _SDC_APPLY | _SDC_SAVE_TO_DATABASE |
-                    _SDC_ALLOW_CHANGES | _SDC_VIRTUAL_MODE_AWARE)
+CCD_APPLY_FLAGS = (SDC_USE_SUPPLIED | SDC_APPLY | SDC_SAVE_TO_DATABASE |
+                    SDC_ALLOW_CHANGES | SDC_VIRTUAL_MODE_AWARE)
 
-_CCD_MODE_IDX_INVALID = 0xFFFFFFFF
+CCD_MODE_IDX_INVALID = 0xFFFFFFFF
 
 TOPO_VERIFY_TIMEOUT = 5.0          # D3：接回回读有界轮询 ≤5s（锁屏/VDD 回读慢，2s 误报多）
 
@@ -130,8 +130,8 @@ TOPO_VERIFY_TIMEOUT = 5.0          # D3：接回回读有界轮询 ≤5s（锁�
 #   DISPLAYCONFIG_PATH_TARGET_INFO.modeInfoIdx = (targetModeIdx << 16) | desktopModeIdx
 #   按 (infoType, id) 在**当前** modes 数组里查，得到的三元组与 Windows 自己填的
 #   值逐位一致（path#0 0x0001FFFF/0x00000002、path#1 0x0004FFFF/0x00030005）。
-_CCD_TYPE_SOURCE = 1        # DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
+CCD_TYPE_SOURCE = 1        # DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
 
-_CCD_TYPE_TARGET = 2        # DISPLAYCONFIG_MODE_INFO_TYPE_TARGET
+CCD_TYPE_TARGET = 2        # DISPLAYCONFIG_MODE_INFO_TYPE_TARGET
 
-_CCD_TYPE_DESKTOP = 3       # DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE
+CCD_TYPE_DESKTOP = 3       # DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE

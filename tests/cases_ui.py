@@ -176,8 +176,8 @@ class UiSmokeTest(unittest.TestCase):
 
     def test_app_controller_reexports(self):
         """R4-2：设置/托盘/诊断控制器迁到 app/ 后，主文件再导出不能断。"""
-        self.assertIs(mb._SettingsActions, app_settings_mod._SettingsActions)
-        self.assertIs(mb._DiagActions, app_diag_mod._DiagActions)
+        self.assertIs(mb.SettingsActions, app_settings_mod.SettingsActions)
+        self.assertIs(mb.DiagActions, app_diag_mod.DiagActions)
         self.assertIs(mb.tray_tooltip_text, app_settings_mod.tray_tooltip_text)
 
     def test_screen_action_split(self):
@@ -185,13 +185,13 @@ class UiSmokeTest(unittest.TestCase):
         for name in ("status_payload", "row_action_blocker",
                      "selection_payload"):
             self.assertIs(getattr(mb, name), getattr(app_common_mod, name))
-        self.assertTrue(issubclass(mb.App, app_bright_mod._BrightnessActions))
-        self.assertTrue(issubclass(mb.App, app_power_mod._ScreenPowerActions))
+        self.assertTrue(issubclass(mb.App, app_bright_mod.BrightnessActions))
+        self.assertTrue(issubclass(mb.App, app_power_mod.ScreenPowerActions))
 
     def test_schedule_layout_split(self):
         """R4-4：布局类与布局辅助函数再导出仍在（每日定时 UI 已移除）。"""
-        self.assertIs(mb._ScheduleActions, app_schedule_mod._ScheduleActions)
-        self.assertIs(mb._LayoutActions, app_layout_mod._LayoutActions)
+        self.assertIs(mb.ScheduleActions, app_schedule_mod.ScheduleActions)
+        self.assertIs(mb.LayoutActions, app_layout_mod.LayoutActions)
         self.assertIs(mb.topology_heir_candidates,
                       app_layout_mod.topology_heir_candidates)
 
@@ -299,7 +299,7 @@ class WheelRouterTest(unittest.TestCase):
         parent = types.SimpleNamespace(_wheel_target=target)
         child = types.SimpleNamespace(master=parent)
         event = types.SimpleNamespace(widget=child)
-        self.assertEqual(mb._route_wheel(event), "break")
+        self.assertEqual(mb.route_wheel(event), "break")
         self.assertEqual(calls, [child])
 
     def test_route_wheel_skips_declining_target(self):
@@ -309,11 +309,11 @@ class WheelRouterTest(unittest.TestCase):
         outer = types.SimpleNamespace(_wheel_target=lambda e: outer_hits.append(1) or True)
         inner.master = outer
         event = types.SimpleNamespace(widget=inner)
-        self.assertEqual(mb._route_wheel(event), "break")
+        self.assertEqual(mb.route_wheel(event), "break")
         self.assertEqual(outer_hits, [1])
         # 全都不接 → None（不吞事件）
         solo = types.SimpleNamespace(_wheel_target=lambda e: False, master=None)
-        self.assertIsNone(mb._route_wheel(types.SimpleNamespace(widget=solo)))
+        self.assertIsNone(mb.route_wheel(types.SimpleNamespace(widget=solo)))
 
 
 class TooltipTest(unittest.TestCase):
@@ -799,7 +799,7 @@ class ProgramIconTest(unittest.TestCase):
         """资源丢了托盘也必须还有图（关窗口就收进托盘，没有图标就找不回来了）。"""
         import app.settings as s
         with unittest.mock.patch.object(paths_mod, "ICON_FILE", self._NO_SUCH):
-            img = s._SettingsActions._tray_image(object())
+            img = s.SettingsActions._tray_image(object())
         self.assertEqual(img.size, (64, 64))
         self.assertEqual(img.mode, "RGBA")
 
@@ -940,20 +940,20 @@ class BrightnessSliderSyncTest(unittest.TestCase):
             _slider_level_from_bright=lambda bright: bright.get(0),
             _last_verdict=None,
         )
-        app_layout_mod._LayoutActions._render_states(fake, ([], {0: 42}))
+        app_layout_mod.LayoutActions._render_states(fake, ([], {0: 42}))
         self.assertEqual(calls, [42])
         self.assertEqual(fake.bright_values, {0: 42})
 
     def test_slider_prefers_selected(self):
         fake = types.SimpleNamespace(selected_indices=lambda: [1, 0])
         self.assertEqual(
-            app_layout_mod._LayoutActions._slider_level_from_bright(
+            app_layout_mod.LayoutActions._slider_level_from_bright(
                 fake, {0: 40, 1: 60}), 60)
 
     def test_slider_falls_back_to_all(self):
         fake = types.SimpleNamespace(selected_indices=lambda: [])
         self.assertEqual(
-            app_layout_mod._LayoutActions._slider_level_from_bright(
+            app_layout_mod.LayoutActions._slider_level_from_bright(
                 fake, {1: 30, 0: 20}), 20)
 
     def test_slider_set_ignores_readback_while_dragging(self):

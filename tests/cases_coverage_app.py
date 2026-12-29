@@ -39,7 +39,7 @@ class TopologyActionsTest(unittest.TestCase):
         fake = self._fake()
         with mock.patch.object(ta_mod, "topology_heir_candidates", return_value=[]), \
              mock.patch.object(ta_mod, "dlog"):
-            ta_mod._TopologyActions._ask_heir(fake, 0, ["a1"])
+            ta_mod.TopologyActions._ask_heir(fake, 0, ["a1"])
         fake.msg.showwarning.assert_called_once()
         self.assertIn("一块屏都不剩", fake.msg.showwarning.call_args[0][1])
 
@@ -51,7 +51,7 @@ class TopologyActionsTest(unittest.TestCase):
              mock.patch.object(ta_mod, "dlog"), \
              mock.patch.object(ta_mod, "HeirSheet") as sheet, \
              mock.patch.object(ta_mod, "topology_off", return_value=(True, [])) as off:
-            ta_mod._TopologyActions._ask_heir(fake, 0, ["a1"])
+            ta_mod.TopologyActions._ask_heir(fake, 0, ["a1"])
             self.assertEqual(sheet.call_args[0][2], "MODEL-Y")
             sheet.call_args[0][3]("a2")            # 模拟用户选中继承人
             fake.run_bg.call_args[0][0]()          # 后台 job 不碰 Tk
@@ -68,13 +68,13 @@ class TopologyActionsTest(unittest.TestCase):
                                               "active": True}]), \
              mock.patch.object(ta_mod, "dlog"), \
              mock.patch.object(ta_mod, "HeirSheet", side_effect=RuntimeError("no tk")):
-            ta_mod._TopologyActions._ask_heir(fake, 0, [])
+            ta_mod.TopologyActions._ask_heir(fake, 0, [])
         fake.msg.showerror.assert_called_once()
 
     def test_topology_enable_busy_queues(self):
         fake = self._fake()
         fake._busy = True
-        ta_mod._TopologyActions.topology_enable(fake, "a2")
+        ta_mod.TopologyActions.topology_enable(fake, "a2")
         fake._queue_screen_action.assert_called_once_with("on", "a2")
         fake.run_bg.assert_not_called()
 
@@ -83,16 +83,16 @@ class TopologyActionsTest(unittest.TestCase):
         with mock.patch.object(ta_mod, "dlog"), \
              mock.patch.object(ta_mod, "topology_enable_anchor",
                                return_value=(True, [])) as enable:
-            ta_mod._TopologyActions.topology_enable(fake, "a2")
+            ta_mod.TopologyActions.topology_enable(fake, "a2")
             self.assertEqual(fake.run_bg.call_args[0][0](), (True, []))
         enable.assert_called_once_with(fake.cfg, "a2")
         self.assertEqual(fake._busy_action, "on")
 
     def test_finish_topology_enable_success(self):
         fake = self._fake()
-        with mock.patch.object(ta_mod, "_as_ok_errs", return_value=([0], [])), \
+        with mock.patch.object(ta_mod, "as_ok_errs", return_value=([0], [])), \
              mock.patch.object(ta_mod, "save_config") as save:
-            ta_mod._TopologyActions._finish_topology_enable(fake, (True, []))
+            ta_mod.TopologyActions._finish_topology_enable(fake, (True, []))
         save.assert_called_once_with(fake.cfg)
         fake.status_card.render.assert_called_once()
         fake.refresh_monitors.assert_called_once()
@@ -100,9 +100,9 @@ class TopologyActionsTest(unittest.TestCase):
 
     def test_finish_topology_enable_failure(self):
         fake = self._fake()
-        with mock.patch.object(ta_mod, "_as_ok_errs", return_value=([], [(0, "boom")])), \
+        with mock.patch.object(ta_mod, "as_ok_errs", return_value=([], [(0, "boom")])), \
              mock.patch.object(ta_mod, "save_config") as save:
-            ta_mod._TopologyActions._finish_topology_enable(fake, (False, []))
+            ta_mod.TopologyActions._finish_topology_enable(fake, (False, []))
         save.assert_not_called()
         fake.msg.showwarning.assert_called_once()
         self.assertIn("显示器 0: boom", fake.status_seen[-1])
@@ -128,34 +128,34 @@ class BrightnessActionsTest(unittest.TestCase):
 
     def test_update_hint_brightness_uniform(self):
         fake = self._fake()
-        br_mod._BrightnessActions._update_hint_brightness(fake, {0: 80, 1: 80})
+        br_mod.BrightnessActions._update_hint_brightness(fake, {0: 80, 1: 80})
         fake.status_card.set_hint_default.assert_called_once_with("当前 80% · 2 台显示器")
 
     def test_update_hint_brightness_mixed_and_off(self):
         fake = self._fake()
-        br_mod._BrightnessActions._update_hint_brightness(fake, {0: 80, 1: 90})
+        br_mod.BrightnessActions._update_hint_brightness(fake, {0: 80, 1: 90})
         self.assertIn("当前 80/90%", fake.status_card.set_hint_default.call_args[0][0])
 
         fake.status_card.set_hint_default.reset_mock()
         fake._last_verdict = {"state": "off"}
-        br_mod._BrightnessActions._update_hint_brightness(fake, {0: 80, 1: 80})
+        br_mod.BrightnessActions._update_hint_brightness(fake, {0: 80, 1: 80})
         fake.status_card.set_hint_default.assert_not_called()
 
     def test_status_payload_forwards_pure_function(self):
         fake = self._fake()
-        got = br_mod._BrightnessActions._status_payload(fake, "on", "提示")
+        got = br_mod.BrightnessActions._status_payload(fake, "on", "提示")
         self.assertEqual(got, common_mod.status_payload(fake.cfg, "on", "提示"))
 
     def test_selection_shortcuts(self):
         fake = self._fake()
-        br_mod._BrightnessActions.select_all(fake)
+        br_mod.BrightnessActions.select_all(fake)
         fake.mon_panel.set_all.assert_called_with(True)
-        br_mod._BrightnessActions.select_none(fake)
+        br_mod.BrightnessActions.select_none(fake)
         fake.mon_panel.set_all.assert_called_with(False)
-        br_mod._BrightnessActions.on_monitor_toggle(fake)
+        br_mod.BrightnessActions.on_monitor_toggle(fake)
         self.assertEqual(fake.read_current.call_count, 3)
         fake.mon_panel._suspend = True
-        br_mod._BrightnessActions.on_monitor_toggle(fake)
+        br_mod.BrightnessActions.on_monitor_toggle(fake)
         self.assertEqual(fake.read_current.call_count, 3)
 
     def test_refresh_monitors_keeps_vdd_and_disconnected_physical(self):
@@ -171,7 +171,7 @@ class BrightnessActionsTest(unittest.TestCase):
              mock.patch.object(br_mod, "topology_inactive_rows", return_value=inactive), \
              mock.patch.object(br_mod, "current_mode",
                                return_value=(1920, 1080, 120)):
-            br_mod._BrightnessActions.refresh_monitors(fake)
+            br_mod.BrightnessActions.refresh_monitors(fake)
         release.assert_called_once_with(targets)
         self.assertEqual(fake.mon_hz, {"DISPLAY1": 120})
         self.assertEqual(len(fake.topo_inactive), 2)
@@ -180,8 +180,8 @@ class BrightnessActionsTest(unittest.TestCase):
 
     def test_finish_preset_reports_partial_failure(self):
         fake = self._fake()
-        with mock.patch.object(br_mod, "_as_ok_errs", return_value=([], [(0, "boom")])):
-            br_mod._BrightnessActions._finish_preset(fake, (False, []), 75)
+        with mock.patch.object(br_mod, "as_ok_errs", return_value=([], [(0, "boom")])):
+            br_mod.BrightnessActions._finish_preset(fake, (False, []), 75)
         fake.msg.showwarning.assert_called_once()
         self.assertIn("显示器 0：boom", fake.status_seen[-1])
         fake.read_current.assert_called_once()
@@ -213,7 +213,7 @@ class MonitorOffVddTest(unittest.TestCase):
                 mock.patch.object(sp_mod, "dlog"), \
                 mock.patch.object(sp_mod, "screen_off_cfg",
                                   return_value=([2], [])) as off:
-            sp_mod._ScreenPowerActions.monitor_off(fake, 2)
+            sp_mod.ScreenPowerActions.monitor_off(fake, 2)
             fake.run_bg.call_args[0][0]()          # 后台 job 不碰 Tk
         self.assertEqual(calls, [False, True], "默认取不到时要再试一次带 VDD 的")
         off.assert_called_once_with(fake.cfg, [2], allow_vdd=True)

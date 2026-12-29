@@ -14,7 +14,7 @@ from domain.timeutil import (
     WEEKDAY_LABELS, clamp_level, days_label, normalize_days,
     normalize_time_input, shift_time,
 )
-from ui.theme import UI, _aa_circle, _aa_rounded, _ui_font
+from ui.theme import UI, aa_circle, aa_rounded, ui_font
 
 
 class ScrollArea(ttk.Frame):
@@ -37,7 +37,7 @@ class ScrollArea(ttk.Frame):
         self.canvas.pack(side="left", fill="both", expand=True)
         self.body.bind("<Configure>", self._on_body)
         self.canvas.bind("<Configure>", self._on_canvas)
-        # 滚轮交给全局路由（见 _route_wheel）：不再用 <Enter>/<Leave> 绑 bind_all。
+        # 滚轮交给全局路由（见 route_wheel）：不再用 <Enter>/<Leave> 绑 bind_all。
         # 老写法有两个坑：鼠标直接进到子控件时 Canvas 收不到 <Enter>（P-27）；
         # <Leave> 里的 unbind_all 还会把弹层的绑定一起清掉。
         self.canvas._wheel_target = self._on_wheel
@@ -113,7 +113,7 @@ class Card(tk.Canvas):
         if (w, h) == self._painted:
             return
         self._painted = (w, h)
-        ph = _aa_rounded(w, h, self.R, self._bg)
+        ph = aa_rounded(w, h, self.R, self._bg)
         if self._img is None:
             self._img = self.create_image(0, 0, anchor="nw", image=ph)
         else:
@@ -135,7 +135,7 @@ class Button(tk.Canvas):
         self._h = height
         self._fs = font_size
         self._bg = pad_bg or parent.cget("bg")
-        self._font = _ui_font(font_size, bold=(kind == "primary"))
+        self._font = ui_font(font_size, bold=(kind == "primary"))
         self._enabled = True
         self._hover = False
         fm = tkfont.Font(font=self._font)
@@ -168,7 +168,7 @@ class Button(tk.Canvas):
         if self._kind == "link":
             self.create_text(w / 2, h / 2, text=self._text, fill=fg, font=self._font)
             return
-        ph = _aa_rounded(w, h, self._radius, fill, outline or None,
+        ph = aa_rounded(w, h, self._radius, fill, outline or None,
                          1 if outline else 0)
         self.create_image(0, 0, anchor="nw", image=ph)
         self.create_text(w / 2, h / 2 + 0.5, text=self._text, fill=fg, font=self._font)
@@ -208,7 +208,7 @@ class Button(tk.Canvas):
 
     def set_kind(self, kind):
         self._kind = kind
-        self._font = _ui_font(self._fs, bold=(kind == "primary"))
+        self._font = ui_font(self._fs, bold=(kind == "primary"))
         self._draw()
 
     def text(self):
@@ -233,11 +233,11 @@ class Switch(tk.Canvas):
         self.delete("all")
         on = self._value
         self.create_image(0, 0, anchor="nw",
-                          image=_aa_rounded(self.W, self.H, self.H / 2.0,
+                          image=aa_rounded(self.W, self.H, self.H / 2.0,
                                             UI["green"] if on else UI["fill_off"]))
         x = self.W - 12.5 if on else 12.5
         self.create_image(x, self.H / 2.0,
-                          image=_aa_circle(20, "#ffffff"), anchor="c")
+                          image=aa_circle(20, "#ffffff"), anchor="c")
 
     def _toggle(self, _e=None):
         self._value = not self._value
@@ -281,14 +281,14 @@ class Slider(tk.Canvas):
         x0, x1, _ = self._track()
         cy = h / 2.0
         self.create_image(x0, cy - 2, anchor="nw",
-                          image=_aa_rounded(x1 - x0, 4, 2, UI["fill"]))
+                          image=aa_rounded(x1 - x0, 4, 2, UI["fill"]))
         kx = x0 + (x1 - x0) * self._value / 100.0
         # 填充宽度量化到 4px：拖动时避免每个像素都生成一张新贴图
         fw = max(0, int((kx - x0) / 4.0) * 4)
         if fw > 1:
             self.create_image(x0, cy - 2, anchor="nw",
-                              image=_aa_rounded(fw, 4, 2, UI["accent"]))
-        self.create_image(kx, cy, image=_aa_circle(16, "#ffffff"), anchor="c")
+                              image=aa_rounded(fw, 4, 2, UI["accent"]))
+        self.create_image(kx, cy, image=aa_circle(16, "#ffffff"), anchor="c")
 
     def _value_at(self, x):
         x0, x1, _ = self._track()
@@ -340,7 +340,7 @@ class WeekdayPicker(tk.Frame):
         for i, text in enumerate(WEEKDAY_LABELS, start=1):
             lab = tk.Label(self, text=text, width=2, bd=0, cursor="hand2",
                            bg=UI["fill"], fg=UI["text2"],
-                           font=_ui_font(9, bold=False))
+                           font=ui_font(9, bold=False))
             lab.pack(side="left", padx=(0, 4))
             lab.bind("<Button-1>", lambda _e, n=i: self._toggle(n))
             self._labels.append(lab)
@@ -391,17 +391,17 @@ class Segmented(tk.Canvas):
         w = max(self.winfo_width(), 2)
         h = self._h
         self.create_image(0, 0, anchor="nw",
-                          image=_aa_rounded(w, h, 8, UI["fill"]))
+                          image=aa_rounded(w, h, 8, UI["fill"]))
         n = max(len(self.items), 1)
         seg = (w - 4) / float(n)
         for i, label in enumerate(self.items):
             x0 = 2 + i * seg
             if i == self.index:
                 self.create_image(x0 + 1, 3, anchor="nw",
-                                  image=_aa_rounded(seg - 2, h - 6, 7, UI["seg_on"]))
+                                  image=aa_rounded(seg - 2, h - 6, 7, UI["seg_on"]))
             fg = UI["text"] if i == self.index else UI["text2"]
             self.create_text(x0 + seg / 2, h / 2, text=label, fill=fg,
-                             font=_ui_font(9, bold=(i == self.index)))
+                             font=ui_font(9, bold=(i == self.index)))
 
     def _click(self, e):
         w = max(self.winfo_width(), 2)
@@ -429,13 +429,13 @@ class Label(tk.Label):
         super().__init__(parent, text=text,
                          bg=bg or parent.cget("bg"),
                          fg=color or UI["text"],
-                         font=_ui_font(size, bold), anchor=anchor, **kw)
+                         font=ui_font(size, bold), anchor=anchor, **kw)
 
 
 class SectionTitle(tk.Label):
     def __init__(self, parent, text):
         super().__init__(parent, text=text, bg=UI["bg"], fg=UI["text3"],
-                         font=_ui_font(8, bold=True), anchor="w")
+                         font=ui_font(8, bold=True), anchor="w")
 
 
 class Tooltip:
@@ -517,7 +517,7 @@ class Tooltip:
             inner = tk.Frame(w, bg=UI["card_alt"])
             inner.pack(padx=1, pady=1)
             tk.Label(inner, text=self.text, bg=UI["card_alt"], fg=UI["text"],
-                     font=_ui_font(8), justify="left", wraplength=320).pack(
+                     font=ui_font(8), justify="left", wraplength=320).pack(
                 padx=8, pady=6)
             w.update_idletasks()
             x = self.widget.winfo_rootx() + 12
@@ -557,7 +557,7 @@ class TimeField(tk.Frame):
             disabledbackground=UI["fill"], disabledforeground=UI["text3"],
             relief="flat", bd=0, highlightthickness=1,
             highlightbackground=UI["sep"], highlightcolor=UI["accent"],
-            font=_ui_font(11))
+            font=ui_font(11))
         self.entry.pack(side="left", ipady=3)
         step = tk.Frame(top, bg=bg)
         step.pack(side="left", padx=(6, 0))

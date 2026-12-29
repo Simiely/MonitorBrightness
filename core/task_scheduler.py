@@ -22,18 +22,26 @@ from domain.timeutil import (
 
 # 创建子进程时不弹黑框（非 Windows 下无此标志）
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-# 兼容旧名（monitor_brightness 曾按 _NO_WINDOW 再导出）
-_LEGACY_NO_WINDOW = NO_WINDOW
 
 TASKS_DIR = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
                          "System32", "Tasks")
+
+__all__ = [
+    "NO_WINDOW", "TASKS_DIR", "run_ps", "ps_quote", "ps_script",
+    "ps_trigger_expr", "ps_trigger_line", "settings_command", "source_runner",
+    "task_action", "owner_signature", "is_owner_match", "can_take",
+    "ownership_lines", "takeover_lines", "boundary_to_minutes",
+    "boundary_minutes_all", "read_task_xml", "task_definition", "same_path",
+    "slot_trigger_fingerprint", "xml_trigger_fingerprint", "fp_text",
+    "xml_flag", "settings_block",
+]
 
 # ============================================================
 # PowerShell 执行与拼装
 # ============================================================
 
 
-def _ps(script, timeout=90):
+def run_ps(script, timeout=90):
     """执行一段 PowerShell，返回 (returncode, 输出文本)。"""
     exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
                        "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
@@ -58,11 +66,11 @@ def _ps(script, timeout=90):
     return proc.returncode, out.strip()
 
 
-def _ps_quote(text):
+def ps_quote(text):
     return "'" + str(text).replace("'", "''") + "'"
 
 
-def _ps_script(lines):
+def ps_script(lines):
     """把 PowerShell 语句拼成一段脚本。
 
     ⚠️ 必须用**换行**拼接，绝不能用 '; '：
@@ -73,7 +81,7 @@ def _ps_script(lines):
     return "\n".join(lines)
 
 
-def _ps_trigger_expr(slot):
+def ps_trigger_expr(slot):
     """一档 → 一条 `New-ScheduledTaskTrigger` 表达式（不带外层括号）。
 
     v2.02.0：`days` 非空且不是全 7 天时用 `-Weekly`（任务计划程序里能直接看到
@@ -82,7 +90,7 @@ def _ps_trigger_expr(slot):
     写法带括号，不能直接赋值。
     """
     days = normalize_days(slot.get("days"))
-    at = _ps_quote(slot["time"])
+    at = ps_quote(slot["time"])
     if not days:
         return "New-ScheduledTaskTrigger -Daily -At %s" % at
     names = ",".join(WEEKDAY_NAMES_PS[d - 1] for d in days)
@@ -90,9 +98,9 @@ def _ps_trigger_expr(slot):
             "-DaysOfWeek %s -At %s" % (names, at))
 
 
-def _ps_trigger_line(slot):
+def ps_trigger_line(slot):
     """一档 → 触发器数组里的一行（带缩进与外层括号，保持旧输出逐字不变）。"""
-    return "  (%s)" % _ps_trigger_expr(slot)
+    return "  (%s)" % ps_trigger_expr(slot)
 
 
 def settings_command(restart_count=0, restart_interval_minutes=1,
@@ -149,7 +157,7 @@ def is_owner_match(owner_exe, owner_script, command, arguments):
     冻结态：比 Execute；源码态：Execute 通常是同一个 pythonw.exe，必须再比
     Arguments 里的脚本路径。用于单测语义复刻与自检。
     """
-    if not command or not _same_path(command, owner_exe):
+    if not command or not same_path(command, owner_exe):
         return False
     if owner_script and owner_script.lower() not in (arguments or "").lower():
         return False
@@ -180,8 +188,8 @@ def ownership_lines(exe, script):
     """
     # 变量用 $meExe 而非 $me：档位族脚本后面要用 $me 存登录用户名，不能撞名。
     return [
-        "$meExe = %s" % _ps_quote(exe),
-        "$meScript = %s" % _ps_quote(script),
+        "$meExe = %s" % ps_quote(exe),
+        "$meScript = %s" % ps_quote(script),
         "$meExeL = $meExe.ToLower()",
         "$scL = $meScript.ToLower()",
         "function Is-Mine($t) {",
@@ -230,7 +238,7 @@ def boundary_to_minutes(b):
     try:
         dt = (datetime(y, mo, d, h, mi, sec, tzinfo=timezone.utc).astimezone()
               if b.endswith("Z") else datetime(y, mo, d, h, mi, sec))
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return None
     return dt.hour * 60 + dt.minute
 
@@ -245,7 +253,7 @@ def boundary_minutes_all(xml_text):
     return out
 
 
-def _read_task_xml(name):
+def read_task_xml(name):
     """读任务计划落盘的 XML；读不到返回 ""。"""
     path = os.path.join(TASKS_DIR, name)
     try:
@@ -257,7 +265,7 @@ def _read_task_xml(name):
             else raw.decode("utf-8", "replace"))
 
 
-def _task_definition(xml_text):
+def task_definition(xml_text):
     """从任务 XML 取 (Command, Arguments)。"""
     m = re.search(r"<Actions[^>]*>(.*?)</Actions>", xml_text or "", re.S)
     block = m.group(1) if m else ""
@@ -267,7 +275,7 @@ def _task_definition(xml_text):
             html.unescape(am.group(1).strip()) if am else "")
 
 
-def _same_path(a, b):
+def same_path(a, b):
     try:
         return os.path.normcase(os.path.abspath(str(a).strip().strip('"'))) == \
             os.path.normcase(os.path.abspath(str(b).strip().strip('"')))
@@ -275,7 +283,7 @@ def _same_path(a, b):
         return str(a).strip().strip('"').lower() == str(b).strip().strip('"').lower()
 
 
-def _slot_trigger_fingerprint(slots):
+def slot_trigger_fingerprint(slots):
     """配置侧触发器指纹：[(当日分钟, 星期frozenset)]，全 7 天归成空集。"""
     out = []
     for s in slots or []:
@@ -284,7 +292,7 @@ def _slot_trigger_fingerprint(slots):
     return sorted(out)
 
 
-def _xml_trigger_fingerprint(xml_text):
+def xml_trigger_fingerprint(xml_text):
     """任务 XML 侧触发器指纹。
 
     一个 `<CalendarTrigger>` 里若有 `<DaysOfWeek>` 就是 Weekly，否则是 Daily
@@ -310,7 +318,7 @@ def _xml_trigger_fingerprint(xml_text):
     return sorted(out)
 
 
-def _fp_text(fp):
+def fp_text(fp):
     """指纹 → 人话，只用于不一致时的事件/状态文案。"""
     if not fp:
         return "无触发器"
@@ -322,13 +330,13 @@ def _fp_text(fp):
     return " ".join(parts)
 
 
-def _xml_flag(block, tag):
+def xml_flag(block, tag):
     """从 XML 片段里取布尔标记；取不到返回 None。"""
     m = re.search(r"<%s>(true|false)</%s>" % (tag, tag), block or "", re.I)
     return (m.group(1).lower() == "true") if m else None
 
 
-def _settings_block(xml_text):
+def settings_block(xml_text):
     """只取 <Settings>…</Settings>：<Enabled> 在触发器里也有，必须限定作用域。"""
     m = re.search(r"<Settings>(.*?)</Settings>", xml_text or "", re.S)
     return m.group(1) if m else ""

@@ -13,13 +13,13 @@ from domain.timeutil import parse_hhmm
 from core.config import save_config
 from core.logging import dlog
 from hw.ccd import (
-    _ccd_api, _ccd_apply, _ccd_query_raw,
-    _ccd_wait_state, ccd_probe_topology, ccd_rc_hint,
+    ccd_api, ccd_apply, ccd_query_raw,
+    ccd_wait_state, ccd_probe_topology, ccd_rc_hint,
 )
-from hw.ccd_structs import _CCD_MODE_IDX_INVALID
+from hw.ccd_structs import CCD_MODE_IDX_INVALID
 import hw.display_mode as display_mode
 from hw.ddc import get_brightness_many, set_brightness_many
-from hw.geometry import _ccd_layout_by_anchor
+from hw.geometry import ccd_layout_by_anchor
 from hw.topology import (
     topology_index_map, topology_indices_for_anchors, topology_off, topology_on,
 )
@@ -142,8 +142,8 @@ def _inactive_screen_entries(rows, screens):
 
 def capture_snapshot(name="当前布局"):
     """抓取当前物理屏的亮灭、亮度、主屏和位置，返回任务 dict 或 (None, err)。"""
-    u32 = _ccd_api()
-    raw = _ccd_query_raw(u32) if u32 is not None else None
+    u32 = ccd_api()
+    raw = ccd_query_raw(u32) if u32 is not None else None
     if raw is None:
         return None, "读不到当前显示器拓扑"
     paths, modes, pc, mc, rows = raw
@@ -151,7 +151,7 @@ def capture_snapshot(name="当前布局"):
     if not active:
         return None, "当前没有活动的显示器"
     anchors = list(dict.fromkeys(r["anchor"] for r in active))
-    layout = _ccd_layout_by_anchor(rows, paths, modes)
+    layout = ccd_layout_by_anchor(rows, paths, modes)
     # 虚拟屏没有 DDC，别去读它的亮度（读了只会得到 None，再被当成 0）
     phys = [a for a in anchors if not _row_vdd(active, a)]
     bright = _brightness_for(phys)
@@ -205,8 +205,8 @@ def layout_positions(task):
 
 
 def _apply_positions(positions):
-    u32 = _ccd_api()
-    raw = _ccd_query_raw(u32) if u32 is not None else None
+    u32 = ccd_api()
+    raw = ccd_query_raw(u32) if u32 is not None else None
     if raw is None:
         return "读不到当前拓扑，位置未写入"
     paths, modes, pc, mc, rows = raw
@@ -217,19 +217,19 @@ def _apply_positions(positions):
         if not pos:
             continue
         idx = int(paths[int(r["pathIndex"])].sourceInfo.modeInfoIdx)
-        if idx == _CCD_MODE_IDX_INVALID:
+        if idx == CCD_MODE_IDX_INVALID:
             continue
         src = (idx >> 16) & 0xFFFF
         if src >= len(modes):
             continue
         sm = modes[src].sourceMode
         sm.position.x, sm.position.y = int(pos[0]), int(pos[1])
-    rc = _ccd_apply(u32, paths, modes, pc, mc)
+    rc = ccd_apply(u32, paths, modes, pc, mc)
     if rc != 0:
         hint = ccd_rc_hint(rc)
         return "位置写回失败：SetDisplayConfig rc=%d%s" % (
             rc, "：" + hint if hint else "")
-    if not _ccd_wait_state(list(positions), True, allow_vdd=True):
+    if not ccd_wait_state(list(positions), True, allow_vdd=True):
         # 位置已经写回；回读超时只是"没确认"，不是"写失败"。
         # 不把任务整体判失败，避免锁屏/VDD 下出现"明明已切好却报错"。
         dlog("snapshot.positions.unverified", positions=positions)

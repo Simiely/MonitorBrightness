@@ -48,7 +48,7 @@ class ConfigTest(TempConfigCase):
         cfg = mb.load_config()
         self.assertTrue(cfg_mod.CONFIG_LOAD_ERROR, "读坏必须显式记录，不能静默")
         self.assertIn("备份", cfg_mod.CONFIG_LOAD_ERROR)
-        self.assertEqual(cfg["slots"], mb._coerce_slots(None))
+        self.assertEqual(cfg["slots"], mb.coerce_slots(None))
         self.assertTrue(glob.glob(mb.CONFIG_FILE + ".bad-*.json"),
                         "坏配置必须留副本，避免下一次保存覆盖掉用户原文件")
 
@@ -96,7 +96,7 @@ class TimeTest(unittest.TestCase):
         self.assertEqual(mb.shift_time("00:05", -15), "23:50")
 
     def test_slots_coerce_forward_compatible(self):
-        got = mb._coerce_slots([
+        got = mb.coerce_slots([
             {"time": "9:5", "level": "80", "screen": "OFF"},
             {"time": "09:05", "level": 30},          # 同一分钟的不同写法 -> 去重
             {"time": "bad", "level": 10},
@@ -115,7 +115,7 @@ class StartupCheckTest(TempConfigCase):
     def make_cfg(self, slots=None):
         cfg = mb.default_config()
         cfg["enabled"] = True
-        cfg["slots"] = mb._coerce_slots(slots or [
+        cfg["slots"] = mb.coerce_slots(slots or [
             {"time": "08:30", "level": 80},
             {"time": "21:00", "level": 0},
         ])
@@ -176,7 +176,7 @@ class DiagLogTest(TempConfigCase):
 
     def test_path_follows_config_dir(self):
         """CONFIG_DIR 会被测试/便携模式改，路径必须现算，不能导入时定死。"""
-        self.assertEqual(mb._diag_file(), os.path.join(self.tmp, "diag.log"))
+        self.assertEqual(mb.diag_file(), os.path.join(self.tmp, "diag.log"))
 
     def test_load_config_syncs_the_switch(self):
         cfg = mb.default_config()
@@ -189,7 +189,7 @@ class DiagLogTest(TempConfigCase):
         mb.diag_set_enabled(True)
         path = os.path.join(self.tmp, "diag.log")
         with open(path, "w", encoding="utf-8") as f:
-            f.write("x" * (mb._DIAG_LIMIT + 10))
+            f.write("x" * (mb.DIAG_LIMIT + 10))
         mb.dlog("after.rotate")
         self.assertTrue(os.path.exists(path + ".1"))
         self.assertEqual(json.loads(mb.diag_dump()[0])["tag"], "after.rotate")
@@ -203,20 +203,20 @@ class DiagExportTest(TempConfigCase):
         super().tearDown()
 
     def test_log_dir_is_app_dir_when_writable(self):
-        self.assertEqual(mb._pick_log_dir(), mb.APP_DIR)
+        self.assertEqual(mb.pick_log_dir(), mb.APP_DIR)
 
     def test_log_dir_falls_back_to_config_dir_when_readonly(self):
-        """v2.03.0 U5：_pick_log_dir 搬到 core/paths.py 后，它在本模块内查找
+        """v2.03.0 U5：pick_log_dir 搬到 core/paths.py 后，它在本模块内查找
         _dir_writable，所以要 patch 那里 —— patch 主文件的名字不再生效。"""
         from core import paths as _paths
         with unittest.mock.patch.object(_paths, "_dir_writable", return_value=False):
-            self.assertEqual(mb._pick_log_dir(), _paths.CONFIG_DIR)
+            self.assertEqual(mb.pick_log_dir(), _paths.CONFIG_DIR)
 
     def test_export_zip_contains_logs_and_env(self):
         import zipfile
         mb.diag_set_enabled(True)
         mb.dlog("demo", a=1)
-        mb._write_event_log("事件一行")
+        mb.write_event_log("事件一行")
         path, err = mb.diag_export()
         self.assertEqual(err, "")
         self.assertTrue(path.endswith(".zip"))
@@ -247,17 +247,17 @@ class SessionEventsTest(TempConfigCase):
 
     def setUp(self):
         super().setUp()
-        mb._SESSION_EVENTS.clear()
+        _core_state.session_events().clear()
 
     def tearDown(self):
-        mb._SESSION_EVENTS.clear()
+        _core_state.session_events().clear()
         super().tearDown()
 
     def test_history_file_is_not_shown_in_ui(self):
         with open(mb.EVENTS_FILE, "w", encoding="utf-8") as f:
             f.write("01-01 08:00 很久以前的事件\n")
         self.assertEqual(mb.read_session_events(), [])       # 界面什么都拿不到
-        mb._write_event_log("本次事件")
+        mb.write_event_log("本次事件")
         got = mb.read_session_events()
         self.assertEqual(len(got), 1)
         self.assertIn("本次事件", got[0])
@@ -266,7 +266,7 @@ class SessionEventsTest(TempConfigCase):
 
     def test_session_events_are_capped(self):
         for i in range(60):
-            mb._write_event_log("事件 %d" % i)
+            mb.write_event_log("事件 %d" % i)
         got = mb.read_session_events(3)
         self.assertEqual(len(got), 3)
         self.assertIn("事件 59", got[-1])
@@ -276,9 +276,8 @@ class SessionEventsTest(TempConfigCase):
         _core_state.set_load_error("boom")
         self.assertEqual(mb.CONFIG_LOAD_ERROR, "boom")
         self.assertEqual(cfg_mod.CONFIG_LOAD_ERROR, "boom")
-        self.assertIs(mb._CAPS_CACHE, _core_state.caps_cache())
-        self.assertIs(cfg_mod._CAPS_CACHE, _core_state.caps_cache())
-        self.assertIs(mb._SESSION_EVENTS, _core_state.session_events())
+        self.assertIs(mb.CAPS_CACHE, _core_state.caps_cache())
+        self.assertIs(cfg_mod.CAPS_CACHE, _core_state.caps_cache())
 
 
 class AnchorMigrationTest(TempConfigCase):

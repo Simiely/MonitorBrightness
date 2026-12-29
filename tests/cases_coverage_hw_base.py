@@ -20,18 +20,18 @@ class DdcParsingTest(unittest.TestCase):
     CAPS = "model( MODEL-X ) 60(11 12 0F ZZ) D6(01 04 05 09)"
 
     def test_caps_parsers(self):
-        self.assertEqual(ddc_mod._caps_model(self.CAPS), "MODEL-X")
-        self.assertEqual(ddc_mod._caps_inputs(self.CAPS), [17, 18, 15])
-        self.assertEqual(ddc_mod._caps_power(self.CAPS), [1, 4, 5])
-        self.assertIsNone(ddc_mod._caps_model("无型号"))
-        self.assertEqual(ddc_mod._caps_inputs(""), [])
+        self.assertEqual(ddc_mod.caps_model(self.CAPS), "MODEL-X")
+        self.assertEqual(ddc_mod.caps_inputs(self.CAPS), [17, 18, 15])
+        self.assertEqual(ddc_mod.caps_power(self.CAPS), [1, 4, 5])
+        self.assertIsNone(ddc_mod.caps_model("无型号"))
+        self.assertEqual(ddc_mod.caps_inputs(""), [])
 
     def test_display_key_with_and_without_uid(self):
         target = {"dev": "DISPLAY1"}
         with mock.patch.object(ddc_mod, "_display_uid", return_value="a1b2c3d4"):
-            self.assertEqual(ddc_mod._display_key(target), "DISPLAY1#a1b2c3d4")
+            self.assertEqual(ddc_mod.display_key(target), "DISPLAY1#a1b2c3d4")
         with mock.patch.object(ddc_mod, "_display_uid", return_value=""):
-            self.assertEqual(ddc_mod._display_key(target), "DISPLAY1")
+            self.assertEqual(ddc_mod.display_key(target), "DISPLAY1")
 
     def test_monitor_label(self):
         self.assertEqual(ddc_mod.monitor_label(1), "1: 显示器 1")
@@ -42,7 +42,7 @@ class DdcParsingTest(unittest.TestCase):
         target = {"dev": "DISPLAY1", "handle": 7}
         with mock.patch.dict(ddc_mod._MAX_LUM, {}, clear=True), \
              mock.patch.object(ddc_mod, "_display_uid", return_value="uid"), \
-             mock.patch.object(ddc_mod, "_read_vcp", return_value=(80, 200)) as read:
+             mock.patch.object(ddc_mod, "read_vcp", return_value=(80, 200)) as read:
             self.assertEqual(ddc_mod._luminance_max(target), 200)
             self.assertEqual(ddc_mod._luminance_max(target), 200)  # 命中缓存
             self.assertEqual(read.call_count, 1)
@@ -57,7 +57,7 @@ class DdcParsingTest(unittest.TestCase):
         target = {"index": 0, "handle": 7, "dev": "DISPLAY1"}
         with mock.patch.object(ddc_mod, "enumerate_targets", return_value=[target]), \
              mock.patch.object(ddc_mod, "release_targets") as release, \
-             mock.patch.object(ddc_mod, "_read_vcp",
+             mock.patch.object(ddc_mod, "read_vcp",
                                side_effect=lambda h, code: (1,) if code == ddc_mod.VCP_POWER_MODE
                                else (80, 100)):
             states = ddc_mod.probe_states()
@@ -226,15 +226,15 @@ class BasePureFunctionTest(unittest.TestCase):
                 _wheel_target=lambda e: calls.append(e) or True,
                 master=None))
         event = types.SimpleNamespace(widget=leaf)
-        self.assertEqual(base_mod._route_wheel(event), "break")
+        self.assertEqual(base_mod.route_wheel(event), "break")
         self.assertEqual(calls, [event])
-        self.assertIsNone(base_mod._route_wheel(types.SimpleNamespace(widget=None)))
+        self.assertIsNone(base_mod.route_wheel(types.SimpleNamespace(widget=None)))
 
     def test_install_wheel_router_binds_once(self):
         root = types.SimpleNamespace(bind_all=mock.Mock())
         base_mod.install_wheel_router(root)
         root.bind_all.assert_called_once_with(
-            "<MouseWheel>", base_mod._route_wheel, add="+")
+            "<MouseWheel>", base_mod.route_wheel, add="+")
 
     def test_selected_indices_and_warn_config_error(self):
         fake = types.SimpleNamespace(

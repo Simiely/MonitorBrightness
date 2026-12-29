@@ -8,25 +8,22 @@ import sys
 from datetime import datetime
 
 from core.config import load_config
-from core.logging import _write_event_log, dlog
+from core.logging import write_event_log, dlog
 from core.task_scheduler import (
-    NO_WINDOW as _NO_WINDOW, TASKS_DIR,
-    _fp_text, _ps, _ps_quote, _ps_script, _ps_trigger_expr,
-    _ps_trigger_line, _read_task_xml as _read_task_xml_raw, _same_path,
-    _settings_block, _slot_trigger_fingerprint, _task_definition, _xml_flag,
-    _xml_trigger_fingerprint, owner_signature, ownership_lines,
+    TASKS_DIR, boundary_minutes_all, fp_text, run_ps, ps_quote, ps_script,
+    ps_trigger_line, read_task_xml as _read_task_xml_raw, same_path,
+    settings_block, slot_trigger_fingerprint, task_definition, xml_flag,
+    xml_trigger_fingerprint, owner_signature, ownership_lines,
     settings_command, source_runner, takeover_lines, task_action,
 )
-from core.util import _short_dt
-from domain.slots import _minutes, active_slot_dict
+from core.util import short_dt
+from domain.slots import minutes_of_day, active_slot_dict
 from domain.timeutil import parse_hhmm, slots_for_weekday
 from hw.ddc import set_brightness_many
 from service import resolve_monitors, screen_off_cfg, screen_on_cfg
 from schedule_report import (
-    TASK_CATCHUP, TASK_SCHEDULE, TASK_SHORT, _LEGACY_TASKS,
-    _as_ok_errs, _boundary_minutes_all, _boundary_to_minutes,
-    _days_by_min_from_fp, _next_run_text, _runtime_fields,
-    _task_info_next, _task_result_text, task_summary,
+    TASK_CATCHUP, TASK_SCHEDULE, TASK_SHORT, LEGACY_TASKS,
+    days_by_min_from_fp, next_run_text, task_info_next, task_summary,
 )
 
 
@@ -50,7 +47,7 @@ def apply_schedule(cfg=None):
     # 在非指定星期被唤起——那两条路径不经过 Weekly 触发器。
     _wd = datetime.now().isoweekday()
     _slots = slots_for_weekday(cfg.get("slots", []), _wd)
-    slot = active_slot_dict(_slots, _minutes())
+    slot = active_slot_dict(_slots, minutes_of_day())
     level = slot.get("level", 50)
     screen = slot.get("screen", "")
     targets = resolve_monitors(cfg)
@@ -93,7 +90,7 @@ def task_target():
     return source_runner(), '"%s"' % os.path.abspath(__file__)
 
 
-def _task_action(cfg):
+def task_action_for(cfg):
     """当前进程应写进任务的 (程序路径, 参数)。"""
     return task_action("--apply-schedule", os.path.abspath(__file__))
 
@@ -106,7 +103,7 @@ def _ownership_lines():
 
 def task_signature(cfg):
     """任务"指纹"：程序路径 + 参数 + 全部触发时间。用于启动自检与日志。"""
-    exe, arg = _task_action(cfg)
+    exe, arg = task_action_for(cfg)
     times = ",".join(str(s.get("time", "")) for s in cfg.get("slots", []))
     return "%s|%s|%s" % (os.path.normcase(os.path.abspath(exe)), arg, times)
 
@@ -121,11 +118,11 @@ def _register_header_lines(exe, arg, slots):
         # -AtLogOn 必须带 -User，否则会被当成"任意用户登录"、非管理员注册直接拒绝访问
         "$me = $env:USERNAME; if (-not $me) "
         "{ $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name }",
-        "$action = New-ScheduledTaskAction -Execute %s -Argument %s" % (_ps_quote(exe), _ps_quote(arg)),
+        "$action = New-ScheduledTaskAction -Execute %s -Argument %s" % (ps_quote(exe), ps_quote(arg)),
         # StartWhenAvailable = 错过计划时间（关机/睡眠）后尽快补跑；schtasks.exe 无此开关
         settings_command(exec_limit_minutes=10),
         # 只清历史遗留任务名，且必须通过归属/接管判据（v2.16.x 架构治理：不再只凭名字删）
-        "$watched = @(%s)" % ", ".join(_ps_quote(x) for x in _LEGACY_TASKS),
+        "$watched = @(%s)" % ", ".join(ps_quote(x) for x in LEGACY_TASKS),
         "foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {",
         "  $n = [string]$t.TaskName",
         "  if (-not ($watched -contains $n)) { continue }",
@@ -135,7 +132,7 @@ def _register_header_lines(exe, arg, slots):
         "$triggers = @(",
     ]
     for x in slots:
-        lines.append(_ps_trigger_line(x))
+        lines.append(ps_trigger_line(x))
     return lines
 
 
@@ -150,19 +147,19 @@ def _register_task_lines(slots):
         "  try {",
         "    Set-ScheduledTask -TaskName '%s' -Action $action -Trigger $triggers "
         "-Settings $settings -Description %s -ErrorAction Stop | Out-Null"
-        % (TASK_SCHEDULE, _ps_quote("MonitorBrightness · %d 个时间段（到点切换亮度）" % len(slots))),
+        % (TASK_SCHEDULE, ps_quote("MonitorBrightness · %d 个时间段（到点切换亮度）" % len(slots))),
         "    Write-Output 'REBUILT=UPDATED'",
         "  } catch {",
         "    Unregister-ScheduledTask -TaskName '%s' -Confirm:$false" % TASK_SCHEDULE,
         "    Register-ScheduledTask -TaskName '%s' -Action $action -Trigger $triggers "
         "-Settings $settings -Description %s | Out-Null"
-        % (TASK_SCHEDULE, _ps_quote("MonitorBrightness · %d 个时间段（到点切换亮度）" % len(slots))),
+        % (TASK_SCHEDULE, ps_quote("MonitorBrightness · %d 个时间段（到点切换亮度）" % len(slots))),
         "    Write-Output ('REBUILT=FALLBACK ' + $_.Exception.Message)",
         "  }",
         "} else {",
         "  Register-ScheduledTask -TaskName '%s' -Action $action -Trigger $triggers "
         "-Settings $settings -Description %s | Out-Null"
-        % (TASK_SCHEDULE, _ps_quote("MonitorBrightness · %d 个时间段（到点切换亮度）" % len(slots))),
+        % (TASK_SCHEDULE, ps_quote("MonitorBrightness · %d 个时间段（到点切换亮度）" % len(slots))),
         "  Write-Output 'REBUILT=NEW'",
         "}",
     ]
@@ -227,18 +224,18 @@ def build_register_script(cfg):
     失败才回退到 Unregister + Register。旧实现每次都先删后建，会把 LastRunTime
     重置成"从未运行"，也让用户误以为定时没生效。
     """
-    exe, arg = _task_action(cfg)
+    exe, arg = task_action_for(cfg)
     slots = cfg.get("slots", [])
     lines = _register_header_lines(exe, arg, slots)
     lines += _register_task_lines(slots)
     lines += _register_catchup_lines(bool(cfg.get("catch_up_on_logon")))
     lines += _register_report_lines()
-    return _ps_script(lines)
+    return ps_script(lines)
 
 
 def register_tasks(cfg):
     """注册/更新定时任务。返回 (是否成功, 说明文本)。"""
-    code, out = _ps(build_register_script(cfg))
+    code, out = run_ps(build_register_script(cfg))
     if code == 0 and "REGISTER_OK" in out:
         return True, out
     return False, out or ("注册子进程退出码 %s" % code)
@@ -251,7 +248,7 @@ def register_tasks(cfg):
 #   现在每次启动读一次落盘的任务 XML，路径/参数/触发点/设置任一项和当前进程不一致
 #   就静默重建，并写一条事件日志（界面可见）。
 # ------------------------------------------------------------
-def _read_task_xml(name=TASK_SCHEDULE):
+def read_task_xml(name=TASK_SCHEDULE):
     """读任务计划落盘的 XML；读不到返回 ""（默认读主定时任务）。"""
     return _read_task_xml_raw(name)
 
@@ -259,34 +256,34 @@ def _read_task_xml(name=TASK_SCHEDULE):
 def task_match_reason(cfg, xml_text=None):
     """任务是否与当前进程/配置一致；一致返回空串，否则返回人话原因。"""
     if xml_text is None:
-        xml_text = _read_task_xml()
+        xml_text = read_task_xml()
     if not xml_text:
         return "任务未注册"
-    exe, arg = _task_action(cfg)
-    command, arguments = _task_definition(xml_text)
+    exe, arg = task_action_for(cfg)
+    command, arguments = task_definition(xml_text)
     if not command:
         return "任务定义里没有 action"
-    if not _same_path(command, exe):
+    if not same_path(command, exe):
         return "程序路径不一致（任务：%s，当前：%s）" % (command, exe)
     if arguments.strip() != arg.strip():
         return "启动参数不一致（任务：%s，当前：%s）" % (arguments, arg)
-    block = _settings_block(xml_text)
-    if _xml_flag(block, "Enabled") is False:
+    block = settings_block(xml_text)
+    if xml_flag(block, "Enabled") is False:
         return "任务已被禁用"
-    if _xml_flag(block, "StartWhenAvailable") is False:
+    if xml_flag(block, "StartWhenAvailable") is False:
         return "未开启「错过补跑」(StartWhenAvailable)"
-    bounds = sorted(set(_boundary_minutes_all(xml_text)))
+    bounds = sorted(set(boundary_minutes_all(xml_text)))
     wanted = sorted({parse_hhmm(s.get("time"), (0, 0)) for s in cfg.get("slots", [])})
     if bounds != wanted:
         have = ",".join("%02d:%02d" % (m // 60, m % 60) for m in bounds) or "无"
         want = ",".join("%02d:%02d" % (m // 60, m % 60) for m in wanted) or "无"
         return "触发时间不一致（任务：%s，配置：%s）" % (have, want)
     # v2.02.0：星期也要比对，否则用户改了「只在工作日」不会重建任务
-    have_fp = _xml_trigger_fingerprint(xml_text)
-    want_fp = _slot_trigger_fingerprint(cfg.get("slots", []))
+    have_fp = xml_trigger_fingerprint(xml_text)
+    want_fp = slot_trigger_fingerprint(cfg.get("slots", []))
     if have_fp != want_fp:
         return "触发星期不一致（任务：%s，配置：%s）" % (
-            _fp_text(have_fp), _fp_text(want_fp))
+            fp_text(have_fp), fp_text(want_fp))
     return ""
 
 def ensure_task_registration(cfg, force=False):
@@ -306,7 +303,7 @@ def ensure_task_registration(cfg, force=False):
         event = ("定时未启用：残余计划任务已清理" if ok
                  else "定时未启用，但残余任务清理失败：%s"
                       % ((out or "").strip().splitlines() or ["未知原因"])[-1])
-        _write_event_log(event)
+        write_event_log(event)
         return ok, event
     reason = task_match_reason(cfg)
     if not reason and not force:
@@ -314,25 +311,25 @@ def ensure_task_registration(cfg, force=False):
     ok, out = register_tasks(cfg)
     if ok:
         event = "计划任务已按当前程序重建（%s）" % (reason or "手动强制")
-        nxt = _task_info_next(out)
+        nxt = task_info_next(out)
         if nxt:
             # 启动自检不弹窗（每次开机都弹会糊脸），但事件日志要给足细节
-            event += "，%d 档，下次 %s" % (len(cfg.get("slots", [])), _short_dt(nxt))
-        _write_event_log(event)
+            event += "，%d 档，下次 %s" % (len(cfg.get("slots", [])), short_dt(nxt))
+        write_event_log(event)
         return True, event
     detail = (out or "").strip().splitlines()
     event = "计划任务重建失败：%s" % (detail[-1] if detail else "未知原因")
-    _write_event_log(event)
+    write_event_log(event)
     return False, event
 
 def build_unregister_script():
     """归属受限地清理档位族任务：只删本安装的，或旧路径已不存在的残留。"""
-    watched = (TASK_SCHEDULE, TASK_CATCHUP) + tuple(_LEGACY_TASKS)
-    return _ps_script(
+    watched = (TASK_SCHEDULE, TASK_CATCHUP) + tuple(LEGACY_TASKS)
+    return ps_script(
         ["$ErrorActionPreference = 'SilentlyContinue'"]
         + _ownership_lines()
         + [
-            "$watched = @(%s)" % ", ".join(_ps_quote(x) for x in watched),
+            "$watched = @(%s)" % ", ".join(ps_quote(x) for x in watched),
             "foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {",
             "  $n = [string]$t.TaskName",
             "  if (-not ($watched -contains $n)) { continue }",
@@ -343,7 +340,7 @@ def build_unregister_script():
         ])
 
 def unregister_tasks():
-    code, out = _ps(build_unregister_script())
+    code, out = run_ps(build_unregister_script())
     return code == 0 and "UNREGISTER_OK" in out, out
 
 def build_query_script():
@@ -352,7 +349,7 @@ def build_query_script():
     注意：这是**兜底路径**。正常走 query_task_status_local() 直接读盘上的任务 XML，
     只有读不出来（权限等）才会启动 PowerShell —— 实测冷启动要 ~2.7 秒。
     """
-    return _ps_script([
+    return ps_script([
         "$ErrorActionPreference = 'SilentlyContinue'",
         "foreach ($n in @('%s','%s')) {" % (TASK_SCHEDULE, TASK_CATCHUP),
         "  $t = Get-ScheduledTask -TaskName $n",
@@ -381,20 +378,20 @@ def query_task_status_local():
         try:
             with open(path, "rb") as f:
                 raw = f.read()
-        except Exception:
+        except OSError:
             return None
         txt = (raw.decode("utf-16", "replace") if raw[:2] in (b"\xff\xfe", b"\xfe\xff")
                else raw.decode("utf-8", "replace"))
-        block = _settings_block(txt)
-        state = "Disabled" if _xml_flag(block, "Enabled") is False else "Ready"
-        swa = _xml_flag(block, "StartWhenAvailable")
+        block = settings_block(txt)
+        state = "Disabled" if xml_flag(block, "Enabled") is False else "Ready"
+        swa = xml_flag(block, "StartWhenAvailable")
         if name == TASK_CATCHUP:
             out.append("%s=%s||SWA=%s" % (name, state, swa))
         else:
-            bounds = _boundary_minutes_all(txt)
-            nxt = _next_run_text(
-                bounds, days_by_min=_days_by_min_from_fp(
-                    _xml_trigger_fingerprint(txt)))
+            bounds = boundary_minutes_all(txt)
+            nxt = next_run_text(
+                bounds, days_by_min=days_by_min_from_fp(
+                    xml_trigger_fingerprint(txt)))
             out.append("%s=%s|%s|SWA=%s|TRIG=%s"
                        % (name, state, nxt, swa,
                           ",".join(str(m) for m in sorted(bounds))))
@@ -411,7 +408,7 @@ def query_task_status():
     local = query_task_status_local()
     if local is not None:
         return local
-    code, out = _ps(build_query_script())
+    code, out = run_ps(build_query_script())
     return out if code == 0 else ""
 
 
@@ -421,7 +418,7 @@ def build_runtime_query_script():
     XML 里只有定义，没有 LastRunTime/LastTaskResult，所以要单独一次 PowerShell。
     界面在后台线程调用，2~3 秒，不影响窗口显示。
     """
-    return _ps_script([
+    return ps_script([
         "$ErrorActionPreference = 'SilentlyContinue'",
         "$i = Get-ScheduledTaskInfo -TaskName '%s'" % TASK_SCHEDULE,
         "$t = Get-ScheduledTask -TaskName '%s'" % TASK_SCHEDULE,
@@ -436,7 +433,7 @@ def build_runtime_query_script():
 
 def query_task_runtime():
     """返回一行 `RUNTIME=上次运行|上次结果|下次运行|状态`；失败返回 ""。"""
-    code, out = _ps(build_runtime_query_script())
+    code, out = run_ps(build_runtime_query_script())
     return out if code == 0 else ""
 
 
@@ -446,12 +443,12 @@ def _rebuild_changes(before_xml, cfg):
     """重建前后任务定义差异：[] / ["任务路径"] / ["触发点"] / 两者。"""
     if not before_xml:
         return ["任务路径", "触发点"]         # 原本没有任务，路径+触发点都是新写的
-    command, arguments = _task_definition(before_xml)
-    exe, arg = _task_action(cfg)
+    command, arguments = task_definition(before_xml)
+    exe, arg = task_action_for(cfg)
     changed = []
-    if not _same_path(command, exe) or arguments.strip() != arg.strip():
+    if not same_path(command, exe) or arguments.strip() != arg.strip():
         changed.append("任务路径")
-    old_bounds = sorted(set(_boundary_minutes_all(before_xml)))
+    old_bounds = sorted(set(boundary_minutes_all(before_xml)))
     new_bounds = sorted({parse_hhmm(s.get("time"), (0, 0))
                          for s in cfg.get("slots", [])})
     if old_bounds != new_bounds:
@@ -468,14 +465,14 @@ def _rebuild_report(cfg, out, before_xml):
     if times:
         # 用空格分隔，Tk Label 只在空格处换行；顿号连写会整行被裁掉
         lines.append("   " + "  ".join(times))
-    nxt = _task_info_next(out)
+    nxt = task_info_next(out)
     if not nxt:
         minutes = sorted({parse_hhmm(t, (0, 0)) for t in times})
         if minutes:
-            nxt = _next_run_text(
-                minutes, days_by_min=_days_by_min_from_fp(
-                    _slot_trigger_fingerprint(slots)))
-    lines.append("• 下次运行：%s" % (_short_dt(nxt) if nxt
+            nxt = next_run_text(
+                minutes, days_by_min=days_by_min_from_fp(
+                    slot_trigger_fingerprint(slots)))
+    lines.append("• 下次运行：%s" % (short_dt(nxt) if nxt
                                     else "未取到（点「检测」刷新）"))
     changed = _rebuild_changes(before_xml, cfg)
     if changed:

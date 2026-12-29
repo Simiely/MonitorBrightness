@@ -7,14 +7,13 @@ import ctypes
 from ctypes import wintypes
 
 from core.logging import dlog
-from hw.ccd import _ccd_apply
 from hw.ccd_structs import (
-    _CCD_MODE_IDX_INVALID, _CCD_PATH_ACTIVE, _CCD_PIXELFORMAT_NONGDI,
-    _CCD_TYPE_SOURCE, _CcdModeInfo, _CcdTargetPreferredMode,
-    _DC_GET_TARGET_PREFERRED_MODE,
+    CCD_MODE_IDX_INVALID, CCD_PATH_ACTIVE, CCD_PIXELFORMAT_NONGDI,
+    CCD_TYPE_SOURCE, CcdModeInfo, CcdTargetPreferredMode,
+    DC_GET_TARGET_PREFERRED_MODE,
 )
 
-def _fold_raw_rows(raw_rows):
+def fold_raw_rows(raw_rows):
     """把逐 path 的原始行按锚点折叠（同一块屏的多个 source 算一块）。"""
     rows = []
     for r in raw_rows:
@@ -28,10 +27,10 @@ def _fold_raw_rows(raw_rows):
                 hit["active"] = True
     return rows
 
-def _ccd_preferred_size(u32, adapter_low, adapter_high, target_id):
+def ccd_preferred_size(u32, adapter_low, adapter_high, target_id):
     """问 Windows：这块屏的首选分辨率。查不到返回 None。"""
-    info = _CcdTargetPreferredMode()
-    info.header.type = _DC_GET_TARGET_PREFERRED_MODE
+    info = CcdTargetPreferredMode()
+    info.header.type = DC_GET_TARGET_PREFERRED_MODE
     info.header.size = ctypes.sizeof(info)
     info.header.adapterId.LowPart = int(adapter_low) & 0xFFFFFFFF
     info.header.adapterId.HighPart = int(adapter_high)
@@ -41,7 +40,7 @@ def _ccd_preferred_size(u32, adapter_low, adapter_high, target_id):
     w, h = int(info.width), int(info.height)
     return (w, h) if w and h else None
 
-def _ccd_live_size(rows, paths, modes):
+def ccd_live_size(rows, paths, modes):
     """兜底尺寸：抄一块**正在用**的屏的 source mode。
 
     同机同型号很常见；比硬编码 1920x1080 更可能被 Windows 接受。
@@ -51,7 +50,7 @@ def _ccd_live_size(rows, paths, modes):
         if not (r.get("active") and r.get("connected")):
             continue
         idx = int(paths[int(r["pathIndex"])].sourceInfo.modeInfoIdx)
-        if idx == _CCD_MODE_IDX_INVALID:
+        if idx == CCD_MODE_IDX_INVALID:
             continue
         src = (idx >> 16) & 0xFFFF
         if src >= len(modes):
@@ -61,18 +60,18 @@ def _ccd_live_size(rows, paths, modes):
             return int(sm.width), int(sm.height)
     return 1920, 1080
 
-def _ccd_layout_rects(rows, paths, modes):
+def ccd_layout_rects(rows, paths, modes):
     """当前桌面上每块活动屏的 (x, y, w, h)。"""
-    return list(_ccd_layout_by_anchor(rows, paths, modes).values())
+    return list(ccd_layout_by_anchor(rows, paths, modes).values())
 
-def _ccd_layout_by_anchor(rows, paths, modes):
+def ccd_layout_by_anchor(rows, paths, modes):
     """{锚点: (x, y, w, h)} —— 当前桌面上每块活动屏的位置。"""
     out = {}
     for r in rows or []:
         if not (r.get("active") and r.get("connected")):
             continue
         idx = int(paths[int(r["pathIndex"])].sourceInfo.modeInfoIdx)
-        if idx == _CCD_MODE_IDX_INVALID:
+        if idx == CCD_MODE_IDX_INVALID:
             continue
         src = (idx >> 16) & 0xFFFF
         if src >= len(modes):
@@ -83,12 +82,12 @@ def _ccd_layout_by_anchor(rows, paths, modes):
                                 int(sm.width), int(sm.height))
     return out
 
-def _ccd_free_origin(rows, paths, modes):
+def ccd_free_origin(rows, paths, modes):
     """当前桌面最右边的 x —— 接回时"没记住原位置"的兜底落点。"""
-    rects = _ccd_layout_rects(rows, paths, modes)
+    rects = ccd_layout_rects(rows, paths, modes)
     return max([r[0] + r[2] for r in rects] or [0])
 
-def _ccd_place(want_xy, w, h, rects):
+def ccd_place(want_xy, w, h, rects):
     """给一块要接回的屏决定桌面位置：优先摆回**原位置**，重叠才退回最右边。
 
     **重叠必须避免**：实测把新屏放在 (0,0) 与主屏重叠，`SetDisplayConfig`
@@ -105,7 +104,7 @@ def _ccd_place(want_xy, w, h, rects):
             return x, y
     return max([rx + rw for rx, _ry, rw, _rh in rects] or [0]), 0
 
-def _ccd_append_source_mode(modes, mc, adapter_low, adapter_high, source_id,
+def ccd_append_source_mode(modes, mc, adapter_low, adapter_high, source_id,
                             width, height, x, y):
     """在 modes 数组末尾**追加**一条 SOURCE mode 项，返回 (新数组, 新下标)。
 
@@ -123,22 +122,22 @@ def _ccd_append_source_mode(modes, mc, adapter_low, adapter_high, source_id,
     pixelFormat 必须是 `DISPLAYCONFIG_PIXELFORMAT_NONGDI(4)` —— Windows 自己给
     source mode 填的就是 4，填 32BPP(3) 会被拒。证据：scripts/topology_mode_synthesis.py
     """
-    out = (_CcdModeInfo * (mc + 1))()
+    out = (CcdModeInfo * (mc + 1))()
     ctypes.memmove(ctypes.byref(out), ctypes.byref(modes),
-                   ctypes.sizeof(_CcdModeInfo) * mc)
+                   ctypes.sizeof(CcdModeInfo) * mc)
     i = mc
-    out[i].infoType = _CCD_TYPE_SOURCE
+    out[i].infoType = CCD_TYPE_SOURCE
     out[i].id = int(source_id)
     out[i].adapterId.LowPart = int(adapter_low) & 0xFFFFFFFF
     out[i].adapterId.HighPart = int(adapter_high)
     out[i].sourceMode.width = int(width)
     out[i].sourceMode.height = int(height)
-    out[i].sourceMode.pixelFormat = _CCD_PIXELFORMAT_NONGDI
+    out[i].sourceMode.pixelFormat = CCD_PIXELFORMAT_NONGDI
     out[i].sourceMode.position.x = int(x)
     out[i].sourceMode.position.y = int(y)
     return out, i
 
-def _ccd_capture_positions(anchors, paths, modes, mc, rows):
+def ccd_capture_positions(anchors, paths, modes, mc, rows):
     """记下这些屏**此刻**的桌面位置与尺寸，供下次接回摆回原位。
 
     只在"断开之前"调用 —— 断开之后 Windows 会把该屏的 mode 项摘掉，
@@ -154,7 +153,7 @@ def _ccd_capture_positions(anchors, paths, modes, mc, rows):
         if r.get("anchor") not in want or not r.get("active") or r.get("vdd"):
             continue
         idx = int(paths[int(r["pathIndex"])].sourceInfo.modeInfoIdx)
-        if idx == _CCD_MODE_IDX_INVALID:
+        if idx == CCD_MODE_IDX_INVALID:
             continue
         src = (idx >> 16) & 0xFFFF
         if src >= int(mc or 0) or src >= len(modes):
@@ -166,7 +165,7 @@ def _ccd_capture_positions(anchors, paths, modes, mc, rows):
                             int(sm.width), int(sm.height)]
     return out
 
-def _ccd_fill_missing_source_modes(u32, paths, modes, mc, rows, plan, want=None):
+def ccd_fill_missing_source_modes(u32, paths, modes, mc, rows, plan, want=None):
     """给 plan 里 source mode 已缺失的项**现造**一条补进 modes 数组。
 
     真实断开后这是常态而非异常（Windows 会把断开屏的 SOURCE mode 从 modes
@@ -180,7 +179,7 @@ def _ccd_fill_missing_source_modes(u32, paths, modes, mc, rows, plan, want=None)
     if not need:
         return modes, mc
     want = want or {}
-    rects = _ccd_layout_rects(rows, paths, modes)
+    rects = ccd_layout_rects(rows, paths, modes)
     dlog("topo.on.synth.enter", need=[it["anchor"] for it in need],
          want=want, layout=rects)
     for it in need:
@@ -188,12 +187,12 @@ def _ccd_fill_missing_source_modes(u32, paths, modes, mc, rows, plan, want=None)
         if saved and len(saved) == 4:
             w, h = int(saved[2]), int(saved[3])
         else:
-            w, h = (_ccd_preferred_size(u32, it["tgtAdapterLow"],
+            w, h = (ccd_preferred_size(u32, it["tgtAdapterLow"],
                                         it["tgtAdapterHigh"], it["tgtId"])
-                    or _ccd_live_size(rows, paths, modes))
-        x, y = _ccd_place(saved[:2] if saved else None, w, h, rects)
+                    or ccd_live_size(rows, paths, modes))
+        x, y = ccd_place(saved[:2] if saved else None, w, h, rects)
         rects.append((x, y, w, h))
-        modes, idx = _ccd_append_source_mode(
+        modes, idx = ccd_append_source_mode(
             modes, mc, it["luidLow"], it["luidHigh"], it["srcId"], w, h, x, y)
         mc += 1
         it["sourceModeIdx"] = idx
@@ -204,7 +203,7 @@ def _ccd_fill_missing_source_modes(u32, paths, modes, mc, rows, plan, want=None)
              modeIdx=idx, saved=bool(saved))
     return modes, mc
 
-def _ccd_apply_plan_on(paths, plan):
+def ccd_apply_plan_on(paths, plan):
     """把接回计划就地写进 paths 数组。返回真正改动的锚点列表。
 
     ⚠️ **sourceInfo.modeInfoIdx 绝不能置 INVALID**（v2.01.1 真机定论）：
@@ -223,11 +222,11 @@ def _ccd_apply_plan_on(paths, plan):
         t = item.get("targetModeIdx")
         d = item.get("desktopModeIdx")
         p = paths[item["pathIndex"]]
-        p.flags |= _CCD_PATH_ACTIVE
+        p.flags |= CCD_PATH_ACTIVE
         p.sourceInfo.modeInfoIdx = ((int(s) << 16) | 0xFFFF) & 0xFFFFFFFF
         if None in (t, d):
             # 这块屏的 target/desktop mode 已不在 modes 数组里 → 交 Windows 定
-            p.targetInfo.modeInfoIdx = _CCD_MODE_IDX_INVALID
+            p.targetInfo.modeInfoIdx = CCD_MODE_IDX_INVALID
         else:
             p.targetInfo.modeInfoIdx = ((int(t) << 16) | int(d)) & 0xFFFFFFFF
         p.sourceInfo.statusFlags = 0

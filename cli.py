@@ -6,21 +6,21 @@
 import sys
 
 from core.config import APP_VERSION, load_config
-from core.logging import _diag_file, _write_event_log, diag_enabled, dlog
+from core.logging import diag_file, write_event_log, diag_enabled, dlog
 from core.paths import APP_DIR, CONFIG_FILE, LOG_DIR
 from core.updater import RELEASES_URL, fetch_manifest, is_newer
-from core.util import _err, _out
-from domain.slots import _minutes, _slot_minutes, active_slot
+from core.util import write_err, write_out
+from domain.slots import minutes_of_day, slot_minutes, active_slot
 import hw.display_mode as display_mode
 from hw.ccd import ccd_probe_topology, screen_verdict, topology_state_for
 from hw.ddc import (
     NO_MONITOR_MSG, VCP_BRIGHTNESS, VCP_INPUT_SOURCE, VCP_POWER_MODE,
-    _capabilities, _caps_inputs, _caps_model, _caps_power, _read_vcp,
+    capabilities, caps_inputs, caps_model, caps_power, read_vcp,
     enumerate_targets, monitor_label, probe_states, release_targets,
     set_brightness_many,
 )
 from schedule import (
-    _task_action, apply_schedule, ensure_task_registration, query_task_runtime,
+    task_action_for, apply_schedule, ensure_task_registration, query_task_runtime,
     query_task_status, task_match_reason,
 )
 from service import resolve_monitors, screen_off_cfg, screen_on_cfg
@@ -43,7 +43,7 @@ def parse_level_arg(text):
     """
     try:
         v = int(str(text).strip())
-    except Exception:
+    except (TypeError, ValueError):
         return None
     return v if 0 <= v <= 100 else None
 
@@ -62,7 +62,7 @@ def parse_index_arg(spec):
     for p in parts:
         try:
             i = int(p)
-        except Exception:
+        except (TypeError, ValueError):
             return None
         if i < 0:
             return None
@@ -73,19 +73,19 @@ def parse_index_arg(spec):
 def cli_set(spec, value):
     level = parse_level_arg(value)
     if level is None:
-        _err("亮度必须是 0-100 的整数，收到：%r" % (value,))
+        write_err("亮度必须是 0-100 的整数，收到：%r" % (value,))
         sys.exit(2)
     indices = parse_index_arg(spec)
     if indices is None:
-        _err("显示器序号不合法，应为 all 或 0,1 这样的写法，收到：%r" % (spec,))
+        write_err("显示器序号不合法，应为 all 或 0,1 这样的写法，收到：%r" % (spec,))
         sys.exit(2)
     try:
         ok, errs = set_brightness_many(indices, level)
         for i, e in errs:
-            _err("显示器 %s: %s" % (i, e))
+            write_err("显示器 %s: %s" % (i, e))
         sys.exit(0 if ok else 1)
     except Exception as e:
-        _err(e)
+        write_err(e)
         sys.exit(1)
 
 def parse_hz_arg(text):
@@ -96,7 +96,7 @@ def parse_hz_arg(text):
     """
     try:
         v = int(str(text).strip())
-    except Exception:
+    except (TypeError, ValueError):
         return None
     return v if 1 <= v <= 1000 else None
 
@@ -104,32 +104,32 @@ def cli_set_refresh(spec, value):
     """只改刷新率：不写分辨率，必须命中枚举出的档位。"""
     hz = parse_hz_arg(value)
     if hz is None:
-        _err("刷新率必须是 1-1000 的整数，收到：%r（可选档位见 --diag）" % (value,))
+        write_err("刷新率必须是 1-1000 的整数，收到：%r（可选档位见 --diag）" % (value,))
         sys.exit(2)
     indices = parse_index_arg(spec)
     if indices is None:
-        _err("显示器序号不合法，应为 all 或 0,1 这样的写法，收到：%r" % (spec,))
+        write_err("显示器序号不合法，应为 all 或 0,1 这样的写法，收到：%r" % (spec,))
         sys.exit(2)
     targets = enumerate_targets()
     if not targets:
-        _err(NO_MONITOR_MSG)
+        write_err(NO_MONITOR_MSG)
         sys.exit(1)
     try:
         picked = [t for t in targets if not indices or t["index"] in indices]
         if not picked:
-            _err("没有匹配的显示器序号：%r" % (spec,))
+            write_err("没有匹配的显示器序号：%r" % (spec,))
             sys.exit(2)
         fails = 0
         for t in picked:
             ok, msg, actual = display_mode.set_refresh(t["dev"], hz)
             if not ok:
                 fails += 1
-                _err("显示器 %d: %s" % (t["index"], msg))
+                write_err("显示器 %d: %s" % (t["index"], msg))
                 continue
-            _out("显示器 %d：已切换到 %d Hz（系统实际 %d Hz）"
+            write_out("显示器 %d：已切换到 %d Hz（系统实际 %d Hz）"
                  % (t["index"], hz, actual or hz))
             if msg:
-                _out("  %s" % msg)
+                write_out("  %s" % msg)
         sys.exit(0 if not fails else 1)
     finally:
         release_targets(targets)
@@ -140,20 +140,20 @@ def cli_apply_schedule():
     try:
         cfg = load_config()
         if not cfg.get("enabled"):
-            _out("定时已关闭（enabled=false），本次不执行档位")
+            write_out("定时已关闭（enabled=false），本次不执行档位")
             sys.exit(0)
     except Exception:
         pass                      # 读不到配置时照旧执行，避免升级为阻断
     try:
         level, screen, ok, errs = apply_schedule()
         for i, e in errs:
-            _err("显示器 %s: %s" % (i, e))
+            write_err("显示器 %s: %s" % (i, e))
         if screen:
-            _out("屏幕动作: %s" % screen)
+            write_out("屏幕动作: %s" % screen)
         # 拓扑 noop（本来就已经是目标状态）不算失败；有错误才非零退出。
         sys.exit(0 if ok or not errs else 1)
     except Exception as e:
-        _err(e)
+        write_err(e)
         sys.exit(1)
 
 def cli_ensure_snapshot_schedule():
@@ -164,20 +164,20 @@ def cli_ensure_snapshot_schedule():
     """
     try:
         ok, out = apply_snapshot_tasks(load_config())
-        _out(out)
+        write_out(out)
         # 每日对账也会删任务（本安装建的、配置里已经没有的）：删了什么必须留痕，
         # 否则第二天"任务少了几条"又变成无从追查的事。
         pruned = parse_pruned(out)
         if pruned:
-            _write_event_log("计划任务已回收 %d 条（自动对账）：%s"
+            write_event_log("计划任务已回收 %d 条（自动对账）：%s"
                              % (len(pruned), "、".join(pruned)))
         if not ok:
             # 每日对账任务也走这条路：失败必须留痕，否则第二天什么都没发生也没人知道
-            _write_event_log("计划任务对齐失败：%s" % str(out or "").strip()[-120:])
+            write_event_log("计划任务对齐失败：%s" % str(out or "").strip()[-120:])
         sys.exit(0 if ok else 1)
     except Exception as e:
-        _err(e)
-        _write_event_log("计划任务对齐异常：%s: %s" % (type(e).__name__, e))
+        write_err(e)
+        write_event_log("计划任务对齐异常：%s: %s" % (type(e).__name__, e))
         sys.exit(1)
 
 
@@ -190,29 +190,29 @@ def cli_apply_snapshot_schedule(task_id=None):
     try:
         cfg = load_config()
         if not cfg.get("enabled"):
-            _out("快照任务已关闭（enabled=false），本次不执行")
+            write_out("快照任务已关闭（enabled=false），本次不执行")
             sys.exit(0)
         ok, errs = apply_due_snapshot(cfg, task_id)
         if ok is None:
             # v2.07.0：以前这里是 exit 0 —— 残留任务会"成功"地什么都不做，
             # 任务计划程序记 0x0，事后完全看不出来。改用 3 把"没执行"暴露出去。
-            _write_event_log("计划未执行：%s" % errs)
+            write_event_log("计划未执行：%s" % errs)
             dlog("snapshot.skip", task=task_id, reason=errs)
-            _out(errs)
+            write_out(errs)
             sys.exit(3)
         for i, e in errs:
-            _err("显示器 %s: %s" % (i, e))
+            write_err("显示器 %s: %s" % (i, e))
         if errs:
             brief = "；".join("%s:%s" % (i, str(e)[:40]) for i, e in errs[:3])
-            _write_event_log("计划执行失败（%s）：%d 处错误 %s"
+            write_event_log("计划执行失败（%s）：%d 处错误 %s"
                              % (task_id or "按时间", len(errs), brief))
             dlog("snapshot.fail", task=task_id, errs=len(errs))
         else:
             dlog("snapshot.ok", task=task_id)
         sys.exit(0 if not errs else 1)
     except Exception as e:
-        _err(e)
-        _write_event_log("计划执行异常：%s: %s" % (type(e).__name__, e))
+        write_err(e)
+        write_event_log("计划执行异常：%s: %s" % (type(e).__name__, e))
         sys.exit(1)
 
 
@@ -220,7 +220,7 @@ def cli_list():
     """列出显示器（含设备名 / 分辨率 / 主副屏 / 当前输入源）。"""
     targets = enumerate_targets()
     if not targets:
-        _err(NO_MONITOR_MSG)
+        write_err(NO_MONITOR_MSG)
         sys.exit(1)
     try:
         for t in targets:
@@ -228,10 +228,10 @@ def cli_list():
             cur = display_mode.current_mode(t["dev"])
             if cur and cur[2]:
                 line += " @%dHz" % cur[2]
-            src = _read_vcp(t["handle"], VCP_INPUT_SOURCE)
+            src = read_vcp(t["handle"], VCP_INPUT_SOURCE)
             if src:
                 line += " · %s" % INPUT_LABEL.get(src[0], "输入源 %d" % src[0])
-            _out(line)
+            write_out(line)
     finally:
         release_targets(targets)
     sys.exit(0)
@@ -242,19 +242,19 @@ def cli_probe():
     try:
         states = probe_states()
     except Exception as e:
-        _err(e)
+        write_err(e)
         sys.exit(1)
     v = screen_verdict(cfg)
-    _out(v["text"])
+    write_out(v["text"])
     for s in states:
-        _out("  显示器 %d（%s）：回读 %s — %s"
+        write_out("  显示器 %d（%s）：回读 %s — %s"
              % (s["index"], s["dev"],
                 {"on": "亮", "off": "灭"}.get(s["state"], "未知"), s["why"]))
     if states:
-        _out("  说明：0xD6 只会假阴性（待机时仍报 1），所以「报灭」可信、"
+        write_out("  说明：0xD6 只会假阴性（待机时仍报 1），所以「报灭」可信、"
              "「报亮」不能证明面板亮着；程序不再记账，读不到就说不知道")
     if v.get("detail"):
-        _out("  " + v["detail"])
+        write_out("  " + v["detail"])
     sys.exit(0)
 
 def _diag_header_lines():
@@ -271,7 +271,7 @@ def _diag_header_lines():
     lines.append("锚点优先解析结果：%s" % (resolve_monitors(cfg) or "[]（= 全部）"))
     lines.append("日志目录：%s（%s）" % (LOG_DIR, "程序同目录" if LOG_DIR == APP_DIR else "回退到 APPDATA"))
     lines.append("诊断日志：%s（%s，用 --diag-log 看内容）"
-         % (_diag_file(), "开启" if diag_enabled() else "已关闭"))
+         % (diag_file(), "开启" if diag_enabled() else "已关闭"))
 
     return cfg, lines
 
@@ -281,10 +281,10 @@ def _diag_target_lines(targets):
     lines.append("")
     lines.append("一、枚举结果（共 %d 个输出，即界面上的行数）" % len(targets))
     for t in targets:
-        pow_ = _read_vcp(t["handle"], VCP_POWER_MODE)
-        src = _read_vcp(t["handle"], VCP_INPUT_SOURCE)
-        lum = _read_vcp(t["handle"], VCP_BRIGHTNESS)
-        caps = _capabilities(t["handle"])
+        pow_ = read_vcp(t["handle"], VCP_POWER_MODE)
+        src = read_vcp(t["handle"], VCP_INPUT_SOURCE)
+        lum = read_vcp(t["handle"], VCP_BRIGHTNESS)
+        caps = capabilities(t["handle"])
         lines.append("  [%d] %s  %d×%d  %s  desc=%r"
              % (t["index"], t["dev"], t["w"], t["h"],
                 "主屏" if t["primary"] else "副屏", t["desc"]))
@@ -292,8 +292,8 @@ def _diag_target_lines(targets):
              % (pow_[0] if pow_ else "不可读", src[0] if src else "不可读",
                 lum[0] if lum else "不可读"))
         lines.append("      型号=%r · 支持输入源=%s · 支持电源值 0xD6=%s"
-             % (_caps_model(caps), _caps_inputs(caps) or "读不到",
-                _caps_power(caps) or "读不到"))
+             % (caps_model(caps), caps_inputs(caps) or "读不到",
+                caps_power(caps) or "读不到"))
         cur = display_mode.current_mode(t["dev"])
         rates = display_mode.list_refresh_rates(t["dev"])
         cur_text = "读不到"
@@ -348,7 +348,7 @@ def _diag_schedule_lines(cfg):
         lines.append("  " + line)
     reason = task_match_reason(cfg)
     lines.append("  任务定义与当前进程：%s" % (reason or "一致"))
-    lines.append("  当前进程应写：%s | %s" % _task_action(cfg))
+    lines.append("  当前进程应写：%s | %s" % task_action_for(cfg))
     return lines
 
 
@@ -374,33 +374,33 @@ def cli_diag():
     """
     lines, code = _diag_collect()
     for line in lines:
-        _out(line)
+        write_out(line)
     sys.exit(code)
 
 
 def cli_ensure_schedule():
     """按当前配置/当前 exe 重建计划任务（供发版部署后无界面自愈；也可排障用）。"""
     cfg = load_config()
-    _out("配置：enabled=%s · slots=%s"
+    write_out("配置：enabled=%s · slots=%s"
          % (cfg.get("enabled"), [s.get("time") for s in cfg.get("slots", [])]))
     ok, msg = ensure_task_registration(cfg, force=("--force" in sys.argv))
-    _out(msg or "任务定义与当前程序一致，无需重建")
+    write_out(msg or "任务定义与当前程序一致，无需重建")
     if cfg.get("enabled"):
         for line in (query_task_runtime() or "").splitlines():
-            _out("  " + line)
+            write_out("  " + line)
     sys.exit(0 if ok else 1)
 
 def cli_selftest():
     """打印 N 档调度自检表（不触碰显示器）。"""
     cfg = load_config()
-    slots = _slot_minutes(cfg)
-    _out("配置：%s" % " / ".join("%s->%s%%" % (x["time"], x["level"])
+    slots = slot_minutes(cfg)
+    write_out("配置：%s" % " / ".join("%s->%s%%" % (x["time"], x["level"])
                                  for x in cfg.get("slots", [])))
-    _out("当前档：%s%%" % active_slot(slots, _minutes())[1])
+    write_out("当前档：%s%%" % active_slot(slots, minutes_of_day())[1])
     for hh, mm in [(0, 0), (8, 28), (8, 30), (8, 32), (12, 0),
                    (20, 58), (21, 0), (21, 2), (23, 59)]:
         t = hh * 60 + mm
-        _out("  %02d:%02d -> %s%%" % (hh, mm, active_slot(slots, t)[1]))
+        write_out("  %02d:%02d -> %s%%" % (hh, mm, active_slot(slots, t)[1]))
     sys.exit(0)
 
 def cli_check_update():
@@ -411,16 +411,16 @@ def cli_check_update():
     try:
         info = fetch_manifest()
     except Exception as e:
-        _out("检查更新失败：%s" % e)
-        _out("可手动下载：%s" % RELEASES_URL)
+        write_out("检查更新失败：%s" % e)
+        write_out("可手动下载：%s" % RELEASES_URL)
         sys.exit(1)
-    _out("当前版本：v%s" % APP_VERSION)
-    _out("最新版本：v%s" % info["version"])
+    write_out("当前版本：v%s" % APP_VERSION)
+    write_out("最新版本：v%s" % info["version"])
     if is_newer(info["version"], APP_VERSION):
         notes = " ".join(str(info.get("notes") or "").split())
-        _out("有可用更新：%s" % (notes[:200] or "（无更新说明）"))
+        write_out("有可用更新：%s" % (notes[:200] or "（无更新说明）"))
         sys.exit(3)
-    _out("已是最新版本")
+    write_out("已是最新版本")
     sys.exit(0)
 
 
@@ -439,11 +439,11 @@ def cli_screen(action):
     targets = resolve_monitors(cfg)
     if action == "off":
         ok, errs = screen_off_cfg(cfg, targets)
-        _out("已熄灭显示器" if ok or not errs else "熄灭失败")
+        write_out("已熄灭显示器" if ok or not errs else "熄灭失败")
     else:
         ok, errs = screen_on_cfg(cfg, targets)
-        _out("已点亮显示器" if ok or not errs else "点亮失败")
+        write_out("已点亮显示器" if ok or not errs else "点亮失败")
     for i, e in errs:
-        _out("显示器 %d：%s" % (i, e))
+        write_out("显示器 %d：%s" % (i, e))
     if errs and not ok:
         sys.exit(1)

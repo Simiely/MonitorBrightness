@@ -35,46 +35,46 @@ _ERR = {0: "OK", 87: "ERROR_INVALID_PARAMETER", 31: "ERROR_GEN_FAILURE",
         5: "ERROR_ACCESS_DENIED", 1168: "ERROR_NOT_FOUND"}
 
 
-class _Ccd2D(ctypes.Structure):
+class Ccd2D(ctypes.Structure):
     _fields_ = [("cx", wintypes.UINT), ("cy", wintypes.UINT)]
 
 
 class _CcdVideoSignal(ctypes.Structure):
     _fields_ = [("pixelRate", ctypes.c_uint64),
-                ("hSyncFreq", mb._CcdRational), ("vSyncFreq", mb._CcdRational),
-                ("activeSize", _Ccd2D), ("totalSize", _Ccd2D),
+                ("hSyncFreq", mb.CcdRational), ("vSyncFreq", mb.CcdRational),
+                ("activeSize", Ccd2D), ("totalSize", Ccd2D),
                 ("videoStandard", wintypes.UINT),
                 ("scanLineOrdering", wintypes.UINT)]
 
 
 class _CcdTargetPreferred(ctypes.Structure):
-    _fields_ = [("header", mb._CcdInfoHeader),
+    _fields_ = [("header", mb.CcdInfoHeader),
                 ("width", wintypes.UINT), ("height", wintypes.UINT),
                 ("targetMode", _CcdVideoSignal)]
 
 
 def vflags(f):
-    return (f | _SDC_VALIDATE) & ~(mb._SDC_APPLY | mb._SDC_SAVE_TO_DATABASE)
+    return (f | _SDC_VALIDATE) & ~(mb.SDC_APPLY | mb.SDC_SAVE_TO_DATABASE)
 
 
 def check(u32, paths, modes, pc, mc, label):
     rc = u32.SetDisplayConfig(pc, ctypes.byref(paths), mc, ctypes.byref(modes),
-                              vflags(mb._CCD_APPLY_FLAGS))
+                              vflags(mb.CCD_APPLY_FLAGS))
     print("  %-52s rc=%-4d %s" % (label, rc, _ERR.get(rc, "")))
     return rc
 
 
 def clone_paths(paths, n):
-    out = (mb._CcdPathInfo * n)()
+    out = (mb.CcdPathInfo * n)()
     ctypes.memmove(ctypes.byref(out), ctypes.byref(paths), ctypes.sizeof(out))
     return out
 
 
 def grow_modes(modes, mc, extra):
     """在 modes 数组末尾追加一条，返回 (新数组, 新下标)。"""
-    out = (mb._CcdModeInfo * (mc + 1))()
+    out = (mb.CcdModeInfo * (mc + 1))()
     ctypes.memmove(ctypes.byref(out), ctypes.byref(modes),
-                   ctypes.sizeof(mb._CcdModeInfo) * mc)
+                   ctypes.sizeof(mb.CcdModeInfo) * mc)
     i = mc
     out[i].infoType = extra["infoType"]
     out[i].id = extra["id"]
@@ -104,7 +104,7 @@ def preferred_mode(u32, adapter_id, target_id):
 
 
 def main():
-    u32 = mb._ccd_api()
+    u32 = mb.ccd_api()
     if u32 is None:
         print("非 Windows")
         return 2
@@ -112,13 +112,13 @@ def main():
                                      wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
     u32.SetDisplayConfig.restype = wintypes.LONG
 
-    raw = mb._ccd_query_raw(u32)
+    raw = mb.ccd_query_raw(u32)
     if raw is None:
         print("CCD 查询失败")
         return 2
     paths, modes, pc, mc, rows = raw
     print("pc=%d mc=%d  sizeof(ModeInfo)=%d  sizeof(PreferredMode)=%d"
-          % (pc, mc, ctypes.sizeof(mb._CcdModeInfo), ctypes.sizeof(_CcdTargetPreferred)))
+          % (pc, mc, ctypes.sizeof(mb.CcdModeInfo), ctypes.sizeof(_CcdTargetPreferred)))
 
     print("\nmodes 数组全量")
     print("  %-4s %-8s %-6s %-24s %s" % ("idx", "infoType", "id", "adapterId", "内容"))
@@ -179,10 +179,10 @@ def main():
     def build(src_idx=None, tgt=None, desk=None, src_invalid=False):
         arr = clone_paths(paths, pc)
         p = arr[victim["pathIndex"]]
-        p.flags |= mb._CCD_PATH_ACTIVE
-        p.sourceInfo.modeInfoIdx = (mb._CCD_MODE_IDX_INVALID if src_invalid
+        p.flags |= mb.CCD_PATH_ACTIVE
+        p.sourceInfo.modeInfoIdx = (mb.CCD_MODE_IDX_INVALID if src_invalid
                                    else ((int(src_idx) << 16) | 0xFFFF))
-        p.targetInfo.modeInfoIdx = (mb._CCD_MODE_IDX_INVALID
+        p.targetInfo.modeInfoIdx = (mb.CCD_MODE_IDX_INVALID
                                    if tgt is None or desk is None
                                    else ((int(tgt) << 16) | int(desk)))
         p.sourceInfo.statusFlags = 0
@@ -245,12 +245,12 @@ def main():
     _SDC_TOPOLOGY_EXTEND = 0x00000004
     rc = u32.SetDisplayConfig(0, None, 0, None,
                               _SDC_TOPOLOGY_EXTEND | _SDC_VALIDATE |
-                              mb._SDC_ALLOW_CHANGES | mb._SDC_VIRTUAL_MODE_AWARE)
+                              mb.SDC_ALLOW_CHANGES | mb.SDC_VIRTUAL_MODE_AWARE)
     print("  %-52s rc=%-4d %s" % ("SDC_TOPOLOGY_EXTEND | SDC_VALIDATE", rc,
                                   _ERR.get(rc, "")))
     rc = u32.SetDisplayConfig(0, None, 0, None,
                               _SDC_TOPOLOGY_EXTEND | _SDC_VALIDATE |
-                              mb._SDC_ALLOW_CHANGES)
+                              mb.SDC_ALLOW_CHANGES)
     print("  %-52s rc=%-4d %s" % ("同上但不带 VIRTUAL_MODE_AWARE", rc,
                                   _ERR.get(rc, "")))
 
@@ -258,18 +258,18 @@ def main():
     # 如果能，接回时就不用猜位置（猜=每次都被挤到最右边），也不必记账。
     print("\nF) QDC_DATABASE_CURRENT（Windows 显示数据库里保存的拓扑）")
     _QDC_DATABASE_CURRENT = 0x2
-    for lab, flags in (("DATABASE|VIRTUAL", _QDC_DATABASE_CURRENT | mb._QDC_VIRTUAL_MODE_AWARE),
+    for lab, flags in (("DATABASE|VIRTUAL", _QDC_DATABASE_CURRENT | mb.QDC_VIRTUAL_MODE_AWARE),
                        ("DATABASE 裸", _QDC_DATABASE_CURRENT),
                        ("DATABASE|ALL_PATHS",
-                        _QDC_DATABASE_CURRENT | mb._QDC_ALL_PATHS)):
+                        _QDC_DATABASE_CURRENT | mb.QDC_ALL_PATHS)):
         pcn, mcn = wintypes.UINT(), wintypes.UINT()
         rc = u32.GetDisplayConfigBufferSizes(flags, ctypes.byref(pcn),
                                              ctypes.byref(mcn))
         if rc != 0:
             print("  [%s] buffer rc=%d" % (lab, rc))
             continue
-        dpaths = (mb._CcdPathInfo * pcn.value)()
-        dmodes = (mb._CcdModeInfo * mcn.value)()
+        dpaths = (mb.CcdPathInfo * pcn.value)()
+        dmodes = (mb.CcdModeInfo * mcn.value)()
         tid = wintypes.UINT()
         rc = u32.QueryDisplayConfig(flags, ctypes.byref(pcn), ctypes.byref(dpaths),
                                     ctypes.byref(mcn), ctypes.byref(dmodes),
