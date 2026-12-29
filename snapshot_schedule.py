@@ -148,6 +148,57 @@ def parse_pruned(text):
     return names
 
 
+def _snapshot_task_lines(i, cfg, t, exe):
+    """单条快照计划的注册/原地更新语句（Set 保留上次运行记录）。"""
+    _exe, arg = _action_arg(t["id"])
+    name = task_name(t)
+    return [
+        "$a%d = New-ScheduledTaskAction -Execute %s -Argument %s"
+        % (i, _ps_quote(exe), _ps_quote(arg)),
+        "$t%d = %s" % (i, _ps_trigger_expr(t)),
+        "$old%d = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue"
+        % (i, _ps_quote(name)),
+        "if ($old%d) {" % i,
+        "  Set-ScheduledTask -TaskName %s -Action $a%d -Trigger $t%d "
+        "-Settings $settings -ErrorAction Stop | Out-Null" % (_ps_quote(name), i, i),
+        "} else {",
+        "  Register-ScheduledTask -TaskName %s -Action $a%d -Trigger $t%d "
+        "-Settings $settings -Description %s | Out-Null"
+        % (_ps_quote(name), i, i,
+           _ps_quote("MonitorBrightness 布局：%s" % _template_name(cfg, t))),
+        "}",
+    ]
+
+
+def _selfcheck_lines():
+    """每日对账任务（v2.07.0）+ 收尾输出。
+
+    它失败不影响主任务注册，所以整段用 SilentlyContinue，且不计入 TASKS。
+    """
+    return [
+        "$sca = New-ScheduledTaskAction -Execute %s -Argument %s"
+        % (_ps_quote(_action_for("--ensure-snapshot-schedule")[0]),
+           _ps_quote(_action_for("--ensure-snapshot-schedule")[1])),
+        "$sct = New-ScheduledTaskTrigger -Daily -At %s" % _ps_quote(SELF_CHECK_TIME),
+        "$scold = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue"
+        % _ps_quote(SELF_CHECK),
+        "if ($scold) {",
+        "  Set-ScheduledTask -TaskName %s -Action $sca -Trigger $sct "
+        "-Settings $settings -ErrorAction SilentlyContinue | Out-Null"
+        % _ps_quote(SELF_CHECK),
+        "} else {",
+        "  Register-ScheduledTask -TaskName %s -Action $sca -Trigger $sct "
+        "-Settings $settings -Description %s -ErrorAction SilentlyContinue | Out-Null"
+        % (_ps_quote(SELF_CHECK),
+           _ps_quote("MonitorBrightness 每日对账：把计划任务与配置对齐")),
+        "}",
+        "$n = @(Get-ScheduledTask -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.TaskName -like '%s_*' }).Count" % TASK_PREFIX,
+        "Write-Output ('TASKS=' + $n)",
+        "Write-Output 'REGISTER_OK'",
+    ]
+
+
 def build_register_script(cfg, prune=True):
     """注册/更新本配置需要的任务。
 
@@ -170,48 +221,8 @@ def build_register_script(cfg, prune=True):
         # 2) 逐条注册/原地更新（Set 保留上次运行记录）
     ]
     for i, t in enumerate(tasks):
-        _exe, arg = _action_arg(t["id"])
-        name = task_name(t)
-        lines += [
-            "$a%d = New-ScheduledTaskAction -Execute %s -Argument %s"
-            % (i, _ps_quote(exe), _ps_quote(arg)),
-            "$t%d = %s" % (i, _ps_trigger_expr(t)),
-            "$old%d = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue"
-            % (i, _ps_quote(name)),
-            "if ($old%d) {" % i,
-            "  Set-ScheduledTask -TaskName %s -Action $a%d -Trigger $t%d "
-            "-Settings $settings -ErrorAction Stop | Out-Null" % (_ps_quote(name), i, i),
-            "} else {",
-            "  Register-ScheduledTask -TaskName %s -Action $a%d -Trigger $t%d "
-            "-Settings $settings -Description %s | Out-Null"
-            % (_ps_quote(name), i, i,
-               _ps_quote("MonitorBrightness 布局：%s" % _template_name(cfg, t))),
-            "}",
-        ]
-    lines += [
-        # 3) 每日对账任务（v2.07.0）：到点自己跑一次 --ensure-snapshot-schedule。
-        #    它失败不影响主任务注册，所以整段用 SilentlyContinue，且不计入 TASKS。
-        "$sca = New-ScheduledTaskAction -Execute %s -Argument %s"
-        % (_ps_quote(_action_for("--ensure-snapshot-schedule")[0]),
-           _ps_quote(_action_for("--ensure-snapshot-schedule")[1])),
-        "$sct = New-ScheduledTaskTrigger -Daily -At %s" % _ps_quote(SELF_CHECK_TIME),
-        "$scold = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue"
-        % _ps_quote(SELF_CHECK),
-        "if ($scold) {",
-        "  Set-ScheduledTask -TaskName %s -Action $sca -Trigger $sct "
-        "-Settings $settings -ErrorAction SilentlyContinue | Out-Null"
-        % _ps_quote(SELF_CHECK),
-        "} else {",
-        "  Register-ScheduledTask -TaskName %s -Action $sca -Trigger $sct "
-        "-Settings $settings -Description %s -ErrorAction SilentlyContinue | Out-Null"
-        % (_ps_quote(SELF_CHECK),
-           _ps_quote("MonitorBrightness 每日对账：把计划任务与配置对齐")),
-        "}",
-        "$n = @(Get-ScheduledTask -ErrorAction SilentlyContinue | "
-        "Where-Object { $_.TaskName -like '%s_*' }).Count" % TASK_PREFIX,
-        "Write-Output ('TASKS=' + $n)",
-        "Write-Output 'REGISTER_OK'",
-    ]
+        lines += _snapshot_task_lines(i, cfg, t, exe)
+    lines += _selfcheck_lines()
     return _ps_script(lines)
 
 

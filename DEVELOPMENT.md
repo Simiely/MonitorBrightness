@@ -33,7 +33,7 @@ GUI(tkinter) ──run_bg(后台线程)──► 亮度/唤醒层：enumerate_ta
 
 ## 三条不能破的约束
 
-1. **源码单文件** —— 主脚本独立可运行、无外部资源依赖；逻辑模块化，不拆包（exe 默认 onedir，部署带 `_internal/`）。
+1. **独立入口 + 分层分包** —— 入口 `monitor_brightness.py` 独立可运行、无外部资源依赖；逻辑按 `core/`/`domain/`/`hw/`/`ui/`/`app/` 分包（exe 默认 onedir，部署带 `_internal/`）。
 2. **后台线程不碰 Tk** —— 一律 `run_bg(job, on_done, busy)`，由主线程 `after` 轮询取结果。
 3. **不用真机屏幕做破坏性测试** —— 熄灭类验证一律 monkeypatch 命令下发。
 

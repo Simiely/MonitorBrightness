@@ -12,8 +12,8 @@ import warnings
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCE_DIRS = ("core", "domain", "hw", "ui", "app")
 SOURCE_FILES = [ROOT / n for n in (
-    "service.py", "schedule.py", "schedule_report.py", "cli.py",
-    "monitor_brightness.py",
+    "service.py", "schedule.py", "schedule_report.py", "snapshots.py",
+    "snapshot_schedule.py", "cli.py", "monitor_brightness.py",
 )]
 
 # 依赖只准向下：值 = 当前层禁止 import 的层
@@ -55,7 +55,8 @@ def _layer_of_path(path):
             return layer
     return {
         "service.py": "service", "schedule.py": "schedule",
-        "schedule_report.py": "schedule", "cli.py": "cli",
+        "schedule_report.py": "schedule", "snapshots.py": "schedule",
+        "snapshot_schedule.py": "schedule", "cli.py": "cli",
         "monitor_brightness.py": "entry",
     }.get(rel)
 
@@ -67,7 +68,8 @@ def _layer_of_module(module):
     return {
         "core": "core", "domain": "domain", "hw": "hw", "ui": "ui",
         "app": "app", "service": "service", "schedule": "schedule",
-        "schedule_report": "schedule", "cli": "cli",
+        "schedule_report": "schedule", "snapshots": "schedule",
+        "snapshot_schedule": "schedule", "cli": "cli",
         "monitor_brightness": "entry",
     }.get(head)
 
@@ -82,6 +84,29 @@ def _iter_functions(nodes, prefix=""):
 
 
 class ArchitectureContractTest(unittest.TestCase):
+    def test_all_runtime_modules_are_classified(self):
+        """元测试：所有运行时模块都必须归入某一层，新增模块漏网即失败。
+
+        以前 SOURCE_FILES 只列了 5 个顶层文件，snapshots.py / snapshot_schedule.py
+        不在名单里，层映射也查不到它们 —— 越层 import 不会被发现。
+        """
+        unclassified = []
+        for path in _source_paths():
+            if _layer_of_path(path) is None:
+                unclassified.append("%s（未归层）" % path.relative_to(ROOT).as_posix())
+        for path in sorted(ROOT.glob("*.py")):
+            if path.name.startswith("_"):
+                continue  # _build.py 等构建脚本不属于运行时分层
+            stem = path.stem
+            layer = _layer_of_module(stem)
+            if layer is None:
+                unclassified.append("%s（未进 _layer_of_module）" % path.name)
+            elif layer not in _FORBIDDEN:
+                unclassified.append("%s（层 %s 未在 _FORBIDDEN 登记）" % (path.name, layer))
+            if path not in _source_paths() and _layer_of_path(path) is None:
+                unclassified.append("%s（未进 SOURCE_FILES / _layer_of_path）" % path.name)
+        self.assertEqual(unclassified, [], "运行时模块未纳入架构守卫：\n" + "\n".join(unclassified))
+
     def test_layering_has_no_reverse_imports(self):
         violations = []
         for path in _source_paths():
@@ -101,6 +126,17 @@ class ArchitectureContractTest(unittest.TestCase):
                             path.relative_to(ROOT).as_posix(), node.lineno,
                             src_layer, dst))
         self.assertEqual(violations, [], "反向/越层 import：\n" + "\n".join(violations))
+
+    def test_snapshot_modules_are_guarded(self):
+        """快照族两模块必须纳入分层与依赖方向检查（此前是盲区）。"""
+        for name in ("snapshots.py", "snapshot_schedule.py"):
+            path = ROOT / name
+            self.assertIn(path, _source_paths(), name)
+            self.assertEqual(_layer_of_path(path), "schedule", name)
+            self.assertEqual(_layer_of_module(path.stem), "schedule", name)
+        # ui/core 反向 import 快照族必须被拦截
+        self.assertIn("schedule", _FORBIDDEN["ui"])
+        self.assertIn("schedule", _FORBIDDEN["core"])
 
     def test_legacy_qt_does_not_share_main_config(self):
         """P0-1：旧 Qt 变体必须用自己的配置名，绝不能覆盖新版 config.json。"""

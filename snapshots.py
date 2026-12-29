@@ -63,67 +63,56 @@ def _brightness_for(anchors):
     return {a: vals.get(i) for a, i in idx_map.items()}
 
 
-def capture_snapshot(name="当前布局"):
-    """抓取当前物理屏的亮灭、亮度、主屏和位置，返回任务 dict 或 (None, err)。"""
-    u32 = _ccd_api()
-    raw = _ccd_query_raw(u32) if u32 is not None else None
-    if raw is None:
-        return None, "读不到当前显示器拓扑"
-    paths, modes, pc, mc, rows = raw
-    active = [r for r in rows if r.get("active") and r.get("connected")]
-    if not active:
-        return None, "当前没有活动的显示器"
-    anchors = list(dict.fromkeys(r["anchor"] for r in active))
-    layout = _ccd_layout_by_anchor(rows, paths, modes)
-    # 虚拟屏没有 DDC，别去读它的亮度（读了只会得到 None，再被当成 0）
-    phys = [a for a in anchors if not _row_vdd(active, a)]
-    bright = _brightness_for(phys)
-    prim = next((a for a in anchors if any(
-        r["anchor"] == a and r.get("primary") for r in active)), anchors[0])
-    pw = layout.get(prim, (0, 0, 1920, 1080))
-    screens = []
-    for a in anchors:
-        x, y, w, h = layout.get(a, (0, 0, 0, 0))
-        if a == prim:
-            side, align = "right", "top"
-        else:
-            side = "left" if x + w / 2 < pw[0] + pw[2] / 2 else "right"
-            align = ("top" if abs(y - pw[1]) <= abs((y + h) - (pw[1] + pw[3]))
-                     else "bottom")
-        # 读不到亮度（DDC 无响应 / KVM 切走）时记 50 这个中性值，**绝不能记 0**：
-        # 到点执行会把这块屏真的写到 0 亮度，用户看到的是"屏幕瞎了"（走查 P-31）。
-        row = next((r for r in active if r["anchor"] == a), {})
-        vdd = bool(row.get("vdd"))
-        dev = row.get("gdi") or ""
-        hz = 0
-        if vdd:
-            # 虚拟屏的尺寸由驱动声明：优先用当前模式，读不到就用它枚举出的最大档
-            cur = display_mode.current_mode(dev)
-            if cur:
-                hz = cur[2]
-                if not w or not h:
-                    w, h = cur[0], cur[1]
-            elif not w or not h:
-                modes = display_mode.list_modes(dev)
-                if modes:
-                    w, h, hz = modes[-1]
-        elif dev:
-            # 物理屏只记当前刷新率（分辨率由布局给出，执行时也不改写）
-            cur = display_mode.current_mode(dev)
-            if cur:
-                hz = cur[2]
-        lvl = None if vdd else bright.get(a)
-        screens.append({
-            "anchor": a, "label": next(
-                (r.get("friendly") or r.get("gdi") or a for r in active
-                 if r["anchor"] == a), a),
-            "dev": dev, "vdd": vdd, "hz": int(hz or 0),
-            "active": True, "level": 50 if lvl is None else int(lvl),
-            "primary": a == prim, "side": side, "align": align,
-            "w": int(w), "h": int(h),
-        })
-    # 断开但连着的屏也列出来（含虚拟屏）：VDD 的典型形态就是"连着、断开"，
-    # 用户要能在快照里把它点亮并选分辨率。物理屏记中性亮度 50，虚拟屏没有 DDC 只能记 0。
+def _active_screen_entry(a, active, layout, prim, pw, bright):
+    """一块活动屏的快照条目（位置/主屏/亮度/刷新率）。"""
+    x, y, w, h = layout.get(a, (0, 0, 0, 0))
+    if a == prim:
+        side, align = "right", "top"
+    else:
+        side = "left" if x + w / 2 < pw[0] + pw[2] / 2 else "right"
+        align = ("top" if abs(y - pw[1]) <= abs((y + h) - (pw[1] + pw[3]))
+                 else "bottom")
+    # 读不到亮度（DDC 无响应 / KVM 切走）时记 50 这个中性值，**绝不能记 0**：
+    # 到点执行会把这块屏真的写到 0 亮度，用户看到的是"屏幕瞎了"（走查 P-31）。
+    row = next((r for r in active if r["anchor"] == a), {})
+    vdd = bool(row.get("vdd"))
+    dev = row.get("gdi") or ""
+    hz = 0
+    if vdd:
+        # 虚拟屏的尺寸由驱动声明：优先用当前模式，读不到就用它枚举出的最大档
+        cur = display_mode.current_mode(dev)
+        if cur:
+            hz = cur[2]
+            if not w or not h:
+                w, h = cur[0], cur[1]
+        elif not w or not h:
+            modes = display_mode.list_modes(dev)
+            if modes:
+                w, h, hz = modes[-1]
+    elif dev:
+        # 物理屏只记当前刷新率（分辨率由布局给出，执行时也不改写）
+        cur = display_mode.current_mode(dev)
+        if cur:
+            hz = cur[2]
+    lvl = None if vdd else bright.get(a)
+    return {
+        "anchor": a, "label": next(
+            (r.get("friendly") or r.get("gdi") or a for r in active
+             if r["anchor"] == a), a),
+        "dev": dev, "vdd": vdd, "hz": int(hz or 0),
+        "active": True, "level": 50 if lvl is None else int(lvl),
+        "primary": a == prim, "side": side, "align": align,
+        "w": int(w), "h": int(h),
+    }
+
+
+def _inactive_screen_entries(rows, screens):
+    """断开但连着的屏（含虚拟屏）：VDD 的典型形态就是"连着、断开"。
+
+    用户要能在快照里把它点亮并选分辨率。物理屏记中性亮度 50，
+    虚拟屏没有 DDC 只能记 0。
+    """
+    out = []
     for r in rows:
         a = r.get("anchor")
         if not a or not r.get("connected") or r.get("active"):
@@ -142,12 +131,36 @@ def capture_snapshot(name="当前布局"):
                 modes = display_mode.list_modes(dev)
                 if modes:
                     w, h, hz = modes[-1]
-        screens.append({"anchor": a, "dev": dev, "vdd": vdd, "hz": int(hz or 0),
-                        "label": r.get("friendly") or r.get("gdi") or a,
-                        "active": False, "level": 0 if vdd else 50,
-                        "primary": False,
-                        "side": "right", "align": "top",
-                        "w": int(w), "h": int(h)})
+        out.append({"anchor": a, "dev": dev, "vdd": vdd, "hz": int(hz or 0),
+                    "label": r.get("friendly") or r.get("gdi") or a,
+                    "active": False, "level": 0 if vdd else 50,
+                    "primary": False,
+                    "side": "right", "align": "top",
+                    "w": int(w), "h": int(h)})
+    return out
+
+
+def capture_snapshot(name="当前布局"):
+    """抓取当前物理屏的亮灭、亮度、主屏和位置，返回任务 dict 或 (None, err)。"""
+    u32 = _ccd_api()
+    raw = _ccd_query_raw(u32) if u32 is not None else None
+    if raw is None:
+        return None, "读不到当前显示器拓扑"
+    paths, modes, pc, mc, rows = raw
+    active = [r for r in rows if r.get("active") and r.get("connected")]
+    if not active:
+        return None, "当前没有活动的显示器"
+    anchors = list(dict.fromkeys(r["anchor"] for r in active))
+    layout = _ccd_layout_by_anchor(rows, paths, modes)
+    # 虚拟屏没有 DDC，别去读它的亮度（读了只会得到 None，再被当成 0）
+    phys = [a for a in anchors if not _row_vdd(active, a)]
+    bright = _brightness_for(phys)
+    prim = next((a for a in anchors if any(
+        r["anchor"] == a and r.get("primary") for r in active)), anchors[0])
+    pw = layout.get(prim, (0, 0, 1920, 1080))
+    screens = [_active_screen_entry(a, active, layout, prim, pw, bright)
+               for a in anchors]
+    screens += _inactive_screen_entries(rows, screens)
     return {"name": name, "screens": screens}, None
 
 
