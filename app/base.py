@@ -95,20 +95,52 @@ def install_wheel_router(root):
     root.bind_all("<MouseWheel>", route_wheel, add="+")
 
 
-class App(BrightnessActions, ScreenPowerActions, ScheduleActions,
-          SnapshotActions, LayoutActions, TopologyActions,
-          SettingsActions, DiagActions, UpdateActions):
-    """协调者：服务调用、异步编排、弹窗；界面细节都在上面的控件里。"""
+class App:
+    """协调者：只负责装配与生命周期；动作由 9 个控制器对象组合承担。
+
+    P3：以前是 9 个动作 mixin 多重继承。现在方法搬进控制器类（各自文件不变），
+    App 在 `_init_controllers` 里注入自己并持有它们；对调用方仍是
+    `app.monitor_on()` 这一套名字（`__getattr__` 分派到对应控制器）。
+    """
 
     def __init__(self, root, start_minimized=False):
         """装配窗口。四段拆开是为了让每段能单独看懂（v2.03.0 U5）：
         窗口设置 → 状态初始化 → UI 装配 → 启动序列，顺序不能变。"""
         self.root = root
         self.tray = None
+        self._init_controllers()
         self._init_window()
         self._init_state()
         self._build_ui()
         self._start(start_minimized)
+
+    def _init_controllers(self):
+        """组合装配动作控制器（P3）。控制器共享 App 状态字典（见 app/controller.py）。"""
+        self._ctl_brightness = BrightnessActions(self)
+        self._ctl_screen_power = ScreenPowerActions(self)
+        self._ctl_schedule = ScheduleActions(self)
+        self._ctl_snapshots = SnapshotActions(self)
+        self._ctl_layout = LayoutActions(self)
+        self._ctl_topology = TopologyActions(self)
+        self._ctl_settings = SettingsActions(self)
+        self._ctl_diag = DiagActions(self)
+        self._ctl_updates = UpdateActions(self)
+        self._controllers = (
+            self._ctl_brightness, self._ctl_screen_power, self._ctl_schedule,
+            self._ctl_snapshots, self._ctl_layout, self._ctl_topology,
+            self._ctl_settings, self._ctl_diag, self._ctl_updates,
+        )
+
+    def __getattr__(self, name):
+        """动作分派：名字定义在某个控制器类上 → 返回该控制器上的绑定方法。
+
+        组合化之后，界面回调、控制器互调与既有调用 `app.xxx(...)` 都不用改。
+        """
+        for ctrl in self.__dict__.get("_controllers", ()):
+            if hasattr(type(ctrl), name):
+                return getattr(ctrl, name)
+        raise AttributeError("'%s' object has no attribute '%r'"
+                             % (type(self).__name__, name))
 
     def _init_window(self):
         """窗口标题 / 尺寸策略 / 深色标题栏。"""

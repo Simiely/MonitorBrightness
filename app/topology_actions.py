@@ -4,6 +4,7 @@
 只放“断开后接回 / 交接主屏”三个 GUI 动作；布局快照与型号读取仍归 app/layout.py。
 """
 
+from app.controller import Controller
 from core.config import save_config
 from core.logging import dlog
 from hw.topology import topology_off
@@ -13,7 +14,7 @@ from ui.sheets import HeirSheet
 from app.layout import topology_heir_candidates
 
 
-class TopologyActions:
+class TopologyActions(Controller):
     """断开屏的接回、主屏交接与完成回调。"""
 
     def _ask_heir(self, index, off_anchors):

@@ -9,6 +9,7 @@ v2.06 起的数据模型：
 import copy
 import uuid
 
+from app.controller import Controller
 from core.config import save_config
 from core.logging import write_event_log, dlog
 from snapshot_schedule import (
@@ -21,7 +22,7 @@ from snapshots import (
 )
 
 
-class SnapshotActions:
+class SnapshotActions(Controller):
     # ---------- 读取 ----------
     def _templates(self):
         return list(self.cfg.get("snapshot_templates") or [])

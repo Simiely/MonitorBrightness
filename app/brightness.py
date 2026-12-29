@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """亮度 / 显示器选择控制器（R4-3，从 _ScreenActions 逐字拆出）。
 
-self.xxx 仍指向最终的 App 实例；跨 Mixin 回调由 App 多继承解析。
+P3：由 App 组合持有的控制器对象；self.xxx 经 Controller 读写 App 状态。
 """
+from app.controller import Controller
 from domain.decisions import short_dev
 from domain.timeutil import clamp_level
 from hw.ccd import ccd_probe_topology
@@ -16,7 +17,7 @@ from schedule_report import as_ok_errs
 from app.common import status_payload
 
 
-class BrightnessActions:
+class BrightnessActions(Controller):
     """显示器选择、亮度下发、快捷预设与状态探测。"""
 
     def select_all(self):

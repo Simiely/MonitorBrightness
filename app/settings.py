@@ -14,6 +14,7 @@ except Exception:
     _TrayIcon = _TrayMenu = _TrayItem = None
     TRAY_OK = False
 
+from app.controller import Controller
 from core.config import APP_TITLE, coerce_setting, save_config, set_autostart
 from core.logging import dlog, diag_set_enabled
 from schedule import task_target
@@ -57,7 +58,7 @@ def load_tray_icon(size=64):
         return None
 
 
-class SettingsActions:
+class SettingsActions(Controller):
     """设置与托盘：设置项写回、开机自启、托盘菜单。
 
     v2.03.0 U5-2：从 App 里按职责切出。方法体一字未改（`self.xxx`

@@ -195,6 +195,34 @@ class ArchitectureContractTest(unittest.TestCase):
         self.assertIn("schedule", _FORBIDDEN["ui"])
         self.assertIn("schedule", _FORBIDDEN["core"])
 
+    def test_app_composes_controllers_instead_of_mixins(self):
+        """P3 ratchet：App 只装配不继承；动作一律由 Controller 子类组合。"""
+        src = (ROOT / "app" / "base.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        app_cls = next(n for n in tree.body
+                       if isinstance(n, ast.ClassDef) and n.name == "App")
+        self.assertEqual(app_cls.bases, [], "App 不得再继承动作 mixin（P3 已改组合）")
+        body = ast.get_source_segment(src, app_cls) or ""
+        for cls in ("BrightnessActions", "ScreenPowerActions", "ScheduleActions",
+                    "SnapshotActions", "LayoutActions", "TopologyActions",
+                    "SettingsActions", "DiagActions", "UpdateActions"):
+            self.assertIn("%s(self)" % cls, body, "控制器 %s 必须被 App 装配" % cls)
+        non_controllers = ("base.py", "controller.py", "serial_queue.py",
+                           "cli_entry.py", "common.py", "runtime_state.py",
+                           "__init__.py")
+        offenders = []
+        for path in sorted((ROOT / "app").glob("*.py")):
+            if path.name in non_controllers:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in tree.body:
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                bases = [getattr(b, "id", "") for b in node.bases]
+                if "Controller" not in bases:
+                    offenders.append("%s::%s" % (path.name, node.name))
+        self.assertEqual(offenders, [], "动作类必须继承 Controller：\n" + "\n".join(offenders))
+
     def test_legacy_qt_does_not_share_main_config(self):
         """P0-1：旧 Qt 变体必须用自己的配置名，绝不能覆盖新版 config.json。"""
         legacy = ROOT / "legacy" / "monitor_brightness_qt.py"

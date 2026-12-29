@@ -34,7 +34,7 @@ class BusyQueueTest(TempConfigCase):
 
     def test_busy_click_is_queued_with_visible_hint(self):
         fake = type("F", (), {})()
-        fake._queue_screen_action = types.MethodType(mb.App._queue_screen_action, fake)
+        fake._queue_screen_action = types.MethodType(mb.ScreenPowerActions._queue_screen_action, fake)
         fake.status_var = self._Var()
         fake._busy = True
         fake._busy_action = "on"          # 当前正在唤醒（约 4s 窗口）
@@ -42,7 +42,7 @@ class BusyQueueTest(TempConfigCase):
         fake.selected_indices = lambda: [0]
         fake.run_bg = lambda *a, **k: self.fail("忙时不得启动新的屏幕任务")
 
-        mb.App.screen_on(fake)
+        mb.ScreenPowerActions.screen_on(fake)
         text = fake.status_var.get()
         self.assertIn("正在唤醒中", text)
         self.assertIn("点亮请求已排队", text)
@@ -53,7 +53,7 @@ class BusyQueueTest(TempConfigCase):
         self.assertIn("忙时点亮请求已排队", log)
 
         # 连点两次只保留最后一次意图
-        mb.App.screen_off(fake)
+        mb.ScreenPowerActions.screen_off(fake)
         self.assertEqual(fake._pending_actions.peek(), ("off", None))
         self.assertIn("熄灭请求已排队", fake.status_var.get())
 
@@ -65,10 +65,10 @@ class BusyQueueTest(TempConfigCase):
         fake.screen_on = lambda: calls.append("on")
 
         calls = []
-        self.assertTrue(mb.App._dispatch_pending_screen(fake))
+        self.assertTrue(mb.ScreenPowerActions._dispatch_pending_screen(fake))
         self.assertEqual(calls, ["on"])
         self.assertIsNone(fake._pending_actions.peek())
-        self.assertFalse(mb.App._dispatch_pending_screen(fake), "只能补执行一次")
+        self.assertFalse(mb.ScreenPowerActions._dispatch_pending_screen(fake), "只能补执行一次")
         self.assertEqual(calls, ["on"])
 
         with open(mb.EVENTS_FILE, "r", encoding="utf-8") as f:
@@ -77,7 +77,7 @@ class BusyQueueTest(TempConfigCase):
     def test_poll_dispatches_pending_after_on_done(self):
         order = []
         fake = type("F", (), {})()
-        fake._dispatch_pending_screen = types.MethodType(mb.App._dispatch_pending_screen, fake)
+        fake._dispatch_pending_screen = types.MethodType(mb.ScreenPowerActions._dispatch_pending_screen, fake)
         fake._poll_read_queue_inner = types.MethodType(mb.App._poll_read_queue_inner, fake)
         fake._read_queue = __import__("queue").Queue()
         fake._bg_tasks = 1
@@ -99,12 +99,12 @@ class BusyQueueTest(TempConfigCase):
     def test_queued_enable_keeps_anchor(self):
         """断开行的「显示」在忙时排队，必须记住是哪一块屏。"""
         fake = type("F", (), {})()
-        fake._queue_screen_action = types.MethodType(mb.App._queue_screen_action, fake)
+        fake._queue_screen_action = types.MethodType(mb.ScreenPowerActions._queue_screen_action, fake)
         fake.status_var = self._Var()
         fake._busy = True
         fake._busy_action = "off"
         fake._pending_actions = SerialQueue()
-        mb.App.topology_enable(fake, "A9")
+        mb.TopologyActions.topology_enable(fake, "A9")
         self.assertEqual(fake._pending_actions.peek(), ("on", "A9"))
 
     def test_pending_enable_replays_anchor(self):
@@ -114,7 +114,7 @@ class BusyQueueTest(TempConfigCase):
         fake._pending_actions = SerialQueue()
         fake._pending_actions.put(("on", "A9"))
         fake.topology_enable = lambda a: calls.append(a)
-        self.assertTrue(mb.App._dispatch_pending_screen(fake))
+        self.assertTrue(mb.ScreenPowerActions._dispatch_pending_screen(fake))
         self.assertEqual(calls, ["A9"])
         self.assertIsNone(fake._pending_actions.peek())
 
@@ -139,7 +139,7 @@ class BusyQueueTest(TempConfigCase):
         fake._finish_screen_on = lambda result: None
         fake.run_bg = lambda job, on_done, busy: seen.append(busy)
 
-        mb.App.screen_on(fake)
+        mb.ScreenPowerActions.screen_on(fake)
         self.assertEqual(fake._busy_action, "on")
         self.assertEqual(seen, [True])
         self.assertIn("正在点亮显示器", fake.status_var.get())
@@ -497,16 +497,16 @@ class RestoreSelectionTest(unittest.TestCase):
                                      cfg={})
 
     def test_startup_selects_everything(self):
-        self.assertEqual(mb.App._restore_selection(self._app(2), []), [0, 1])
-        self.assertEqual(mb.App._restore_selection(self._app(3), []), [0, 1, 2])
+        self.assertEqual(mb.LayoutActions._restore_selection(self._app(2), []), [0, 1])
+        self.assertEqual(mb.LayoutActions._restore_selection(self._app(3), []), [0, 1, 2])
 
     def test_refresh_keeps_current_selection(self):
         """刷新（改分辨率/插拔）不该把用户正在用的勾选洗掉。"""
-        self.assertEqual(mb.App._restore_selection(self._app(2), [1]), [1])
-        self.assertEqual(mb.App._restore_selection(self._app(3), [0, 2]), [0, 2])
+        self.assertEqual(mb.LayoutActions._restore_selection(self._app(2), [1]), [1])
+        self.assertEqual(mb.LayoutActions._restore_selection(self._app(3), [0, 2]), [0, 2])
 
     def test_stale_index_is_dropped(self):
-        self.assertEqual(mb.App._restore_selection(self._app(2), [5]), [0, 1])
+        self.assertEqual(mb.LayoutActions._restore_selection(self._app(2), [5]), [0, 1])
 
 
 class VddNameTest(unittest.TestCase):

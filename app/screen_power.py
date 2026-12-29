@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """逐台开关屏 / 忙时排队控制器（R4-3，从 _ScreenActions 逐字拆出）。
 
-其它 self.xxx 仍由 App 多继承解析，跨 Mixin 调用不需要 import。
+P3：由 App 组合持有的控制器对象；self.xxx 经 Controller 读写 App 状态，
+跨控制器调用由 App.__getattr__ 分派。
 """
+from app.controller import Controller
 from core.config import save_config
 from core.logging import write_event_log, dlog
 from schedule_report import as_ok_errs
@@ -13,7 +15,7 @@ from service import (
 from app.common import row_action_blocker
 
 
-class ScreenPowerActions:
+class ScreenPowerActions(Controller):
     """熄灭 / 点亮、逐台动作与忙时请求排队。"""
 
     def _row_action_blocker(self):

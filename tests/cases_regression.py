@@ -218,7 +218,7 @@ class WalkthroughFixTest(TempConfigCase):
                                         return_value={"state": "on",
                                                       "text": "t", "detail": "d"}), \
                 patch_any("save_config", side_effect=fake_save):
-            mb.App._render_states(fake, ([{"index": 0}], {}))
+            mb.LayoutActions._render_states(fake, ([{"index": 0}], {}))
         self.assertNotIn("screen_state", fake.cfg)
         self.assertEqual(saved, [])              # 一次都不许落盘
 

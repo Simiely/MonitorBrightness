@@ -185,8 +185,10 @@ class UiSmokeTest(unittest.TestCase):
         for name in ("status_payload", "row_action_blocker",
                      "selection_payload"):
             self.assertIs(getattr(mb, name), getattr(app_common_mod, name))
-        self.assertTrue(issubclass(mb.App, app_bright_mod.BrightnessActions))
-        self.assertTrue(issubclass(mb.App, app_power_mod.ScreenPowerActions))
+        self.assertEqual(mb.App.__bases__, (object,),
+                         "P3：App 只装配与生命周期，不再多重继承动作类")
+        self.assertFalse(issubclass(mb.App, app_bright_mod.BrightnessActions))
+        self.assertFalse(issubclass(mb.App, app_power_mod.ScreenPowerActions))
 
     def test_schedule_layout_split(self):
         """R4-4：布局类与布局辅助函数再导出仍在（每日定时 UI 已移除）。"""
@@ -266,6 +268,21 @@ class UiSmokeTest(unittest.TestCase):
         mb.App._init_window(fake)
         self.assertIs(fake.root, self.root)
         self.assertEqual(fake.root.title(), "%s v%s" % (mb.APP_TITLE, mb.APP_VERSION))
+
+    def test_app_delegates_to_composed_controllers(self):
+        """P3：App 实例按名字分派到控制器；控制器读写落在 App 同一份状态上。"""
+        app = mb.App.__new__(mb.App)
+        app.cfg = {}
+        app._busy = False
+        app._init_controllers()
+        self.assertIs(app.monitor_on.__self__, app._ctl_screen_power)
+        self.assertIs(app.export_diag.__self__, app._ctl_diag)
+        ctrl = app._ctl_brightness
+        ctrl.cfg = {"x": 1}
+        self.assertEqual(app.cfg, {"x": 1}, "控制器写属性必须落到 App 状态字典")
+        self.assertIs(ctrl._busy, app._busy, "控制器读属性必须落回 App")
+        with self.assertRaises(AttributeError):
+            app.no_such_method
 
 
 class WheelRouterTest(unittest.TestCase):
@@ -479,7 +496,7 @@ class AppMethodTest(TempConfigCase):
         calls = []
         fake = self._fake(run_bg=lambda job, done, busy=False:
                           calls.append((type(job).__name__, busy)))
-        mb.App.monitor_on(fake, 1)
+        mb.ScreenPowerActions.monitor_on(fake, 1)
         self.assertEqual(len(calls), 1)
         self.assertTrue(calls[0][1], "逐台点亮必须占 busy 锁")
 
@@ -488,11 +505,11 @@ class AppMethodTest(TempConfigCase):
         calls = []
         fake = self._fake(_row_action_blocker=lambda: "「系统级」熄灭是整组广播",
                           run_bg=lambda *a, **k: calls.append(1))
-        mb.App.monitor_off(fake, 0)
+        mb.ScreenPowerActions.monitor_off(fake, 0)
         self.assertEqual(calls, [])
         fake._row_action_blocker = lambda: ""
         with patch_any("selection_anchors", return_value=[]):
-            mb.App.monitor_off(fake, 0)
+            mb.ScreenPowerActions.monitor_off(fake, 0)
         self.assertEqual(calls, [], "拿不到锚点也不能动")
 
     def test_monitor_off_topology_secondary_uses_topology_off(self):
@@ -502,7 +519,7 @@ class AppMethodTest(TempConfigCase):
             mon_info=[("DISPLAY1", 2560, 1440, True), ("DISPLAY2", 2560, 1440, False)],
             run_bg=lambda job, done, busy=False: started.append((job, done, busy)))
         with patch_any("selection_anchors", return_value=["A2"]):
-            mb.App.monitor_off(fake, 1)
+            mb.ScreenPowerActions.monitor_off(fake, 1)
         self.assertEqual(len(started), 1)
         self.assertTrue(started[0][2])
 
@@ -517,7 +534,7 @@ class ApplyCallbackTest(unittest.TestCase):
         fake.status_var = BusyQueueTest._Var()
         seen = {}
         fake.run_bg = lambda job, cb, busy=False: seen.update(cb=cb, busy=busy)
-        mb.App.apply_now(fake)
+        mb.BrightnessActions.apply_now(fake)
         self.assertTrue(seen.get("busy"))
         self.assertIn("正在下发亮度", fake.status_var.get())
         # 回调带 level 能直接调用（旧代码这里会 TypeError 缺 before_xml）

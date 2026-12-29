@@ -2,6 +2,7 @@
 """布局 / 拓扑控制器（R4-4，从 monitor_brightness.py 逐字搬出）。"""
 import threading
 
+from app.controller import Controller
 from core.config import save_config
 from core.logging import dlog
 from domain.decisions import (
@@ -36,7 +37,7 @@ def topology_heir_candidates(off_anchors=(), rows=None):
     out.sort(key=lambda c: (c["vdd"], not c["active"]))
     return out
 
-class LayoutActions:
+class LayoutActions(Controller):
     """布局：拓扑断开/接回、主屏交接、位置记忆、显示器数据。
 
     v2.03.0 U5-2：从 App 里按职责切出。方法体一字未改（`self.xxx`
