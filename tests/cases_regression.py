@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """P1-8 拆分出的测试用例；由 tests/test_core.py 聚合运行。"""
 
+import core.config_store as cfg_store_mod
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
@@ -36,9 +37,9 @@ class WalkthroughRound2Test(TempConfigCase):
     def test_save_failure_is_logged(self):
         """v2.03.0 P1：18 处调用里 7 处丢弃返回值，失败必须自己留痕。"""
         logged = []
-        with unittest.mock.patch.object(cfg_mod, "_atomic_write_text",
+        with unittest.mock.patch.object(cfg_store_mod, "atomic_write_text",
                                         side_effect=OSError("磁盘只读")), \
-                unittest.mock.patch.object(cfg_mod, "write_event_log",
+                unittest.mock.patch.object(cfg_store_mod, "write_event_log",
                                            side_effect=lambda m: logged.append(m)):
             ok, err = mb.save_config(mb.default_config())
         self.assertFalse(ok)
@@ -48,9 +49,9 @@ class WalkthroughRound2Test(TempConfigCase):
 
     def test_save_failure_never_raises_when_log_also_fails(self):
         """"保存失败"不能升级成"程序崩溃"——日志再失败也要吞掉。"""
-        with unittest.mock.patch.object(cfg_mod, "_atomic_write_text",
+        with unittest.mock.patch.object(cfg_store_mod, "atomic_write_text",
                                         side_effect=OSError("磁盘只读")), \
-                unittest.mock.patch.object(cfg_mod, "write_event_log",
+                unittest.mock.patch.object(cfg_store_mod, "write_event_log",
                                            side_effect=OSError("日志也写不了")):
             ok, err = mb.save_config(mb.default_config())
         self.assertFalse(ok)

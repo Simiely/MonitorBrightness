@@ -17,6 +17,8 @@ from tests.cases_config import (  # noqa: F401
     DiagExportTest,
     SessionEventsTest,
     AnchorMigrationTest,
+    CacheSplitTest,
+    ConfigModuleSplitTest,
 )
 
 from tests.cases_schedule import (  # noqa: F401

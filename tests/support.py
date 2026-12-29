@@ -34,7 +34,11 @@ import unittest.mock
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import core.autostart as autostart_mod
 import core.config as cfg_mod
+import core.config_migrate as cfg_migrate_mod
+import core.config_schema as cfg_schema_mod
+import core.config_store as cfg_store_mod
 from core import state as _core_state
 import core.logging as log_mod
 import core.task_scheduler as task_sched_mod
@@ -55,7 +59,8 @@ import ui.sheets as ui_sheets_mod
 # R2：同一个函数可能同时绑在主文件与多个 hw/service 模块里。测试 patch 必须
 # 覆盖**调用方所在的那个绑定**，否则 mock 根本不会被调用到。这里用同一个
 # mock 实例同时 patch 所有持有该名字的模块，`as x` 拿到的仍是这个实例。
-_PATCH_MODULES = (mb, cfg_mod, log_mod, task_sched_mod, slots_mod, hw_ddc, hw_structs, hw_ccd,
+_PATCH_MODULES = (mb, cfg_mod, cfg_schema_mod, cfg_migrate_mod, cfg_store_mod,
+                  autostart_mod, log_mod, task_sched_mod, slots_mod, hw_ddc, hw_structs, hw_ccd,
                   hw_topology, hw_geometry, hw_winfollow, svc_mod,
                   schedule_mod, sched_report_mod, snapshot_sched_mod, cli_mod, ui_sheets_mod,
                   app_settings_mod, app_diag_mod, app_common_mod,

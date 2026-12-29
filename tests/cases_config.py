@@ -302,3 +302,105 @@ class AnchorMigrationTest(TempConfigCase):
         self.assertEqual(
             loaded["snapshot_templates"][0]["screens"][0]["anchor"],
             "AE30/68C7/1")
+
+
+class CacheSplitTest(TempConfigCase):
+    """P2：models/caps 运行期缓存迁到 cache.json，旧 config.json 内嵌缓存兼容读取。"""
+
+    def setUp(self):
+        super().setUp()
+        self._old_caps = dict(_core_state.caps_cache())
+        _core_state.caps_cache().clear()
+
+    def tearDown(self):
+        _core_state.caps_cache().clear()
+        _core_state.caps_cache().update(self._old_caps)
+        super().tearDown()
+
+    def _seed_old_config(self):
+        raw = {"version": 12, "enabled": True, "monitors": [0, 1],
+               "caps": {"DISPLAY1#abc12345": "00FF00FF", "badkey": "xx"},
+               "models": {"0": "Legacy Model", "1": ""}}
+        with open(mb.CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(raw, f)
+
+    def _cache_path(self):
+        return os.path.join(self.tmp, "cache.json")
+
+    def test_legacy_embedded_cache_is_read_without_write(self):
+        self._seed_old_config()
+        with open(mb.CONFIG_FILE, encoding="utf-8") as f:
+            before = f.read()
+        cfg = mb.load_config()
+        self.assertEqual(cfg_mod.CONFIG_LOAD_ERROR, "")
+        self.assertTrue(cfg["enabled"])
+        self.assertEqual(cfg["models"], {"0": "Legacy Model"})   # 空值被滤掉
+        self.assertEqual(_core_state.caps_cache(),
+                         {"DISPLAY1#abc12345": "00FF00FF"})
+        with open(mb.CONFIG_FILE, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)      # 加载只读，不改写旧配置
+        self.assertFalse(os.path.exists(self._cache_path()),
+                         "启动零写入：迁移推迟到下一次保存")
+
+    def test_save_moves_cache_to_cache_json(self):
+        self._seed_old_config()
+        cfg = mb.load_config()
+        ok, msg = mb.save_config(cfg)
+        self.assertTrue(ok, msg)
+        with open(mb.CONFIG_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertNotIn("models", saved)
+        self.assertNotIn("caps", saved)
+        self.assertEqual(saved["monitors"], [0, 1])
+        with open(self._cache_path(), encoding="utf-8") as f:
+            cache = json.load(f)
+        self.assertEqual(cache["models"], {"0": "Legacy Model"})
+        self.assertEqual(cache["caps"], {"DISPLAY1#abc12345": "00FF00FF"})
+        again = mb.load_config()                    # 迁移后再读结果与旧版一致
+        self.assertEqual(again["models"], {"0": "Legacy Model"})
+        self.assertEqual(again["monitors"], [0, 1])
+
+    def test_cache_file_wins_over_stale_legacy_copy(self):
+        self._seed_old_config()
+        with open(self._cache_path(), "w", encoding="utf-8") as f:
+            json.dump({"models": {"0": "New Model"},
+                       "caps": {"DISPLAY1#abc12345": "NEWCAPS"}}, f)
+        cfg = mb.load_config()
+        self.assertEqual(cfg["models"], {"0": "New Model"})
+        self.assertEqual(_core_state.caps_cache(),
+                         {"DISPLAY1#abc12345": "NEWCAPS"})
+
+    def test_bad_cache_file_falls_back_to_legacy(self):
+        self._seed_old_config()
+        with open(self._cache_path(), "w", encoding="utf-8") as f:
+            f.write("{ broken")
+        cfg = mb.load_config()
+        self.assertEqual(cfg_mod.CONFIG_LOAD_ERROR, "")
+        self.assertEqual(cfg["models"], {"0": "Legacy Model"})
+        self.assertEqual(_core_state.caps_cache(),
+                         {"DISPLAY1#abc12345": "00FF00FF"})
+
+
+class ConfigModuleSplitTest(TempConfigCase):
+    """P2：core.config 拆模块后门面兼容面不丢；旧路径 patch 仍驱动真实存储。"""
+
+    def test_old_public_names_still_reachable(self):
+        for name in ("APP_TITLE", "APP_VERSION", "SETTINGS", "SETTING_BY_KEY",
+                     "DEFAULT_SLOTS", "CONFIG_VERSION", "coerce_setting",
+                     "coerce_positions", "coerce_slots", "normalize_indices",
+                     "default_config", "load_config", "save_config",
+                     "old_config_present", "get_autostart", "set_autostart",
+                     "AUTOSTART_RUN_NAME"):
+            self.assertTrue(hasattr(cfg_mod, name), name)
+        for old_private in ("_coerce_snapshot_templates",
+                            "_coerce_snapshot_schedules", "_migrate_snapshot_tasks",
+                            "_atomic_write_text", "_backup_bad_config",
+                            "_load_model_cache"):
+            self.assertTrue(hasattr(cfg_mod, old_private), old_private)
+
+    def test_path_patch_on_facade_drives_store(self):
+        """cfg_mod.CONFIG_FILE 赋值必须改到真正读写文件的 config_store。"""
+        import core.config_store as store_mod
+        self.assertEqual(store_mod.CONFIG_FILE, cfg_mod.CONFIG_FILE)
+        self.assertEqual(store_mod.CONFIG_DIR, self.tmp)
+        self.assertEqual(cfg_mod.CONFIG_FILE, mb.CONFIG_FILE)
