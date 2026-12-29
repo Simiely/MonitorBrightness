@@ -6,6 +6,7 @@ from unittest import mock
 
 import app.snapshot_actions as snap_actions_mod
 import snapshots
+from app.serial_queue import SerialQueue
 from core.config import (
     _coerce_snapshot_schedules, _coerce_snapshot_templates,
     _migrate_snapshot_tasks,
@@ -37,7 +38,7 @@ class BusyQueueTest(TempConfigCase):
         fake.status_var = self._Var()
         fake._busy = True
         fake._busy_action = "on"          # 当前正在唤醒（约 4s 窗口）
-        fake._pending_screen = None
+        fake._pending_actions = SerialQueue()
         fake.selected_indices = lambda: [0]
         fake.run_bg = lambda *a, **k: self.fail("忙时不得启动新的屏幕任务")
 
@@ -45,7 +46,7 @@ class BusyQueueTest(TempConfigCase):
         text = fake.status_var.get()
         self.assertIn("正在唤醒中", text)
         self.assertIn("点亮请求已排队", text)
-        self.assertEqual(fake._pending_screen, "on")
+        self.assertEqual(fake._pending_actions.peek(), ("on", None))
 
         with open(mb.EVENTS_FILE, "r", encoding="utf-8") as f:
             log = f.read()
@@ -53,19 +54,20 @@ class BusyQueueTest(TempConfigCase):
 
         # 连点两次只保留最后一次意图
         mb.App.screen_off(fake)
-        self.assertEqual(fake._pending_screen, "off")
+        self.assertEqual(fake._pending_actions.peek(), ("off", None))
         self.assertIn("熄灭请求已排队", fake.status_var.get())
 
     def test_pending_is_replayed_once_after_busy_done(self):
         fake = type("F", (), {})()
         fake._busy = False
-        fake._pending_screen = "on"
+        fake._pending_actions = SerialQueue()
+        fake._pending_actions.put(("on", None))
         fake.screen_on = lambda: calls.append("on")
 
         calls = []
         self.assertTrue(mb.App._dispatch_pending_screen(fake))
         self.assertEqual(calls, ["on"])
-        self.assertIsNone(fake._pending_screen)
+        self.assertIsNone(fake._pending_actions.peek())
         self.assertFalse(mb.App._dispatch_pending_screen(fake), "只能补执行一次")
         self.assertEqual(calls, ["on"])
 
@@ -81,7 +83,8 @@ class BusyQueueTest(TempConfigCase):
         fake._bg_tasks = 1
         fake._busy = True
         fake._busy_action = "on"
-        fake._pending_screen = "off"
+        fake._pending_actions = SerialQueue()
+        fake._pending_actions.put(("off", None))
         fake.root = type("R", (), {"after": lambda *a, **k: None})()
         fake._set_actions_enabled = lambda enabled: None
         fake.screen_off = lambda: order.append("replay-off")
@@ -91,7 +94,7 @@ class BusyQueueTest(TempConfigCase):
         self.assertEqual(order, ["on_done", "replay-off"], "补执行必须在当前动作回调之后")
         self.assertFalse(fake._busy)
         self.assertIsNone(fake._busy_action)
-        self.assertIsNone(fake._pending_screen)
+        self.assertIsNone(fake._pending_actions.peek())
 
     def test_queued_enable_keeps_anchor(self):
         """断开行的「显示」在忙时排队，必须记住是哪一块屏。"""
@@ -100,22 +103,31 @@ class BusyQueueTest(TempConfigCase):
         fake.status_var = self._Var()
         fake._busy = True
         fake._busy_action = "off"
-        fake._pending_screen = None
-        fake._pending_anchor = None
+        fake._pending_actions = SerialQueue()
         mb.App.topology_enable(fake, "A9")
-        self.assertEqual(fake._pending_screen, "on")
-        self.assertEqual(fake._pending_anchor, "A9")
+        self.assertEqual(fake._pending_actions.peek(), ("on", "A9"))
 
     def test_pending_enable_replays_anchor(self):
         calls = []
         fake = type("F", (), {})()
         fake._busy = False
-        fake._pending_screen = "on"
-        fake._pending_anchor = "A9"
+        fake._pending_actions = SerialQueue()
+        fake._pending_actions.put(("on", "A9"))
         fake.topology_enable = lambda a: calls.append(a)
         self.assertTrue(mb.App._dispatch_pending_screen(fake))
         self.assertEqual(calls, ["A9"])
-        self.assertIsNone(fake._pending_anchor)
+        self.assertIsNone(fake._pending_actions.peek())
+
+    def test_serial_queue_keeps_only_last_and_drains_once(self):
+        q = SerialQueue()
+        self.assertFalse(bool(q))
+        q.put(("off", None))
+        q.put(("on", "A9"))
+        self.assertTrue(bool(q))
+        self.assertEqual(q.peek(), ("on", "A9"), "新请求覆盖未执行的旧请求")
+        self.assertEqual(q.take(), ("on", "A9"))
+        self.assertIsNone(q.take(), "取出即空，只补执行一次")
+        self.assertFalse(bool(q))
 
     def test_idle_click_sets_busy_action_and_runs(self):
         seen = []

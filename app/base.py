@@ -24,6 +24,7 @@ from ui.sheets import DarkBox, HelpSheet, SettingsSheet
 from ui.panels import BrightnessPanel, MonitorPanel, StatusCard
 from ui.snapshot_panel import SnapshotPanel
 from app.diag import DiagActions
+from app.serial_queue import SerialQueue
 from app.settings import SettingsActions
 from app.brightness import BrightnessActions
 from app.screen_power import ScreenPowerActions
@@ -140,8 +141,8 @@ class App(BrightnessActions, ScreenPowerActions, ScheduleActions,
         self._bg_tasks = 0
         self._busy = False
         self._busy_action = None      # 当前忙任务对应的屏幕动作（"on"/"off"/None）
-        self._pending_screen = None   # 忙时最后一次点击，结束后补执行一次
-        self._pending_anchor = None   # 「显示」按钮排队时保留具体锚点
+        # 忙时最后一次点击的单一串行队列（P3）：负载 (动作, 锚点)，结束后补执行一次
+        self._pending_actions = SerialQueue()
 
         # 启动时**不猜**屏幕状态：unknown 直到第一次「检测」拿到真实读数。
         # v2.01.0：以前这里从配置里读 screen_state，等于把上次的记账当成当前事实。
@@ -348,7 +349,7 @@ class App(BrightnessActions, ScreenPowerActions, ScheduleActions,
         self._poll_read_queue()
 
     def _poll_read_queue(self):
-        # 走查 E1-03：screen_action 分支直接调 screen_on/off → run_bg 内又同步调
+        # 走查 E1-03：回调里直接调 screen_on/off → run_bg 内又同步调
         # _poll_read_queue，每次重入都会多挂一条 after(150)，链数随调用次数
         # 线性增长且永不回落。用 _polling 护栏保证同时只有一条链。
         if getattr(self, "_polling", False):
@@ -365,9 +366,6 @@ class App(BrightnessActions, ScreenPowerActions, ScheduleActions,
                 kind, payload, _extra = self._read_queue.get_nowait()
             except queue.Empty:
                 break
-            if kind == "screen_action":
-                (self.screen_off if payload == "off" else self.screen_on)()
-                continue
             if kind != "done":
                 continue
             on_done, result, busy = payload

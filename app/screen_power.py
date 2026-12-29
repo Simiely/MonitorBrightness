@@ -72,9 +72,9 @@ class ScreenPowerActions:
 
         v2.04：断开行「显示」按钮排队时必须保留 anchor，否则补执行会退化成
         `screen_on()`（按当前勾选点亮），可能点亮了错误的屏。
+        P3：排队统一进单一串行队列 `_pending_actions`，不再散存两个字段。
         """
-        self._pending_screen = action
-        self._pending_anchor = anchor
+        self._pending_actions.put((action, anchor))
         label = "点亮" if action == "on" else "熄灭"
         if self._busy_action == "on":
             head = "正在唤醒中…"
@@ -89,10 +89,12 @@ class ScreenPowerActions:
 
     def _dispatch_pending_screen(self):
         """当前忙任务结束后补执行排队的那一次屏幕请求。返回是否补执行。"""
-        if self._busy or not self._pending_screen:
+        if self._busy:
             return False
-        action, self._pending_screen = self._pending_screen, None
-        anchor, self._pending_anchor = getattr(self, "_pending_anchor", None), None
+        item = self._pending_actions.take()
+        if not item:
+            return False
+        action, anchor = item
         write_event_log("补执行忙时排队的%s请求" % ("点亮" if action == "on" else "熄灭"))
         if action == "on" and anchor:
             self.topology_enable(anchor)
