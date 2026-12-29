@@ -125,4 +125,5 @@ from tests.cases_update import (  # noqa: F401
     CheckUpdateCliTest,
     UpdateActionsTest,
     UpdateSheetTest,
+    UpdateHandshakeTest,
 )

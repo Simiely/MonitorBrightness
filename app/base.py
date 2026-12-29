@@ -15,6 +15,7 @@ from core.paths import CONFIG_DIR, ERROR_FILE, ICON_FILE, LOG_DIR
 import core.config as _config
 from core.config import APP_TITLE, APP_VERSION, load_config, old_config_present
 from core.logging import write_event_log, dlog
+from core.updater import extract_ready_arg, signal_update_ready
 from core.util import ensure_utf8_stdio
 from service import current_level
 from ui.theme import PIL_OK, UI, apply_dark_theme, apply_tk_scaling, apply_dark_titlebar
@@ -519,7 +520,7 @@ def _apply_window_icon(root):
         dlog("icon.rejected", path=ICON_FILE, err="%s: %s" % (type(e).__name__, e))
 
 
-def _start_gui(args):
+def _start_gui(args, ready_file=""):
     """单实例检查通过后装配 Tk；失败路径只提示，不抛异常。"""
     if not acquire_single_instance():
         return                                  # 已有实例：已唤起其窗口，直接退出
@@ -538,6 +539,8 @@ def _start_gui(args):
     install_wheel_router(root)      # 滚轮全局路由：只装这一次，谁都不许 unbind_all
     App(root, start_minimized=("--minimized" in args))
     apply_dark_titlebar(root)
+    # P3：装配完成 → 写就绪握手；替换脚本以它（而非固定 1.5s 观察）判定成功
+    signal_update_ready(ready_file, APP_VERSION)
     root.mainloop()
 
 
@@ -573,6 +576,9 @@ def main():
     # v2.01.20：不自动迁移旧配置（用户决策：每台电脑各用各的）。
     # 旧 APPDATA 文件只在界面上提示一句，由用户决定是否手动拷贝。
     _migrate_old_logs()
+    # P3：替换脚本用 `--update-ready <握手文件>` 拉起新版本；摘掉私有参数，
+    # 其余 CLI 分支与 --minimized 判定照旧。
+    ready_file, args = extract_ready_arg(args)
     dlog("app.start", ver=APP_VERSION, argv=args,
          packaged=bool(getattr(sys, "frozen", False)),
          py="%d.%d.%d" % sys.version_info[:3])
@@ -585,4 +591,4 @@ def main():
         # 只兜 CLI 分支：GUI 有自己的 Tk 兜底与 PyInstaller 弹窗，不在这里吞掉
         _log_cli_crash(e)
         sys.exit(1)
-    _start_gui(args)
+    _start_gui(args, ready_file)

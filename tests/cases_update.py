@@ -275,9 +275,12 @@ class ApplyScriptTest(_Tmp):
         text = updater.build_apply_script(self.APP, self.STAGING, 4321, "2.16.1")
         for must in ("Local\\MonitorBrightness.UpdateApply", "WaitOne",
                      "$ExeOld", "'_internal.old'", "Undo-Update", "Clear-Temp",
-                     "Start-Sleep -Milliseconds 1500", "exit 7", "exit 0",
+                     "--update-ready", "Test-Path -LiteralPath $ReadyFile",
+                     "Stop-Process -Id $proc.Id", "exit 7", "exit 8", "exit 0",
                      "$proc.HasExited", "Add-Content -LiteralPath $LogFile"):
             self.assertIn(must, text)
+        self.assertNotIn("Start-Sleep -Milliseconds 1500", text,
+                         "P3：就绪判定不得再依赖固定 1.5s 观察")
         self.assertIn("4321", text)
         self.assertIn("'2.16.1'", text)
         self.assertIn("'D:\\Tool\\Monitor Brightness'", text)
@@ -335,6 +338,59 @@ class CheckUpdateCliTest(unittest.TestCase):
             code, out = self._run()
         self.assertEqual(code, 1)
         self.assertTrue(any("检查更新失败" in str(c) for c in out.call_args_list))
+
+
+class UpdateHandshakeTest(unittest.TestCase):
+    """P3：更新就绪握手三路径（显式 ready 成功 / 进程退出失败 / 超时）。"""
+
+    def test_script_wires_handshake_and_timeout_constants(self):
+        text = updater.build_apply_script("D:\\a", "D:\\a\\staging", 1, "2.16.1")
+        self.assertIn("AddMilliseconds(%d)" % updater.READY_TIMEOUT_MS, text)
+        self.assertIn("Start-Sleep -Milliseconds %d" % updater.READY_POLL_MS, text)
+        self.assertIn("'update-ready.flag'", text)
+
+    def test_ready_signal_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = os.path.join(tmp, "update-ready.flag")
+            self.assertTrue(updater.signal_update_ready(ready, "9.9.9"))
+            self.assertFalse(os.path.exists(ready + ".tmp"), "握手文件必须原子落盘")
+            with open(ready, encoding="utf-8") as f:
+                data = json.load(f)
+            self.assertEqual(data["version"], "9.9.9")
+            self.assertEqual(data["pid"], os.getpid())
+            verdict = updater.wait_update_ready(
+                ready, lambda: True, timeout_ms=500,
+                clock=lambda: 0.0, sleep=lambda _s: None)
+        self.assertEqual(verdict, "ready")
+
+    def test_process_exit_before_ready_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = updater.wait_update_ready(
+                os.path.join(tmp, "update-ready.flag"), lambda: False)
+        self.assertEqual(verdict, "exited")
+
+    def test_timeout_without_signal_fails(self):
+        now = [0.0]
+
+        def clock():
+            return now[0]
+
+        def sleep(sec):
+            now[0] += sec
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = updater.wait_update_ready(
+                os.path.join(tmp, "update-ready.flag"), lambda: True,
+                timeout_ms=1000, poll_ms=100, clock=clock, sleep=sleep)
+        self.assertEqual(verdict, "timeout")
+        self.assertGreaterEqual(now[0], 1.0)
+
+    def test_extract_ready_arg_strips_private_flag(self):
+        path, rest = updater.extract_ready_arg(
+            ["--minimized", "--update-ready", r"D:\a b\update-ready.flag"])
+        self.assertEqual(path, r"D:\a b\update-ready.flag")
+        self.assertEqual(rest, ["--minimized"])
+        self.assertEqual(updater.extract_ready_arg(["--list"]), ("", ["--list"]))
 
 
 class _FakeUpdateApp(update_actions.UpdateActions):
