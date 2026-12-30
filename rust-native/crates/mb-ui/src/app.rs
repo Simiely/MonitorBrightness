@@ -20,7 +20,7 @@ use crate::dialogs::{parse_range, HeirDialog, ScheduleEditor, SettingsDialog};
 use crate::kit::{BtnKind, Ctx, HitMap, Rect};
 use crate::menu;
 use crate::msgbox;
-use crate::ops::{self, Op, OpOutcome, RestoreSnapshot};
+use crate::ops::{self, Op, OpOutcome};
 use crate::present;
 use crate::theme::{blend, Theme};
 
@@ -46,7 +46,7 @@ const HIT_OFF_SEL: u32 = 320;
 const HIT_ON_SEL: u32 = 321;
 const HIT_OFF_ALL: u32 = 322;
 const HIT_ON_ALL: u32 = 323;
-const HIT_CANCEL_RESTORE: u32 = 324;
+const HIT_CANCEL_SWITCH: u32 = 324;
 const HIT_PLAN_SWITCH: u32 = 400;
 const HIT_PLAN_NEW: u32 = 401;
 const HIT_PLAN_RUN: u32 = 402;
@@ -120,8 +120,6 @@ enum Tag {
     ScreenOff,
     ScreenOn,
     ApplyTemplate,
-    RestoreLayout,
-    RestoreBrightness,
     CaptureNew,
     CaptureStore,
     SyncTasks { revert_enabled: Option<bool> },
@@ -129,10 +127,10 @@ enum Tag {
     PlanStatus,
 }
 
-struct RestoreState {
+/// 待执行的场景切换：倒计时结束后应用 `template`。
+struct SwitchState {
     left: u8,
-    label: &'static str,
-    snap: RestoreSnapshot,
+    template: SnapshotTemplate,
 }
 
 /// 「调整当前场景」浮层状态（面板内的原生 EDIT 由它持有）。
@@ -221,7 +219,7 @@ pub struct App {
     pending: Option<(Op, Tag)>,
     tag: Option<Tag>,
     slot: Arc<Mutex<Option<OpOutcome>>>,
-    restore: Option<RestoreState>,
+    switch_countdown: Option<SwitchState>,
     started_hidden: bool,
     // 自绘界面状态
     status_text: String,
@@ -311,7 +309,7 @@ impl App {
             pending: None,
             tag: None,
             slot: Arc::new(Mutex::new(None)),
-            restore: None,
+            switch_countdown: None,
             started_hidden,
             status_text: "就绪".to_string(),
             hover: None,
@@ -385,7 +383,6 @@ impl App {
             verdict,
             captured,
             new_positions,
-            restore,
             tasks,
             plan_status,
             needs_refresh,
@@ -425,47 +422,15 @@ impl App {
                     self.dispatch(Op::PlanStatus, Tag::PlanStatus);
                 }
             }
-            Some(Tag::SetLevel) => {
+            Some(Tag::SetLevel) | Some(Tag::ScreenOff) | Some(Tag::ScreenOn) => {
                 if !message.is_empty() {
                     self.set_status(&message);
-                }
-                if errors.is_empty() {
-                    if let Some(snap) = restore {
-                        self.start_restore(snap);
-                    }
-                }
-            }
-            Some(Tag::ScreenOff) | Some(Tag::ScreenOn) => {
-                if !message.is_empty() {
-                    self.set_status(&message);
-                }
-                if errors.is_empty() {
-                    if let Some(snap) = restore {
-                        self.start_restore(snap);
-                    }
                 }
             }
             Some(Tag::ApplyTemplate) => {
                 if !message.is_empty() {
                     self.set_status(&message);
                 }
-                if errors.is_empty() {
-                    if let Some(snap) = restore {
-                        self.start_restore(snap);
-                    }
-                }
-            }
-            Some(Tag::RestoreLayout) | Some(Tag::RestoreBrightness) => {
-                let text = if errors.is_empty() {
-                    if tag == Some(Tag::RestoreLayout) {
-                        "倒计时结束，已恢复原布局与亮度"
-                    } else {
-                        "倒计时结束，已恢复原亮度"
-                    }
-                } else {
-                    "恢复完成，但有失败项"
-                };
-                self.set_status(text);
             }
             Some(Tag::CaptureNew) => {
                 if let Some(tpl) = captured {
@@ -493,7 +458,7 @@ impl App {
                             let name = slot.name.clone();
                             self.save_cfg();
                             self.render_templates();
-                            self.set_status(&format!("当前画面已存入场景「{name}」"));
+                            self.set_status(&format!("当前配置已保存到「{name}」"));
                             self.sync_tasks(false, None);
                         }
                     }
@@ -690,59 +655,62 @@ impl App {
         }
     }
 
-    // ---- 倒计时恢复 ---------------------------------------------------------
+    // ---- 切换场景倒计时 -----------------------------------------------------
 
-    fn start_restore(&mut self, snap: RestoreSnapshot) {
-        if self.cfg.restore_seconds == 0 {
+    /// 切换场景：倒计时秒数 > 0 时延迟执行（期间可取消），= 0 立即执行。
+    fn switch_scene(&mut self, idx: usize, countdown: bool) {
+        let Some(tpl) = self.cfg.snapshot_templates.get(idx).cloned() else {
+            return;
+        };
+        self.cancel_switch(false);
+        if !countdown || self.cfg.restore_seconds == 0 {
+            self.dispatch(Op::ApplyTemplate { template: tpl }, Tag::ApplyTemplate);
             return;
         }
-        self.cancel_restore(false);
-        let label = match &snap {
-            RestoreSnapshot::Brightness(_) => "亮度",
-            RestoreSnapshot::Layout(_) => "布局",
-        };
-        self.restore = Some(RestoreState {
-            left: self.cfg.restore_seconds,
-            label,
-            snap,
+        let secs = self.cfg.restore_seconds;
+        self.set_status(&format!("{secs} 秒后切换到「{}」，可随时取消", tpl.name));
+        self.switch_countdown = Some(SwitchState {
+            left: secs,
+            template: tpl,
         });
         ui::set_timer(self.hwnd, TIMER_COUNTDOWN, 1000);
         self.redraw();
     }
 
-    fn cancel_restore(&mut self, notify: bool) {
-        if self.restore.take().is_some() {
+    fn cancel_switch(&mut self, notify: bool) {
+        if let Some(s) = self.switch_countdown.take() {
             ui::kill_timer(self.hwnd, TIMER_COUNTDOWN);
             self.redraw();
             if notify {
-                self.set_status("已取消倒计时恢复，保留当前设置");
+                self.set_status(&format!("已取消切换到「{}」", s.template.name));
             }
         }
     }
 
     fn on_countdown_tick(&mut self) {
-        let Some(r) = self.restore.as_mut() else {
+        let Some(s) = self.switch_countdown.as_mut() else {
             ui::kill_timer(self.hwnd, TIMER_COUNTDOWN);
             return;
         };
-        if r.left > 1 {
-            r.left -= 1;
+        if s.left > 1 {
+            s.left -= 1;
+            let left = s.left;
+            let name = s.template.name.clone();
+            self.set_status(&format!("{left} 秒后切换到「{name}」，可随时取消"));
             self.redraw();
             return;
         }
-        let Some(done) = self.restore.take() else {
+        let Some(done) = self.switch_countdown.take() else {
             return;
         };
         ui::kill_timer(self.hwnd, TIMER_COUNTDOWN);
         self.redraw();
-        match done.snap {
-            RestoreSnapshot::Brightness(levels) => {
-                self.dispatch(Op::RestoreBrightness { levels }, Tag::RestoreBrightness);
-            }
-            RestoreSnapshot::Layout(tpl) => {
-                self.dispatch(Op::RestoreLayout { template: tpl }, Tag::RestoreLayout);
-            }
-        }
+        self.dispatch(
+            Op::ApplyTemplate {
+                template: done.template,
+            },
+            Tag::ApplyTemplate,
+        );
     }
 
     // ---- 动作 ---------------------------------------------------------------
@@ -804,19 +772,6 @@ impl App {
             heir = Some(chosen);
         }
         self.dispatch(Op::ScreenOff { indices, heir }, Tag::ScreenOff);
-    }
-
-    fn execute_template(&mut self, idx: usize, with_restore: bool) {
-        let Some(tpl) = self.cfg.snapshot_templates.get(idx).cloned() else {
-            return;
-        };
-        self.dispatch(
-            Op::ApplyTemplate {
-                template: tpl,
-                capture_before: with_restore,
-            },
-            Tag::ApplyTemplate,
-        );
     }
 
     fn sync_tasks(&mut self, allow_disable: bool, revert_enabled: Option<bool>) {
@@ -909,7 +864,7 @@ impl App {
                 msgbox::message_box(
                     self.hwnd,
                     "输入不合法",
-                    "倒计时恢复秒数必须是 0-60 的整数。",
+                    "切换场景倒计时秒数必须是 0-60 的整数。",
                     true,
                 );
                 return;
@@ -1142,7 +1097,7 @@ impl App {
             msgbox::message_box(self.hwnd, "无法执行", "计划引用的场景已不存在。", true);
             return;
         };
-        self.execute_template(tidx, true);
+        self.switch_scene(tidx, false);
     }
 
     // ---- 设置 / 说明 / 更新 --------------------------------------------------
@@ -1212,9 +1167,9 @@ impl App {
         msgbox::message_box(
             self.hwnd,
             "使用说明",
-            "场景台：左侧是场景簿，右侧舞台实时显示每块屏的亮灭与亮度；点场景卡预览，双击立即执行，点「调整当前场景」修改名称、亮灭与亮度。\n\
+            "场景台：左侧是场景簿，右侧舞台实时显示每块屏的亮灭与亮度；点场景卡预览，双击卡片或点「应用场景」切换场景，点「调整当前场景」修改名称、亮灭与亮度。\n\
 亮度与熄屏：点击屏幕或标签选中（Ctrl/Shift 多选），拖动滑块松手写回；熄灭主屏前会先确认接任主屏。\n\
-倒计时恢复：亮度或布局改动后会按设定的秒数自动还原原状态，期间可点「取消」保留当前设置。\n\
+切换场景倒计时：切换场景前按设定秒数倒计时，期间可点「取消」；设为 0 则立即切换。\n\
 定时恢复：按星期与时间设定切换点，到点由系统计划任务直接执行对应场景，不弹窗；程序退出后仍生效。\n\
 托盘：启用托盘后点关闭按钮隐藏到通知区域，右键托盘图标可快速整组熄灭/点亮与启停定时恢复。",
             false,
@@ -1797,7 +1752,7 @@ impl App {
                 );
                 ctx.button(
                     restore_r,
-                    "还原场景",
+                    "应用场景",
                     None,
                     BtnKind::Normal,
                     true,
@@ -1807,7 +1762,7 @@ impl App {
                 self.hits.add(restore_r, HIT_RESTORE_SCENE);
                 ctx.button(
                     store_r,
-                    "存入场景",
+                    "保存配置",
                     None,
                     BtnKind::Primary,
                     true,
@@ -2287,8 +2242,8 @@ impl App {
         );
         self.hits.add(on_all, HIT_ON_ALL);
 
-        if let Some(r) = &self.restore {
-            let text = format!("{} 秒后自动还原原{}", r.left, r.label);
+        if let Some(s) = &self.switch_countdown {
+            let text = format!("{} 秒后切换到「{}」", s.left, s.template.name);
             let cancel_r = Rect::new(ir - 56, py, 56, 28);
             ctx.button(
                 cancel_r,
@@ -2296,17 +2251,18 @@ impl App {
                 None,
                 BtnKind::Normal,
                 true,
-                hover == Some(HIT_CANCEL_RESTORE),
+                hover == Some(HIT_CANCEL_SWITCH),
                 false,
             );
-            self.hits.add(cancel_r, HIT_CANCEL_RESTORE);
+            self.hits.add(cancel_r, HIT_CANCEL_SWITCH);
+            let text_x = ix + 304 + 84 + 8;
             c.text_in(
                 t.warn,
                 11,
                 false,
-                ir - 56 - 8 - 220,
+                text_x,
                 py,
-                220,
+                cancel_r.x - text_x - 8,
                 28,
                 &text,
                 TextAlign::Right,
@@ -2680,7 +2636,7 @@ impl App {
             sec3_y,
             280,
             16,
-            "倒计时恢复",
+            "切换场景倒计时",
             TextAlign::Left,
             false,
         );
@@ -2693,7 +2649,7 @@ impl App {
             lay.restore_box.y,
             p.x + p.w - 12 - (lay.restore_box.x + lay.restore_box.w + 7),
             28,
-            "秒后还原布局，可随时取消",
+            "秒后执行，可随时取消",
             TextAlign::Left,
             true,
         );
@@ -2709,7 +2665,7 @@ impl App {
         self.hits.add(lay.btn_cancel, HIT_Q_CANCEL);
         ctx.button(
             lay.btn_save,
-            "保存场景",
+            "保存配置",
             None,
             BtnKind::Primary,
             true,
@@ -2838,7 +2794,7 @@ impl App {
                 if i < self.cfg.snapshot_templates.len() {
                     self.selected_tpl = Some(i);
                     ui::invalidate(hwnd);
-                    self.execute_template(i, true);
+                    self.switch_scene(i, true);
                 }
             } else if (HIT_MON_BASE..HIT_MON_BASE + 32).contains(&id) {
                 // 双击显示器标签：重命名（清空输入框即恢复默认名称）
@@ -2957,7 +2913,7 @@ impl App {
             HIT_QUICK => self.open_quick(false),
             HIT_RESTORE_SCENE => {
                 if let Some(idx) = self.selected_tpl {
-                    self.execute_template(idx, false);
+                    self.switch_scene(idx, true);
                 }
             }
             HIT_STORE_SCENE => self.dispatch(Op::CaptureTemplate, Tag::CaptureStore),
@@ -2977,7 +2933,7 @@ impl App {
                 let all: Vec<u32> = self.monitors.iter().map(|m| m.index).collect();
                 self.screen_on(all);
             }
-            HIT_CANCEL_RESTORE => self.cancel_restore(true),
+            HIT_CANCEL_SWITCH => self.cancel_switch(true),
             HIT_PLAN_SWITCH => {
                 let on = !self.cfg.enabled;
                 self.toggle_plan_enabled(on);

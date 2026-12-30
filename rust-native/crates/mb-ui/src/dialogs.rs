@@ -265,7 +265,7 @@ impl SettingsDialog {
             message_box(
                 hwnd,
                 "输入不合法",
-                "倒计时恢复秒数必须是 0-60 的整数。",
+                "切换场景倒计时秒数必须是 0-60 的整数。",
                 true,
             );
             return;
@@ -371,7 +371,7 @@ impl SettingsDialog {
             242,
             420,
             18,
-            "倒计时恢复秒数（0–60，默认 3）",
+            "切换场景倒计时秒数（0–60，默认 3）",
             TextAlign::Left,
             false,
         );
