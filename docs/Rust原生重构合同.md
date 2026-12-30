@@ -376,6 +376,11 @@ Stop-Process -Id $p.Id -Force
 
 - 说明：第二轮测量中出现 1 次异常采样（4 线程 / 1.57 MB，进程疑似未完成初始化，同轮其余两次 6.86/6.77）；该异常样本不影响上述结论，但说明测量环境存在抖动，Working Set 余量属噪声量级，后续若需拉开余量应按 12.3 建议评估（勿做清空 Working Set 之类假优化）。
 - 2026-12-30 后续 UI 修正（状态行右缘与画布右边界 884 对齐、计划状态列右缘与卡片内容右边界对齐并收窄模板名区、自检/更新入口文案更新）后：`cargo test --workspace --offline` 151 passed、clippy 0 警告；release 体积 727,552 B（+512 B），其余资源指标未重测（仅绘制坐标与文案变更，截图复核见 `C:\Temp\mbshots\fix-main-0.png`、`fix-settings-0.png`）。
+- 2026-12-30 后续修补与 CI 实跑补记：
+  - 字体：同字体/字号/颜色下 Rust 自绘与 Python/Tk 截图逐像素对比完全一致（差异 0），小字发虚根因为 12–15px 中文使用真 Bold（系统仅 Regular/Bold/Light，无中文 Semibold 可换）；`bfd18c4` 起自绘文字统一 `FW_NORMAL`，层级靠字号/字色区分。
+  - 舞台：`fd20e24` 将裁剪区域向上扩 4px，修复选中显示器顶部蓝色描边被裁掉的问题。
+  - 发布：推送 tag `rust-v2.16.9`（指向 `fd20e24`）触发 `release-rust.yml`（run `52710071157`）全步骤 success，已发布 prerelease `https://github.com/Simiely/MonitorBrightness/releases/tag/rust-v2.16.9`；资产 `MonitorBrightness-rust-2.16.9-win-x64.zip` 418,229 B、SHA256 `aa3327cf2faa9db15e9eeb106c1f75fe9f233bd8751187c930f07e91c9a6dc18`，下载实测 zip 内仅 `MonitorBrightness.exe`（766,464 B）。此前「workflow 尚未在 CI 实跑」由本次实跑覆盖。
+  - 应用内在线检查/下载/解压仍未接入（见 13.1），当前更新方式为手动下载 Release zip，替换器与回滚路径已验证可用。
 
 ### 13.3 旧配置迁移、任务计划切换与 Python 回退演练
 
