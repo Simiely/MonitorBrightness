@@ -15,7 +15,8 @@ use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, REC
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{
     CreateFontIndirectW, CreateSolidBrush, GetSysColorBrush, InvalidateRect, SetBkColor, SetBkMode,
-    SetTextColor, UpdateWindow, COLOR_WINDOW, HBRUSH, HDC, HFONT, OPAQUE, TRANSPARENT,
+    SetTextColor, UpdateWindow, CLEARTYPE_QUALITY, COLOR_WINDOW, DEFAULT_CHARSET, HBRUSH, HDC,
+    HFONT, LOGFONTW, OPAQUE, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
@@ -39,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     SystemParametersInfoW, TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW,
     CS_VREDRAW, HICON, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
-    MF_SEPARATOR, MF_STRING, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SPI_GETWORKAREA, SWP_NOACTIVATE,
+    MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE,
     SWP_NOZORDER, SW_HIDE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_LEFTALIGN,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CTLCOLORSTATIC,
     WM_DESTROY, WM_DPICHANGED, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_SETFONT, WNDCLASSEXW,
@@ -319,23 +320,19 @@ fn font_for_dpi(dpi: u32) -> HFONT {
     if let Some(f) = FONTS.with(|m| m.borrow().get(&dpi).copied()) {
         return f;
     }
-    let mut ncm = NONCLIENTMETRICSW {
-        cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
+    // 与自绘文字一致：微软雅黑 UI、正文 13px、ClearType（原生 EDIT 控件同为深色风格）
+    let mut lf = LOGFONTW {
+        lfHeight: -scale(dpi.max(96), 13),
+        lfWeight: 400,
+        lfCharSet: DEFAULT_CHARSET,
+        lfQuality: CLEARTYPE_QUALITY,
         ..Default::default()
     };
-    let ok = unsafe {
-        SystemParametersInfoW(
-            SPI_GETNONCLIENTMETRICS,
-            ncm.cbSize,
-            Some(&mut ncm as *mut _ as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-    };
-    let font = if ok.is_ok() {
-        unsafe { CreateFontIndirectW(&ncm.lfMessageFont) }
-    } else {
-        HFONT::default()
-    };
+    let face = wide("Microsoft YaHei UI");
+    for (i, ch) in face.iter().take(31).enumerate() {
+        lf.lfFaceName[i] = *ch;
+    }
+    let font = unsafe { CreateFontIndirectW(&lf) };
     FONTS.with(|m| m.borrow_mut().insert(dpi, font));
     font
 }

@@ -71,9 +71,24 @@ fn pen(color: Color, width_px: i32) -> HPEN {
     p
 }
 
+/// 界面字阶：把调用方写的逻辑字号归一化到统一的 UI 标准档位（96 DPI 下）：
+/// 12 次要 / 13 正文 / 14 小标题 / 15 强调 / 18 标题 / 36 大数值，
+/// 避免各处 10–14px 参差不齐、整体偏小。
+fn ui_text_px(px: i32) -> i32 {
+    match px {
+        0..=10 => 12,
+        11 | 12 => 13,
+        13 => 14,
+        14 | 15 => 15,
+        16..=24 => 18,
+        25..=34 => 36,
+        _ => px + 4,
+    }
+}
+
 fn font(dpi: u32, px: i32, bold: bool, face: u8) -> HFONT {
-    // 中文字形最小 12px：10/11px 的微软雅黑笔画过细，在深色底上容易发虚
-    let px = if face == FACE_ICON { px } else { px.max(12) };
+    // 文字走统一字阶（图标字体保持原尺寸）
+    let px = if face == FACE_ICON { px } else { ui_text_px(px) };
     let key = (dpi, px, bold, face);
     if let Some(f) = FONTS.with(|m| m.borrow().get(&key).copied()) {
         return f;

@@ -53,11 +53,16 @@ pub struct MessageDialog {
     hits: HitMap,
 }
 
+/// 正文实际渲染字号（与 paint.rs 的统一字阶一致：传入 12 会映射到 13px）
+const BODY_PX: i32 = 13;
+const BODY_LINE_H: i32 = 21;
+
 impl MessageDialog {
     fn dialog_height(&self) -> i32 {
         let body_w = MD_W - if self.error { 60 } else { 36 };
-        let lines = estimate_lines(&self.text, body_w, 12);
-        46 + lines * 20 + 10 + 60
+        // 多留 1 行余量，避免长文（如使用说明）底部被裁切
+        let lines = estimate_lines(&self.text, body_w, BODY_PX) + 1;
+        50 + lines * BODY_LINE_H + 10 + 60
     }
 
     fn close(&mut self, hwnd: Hwnd, value: bool) {

@@ -2455,7 +2455,7 @@ impl App {
             lay.restore_box.y,
             p.x + p.w - 12 - (lay.restore_box.x + lay.restore_box.w + 7),
             28,
-            "秒后还原原布局与亮度，可随时取消",
+            "秒后还原布局，可随时取消",
             TextAlign::Left,
             true,
         );
@@ -2503,7 +2503,7 @@ impl App {
             STATUS_Y + 1,
             240,
             30,
-            &format!("v{APP_VERSION} · 原生 Win32 · 无 Python / WebView"),
+            &format!("v{APP_VERSION} · 原生 Win32"),
             TextAlign::Right,
             true,
         );
