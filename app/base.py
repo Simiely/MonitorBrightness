@@ -14,25 +14,27 @@ import tkinter as tk
 from core.paths import CONFIG_DIR, ERROR_FILE, ICON_FILE, LOG_DIR
 import core.config as _config
 from core.config import APP_TITLE, APP_VERSION, load_config, old_config_present
-from core.logging import _write_event_log, dlog
-from core.util import _ensure_utf8_stdio
+from core.logging import write_event_log, dlog
+from core.updater import extract_ready_arg, signal_update_ready
+from core.util import ensure_utf8_stdio
 from service import current_level
 from ui.theme import PIL_OK, UI, apply_dark_theme, apply_tk_scaling, apply_dark_titlebar
 from ui.widgets import Button, ScrollArea
 from ui.sheets import DarkBox, HelpSheet, SettingsSheet
 from ui.panels import BrightnessPanel, MonitorPanel, StatusCard
 from ui.snapshot_panel import SnapshotPanel
-from app.diag import _DiagActions
-from app.settings import _SettingsActions
-from app.brightness import _BrightnessActions
-from app.screen_power import _ScreenPowerActions
-from app.schedule import _ScheduleActions
-from app.snapshot_actions import _SnapshotActions
-from app.layout import _LayoutActions
-from app.cli_entry import _run_cli
+from app.diag import DiagActions
+from app.serial_queue import SerialQueue
+from app.settings import SettingsActions
+from app.brightness import BrightnessActions
+from app.screen_power import ScreenPowerActions
+from app.schedule import ScheduleActions
+from app.snapshot_actions import SnapshotActions
+from app.layout import LayoutActions
+from app.cli_entry import run_cli
 from app.runtime_state import RUNTIME_STATE
-from app.topology_actions import _TopologyActions
-from app.update_actions import _UpdateActions
+from app.topology_actions import TopologyActions
+from app.update_actions import UpdateActions
 
 
 def _migrate_old_logs():
@@ -67,7 +69,7 @@ def _raster_line(x0, y0, x1, y1, thick=2):
     return pts
 
 
-def _route_wheel(event):
+def route_wheel(event):
     """把滚轮事件交给鼠标下最近的「可滚动容器」。
 
     为什么不再让各个容器自己 bind_all：Tk 的 `unbind_all("<MouseWheel>")`
@@ -90,23 +92,55 @@ def _route_wheel(event):
 
 def install_wheel_router(root):
     """进程级滚轮路由：只装一次（main 里调），谁都不许 unbind_all。"""
-    root.bind_all("<MouseWheel>", _route_wheel, add="+")
+    root.bind_all("<MouseWheel>", route_wheel, add="+")
 
 
-class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
-          _SnapshotActions, _LayoutActions, _TopologyActions,
-          _SettingsActions, _DiagActions, _UpdateActions):
-    """协调者：服务调用、异步编排、弹窗；界面细节都在上面的控件里。"""
+class App:
+    """协调者：只负责装配与生命周期；动作由 9 个控制器对象组合承担。
+
+    P3：以前是 9 个动作 mixin 多重继承。现在方法搬进控制器类（各自文件不变），
+    App 在 `_init_controllers` 里注入自己并持有它们；对调用方仍是
+    `app.monitor_on()` 这一套名字（`__getattr__` 分派到对应控制器）。
+    """
 
     def __init__(self, root, start_minimized=False):
         """装配窗口。四段拆开是为了让每段能单独看懂（v2.03.0 U5）：
         窗口设置 → 状态初始化 → UI 装配 → 启动序列，顺序不能变。"""
         self.root = root
         self.tray = None
+        self._init_controllers()
         self._init_window()
         self._init_state()
         self._build_ui()
         self._start(start_minimized)
+
+    def _init_controllers(self):
+        """组合装配动作控制器（P3）。控制器共享 App 状态字典（见 app/controller.py）。"""
+        self._ctl_brightness = BrightnessActions(self)
+        self._ctl_screen_power = ScreenPowerActions(self)
+        self._ctl_schedule = ScheduleActions(self)
+        self._ctl_snapshots = SnapshotActions(self)
+        self._ctl_layout = LayoutActions(self)
+        self._ctl_topology = TopologyActions(self)
+        self._ctl_settings = SettingsActions(self)
+        self._ctl_diag = DiagActions(self)
+        self._ctl_updates = UpdateActions(self)
+        self._controllers = (
+            self._ctl_brightness, self._ctl_screen_power, self._ctl_schedule,
+            self._ctl_snapshots, self._ctl_layout, self._ctl_topology,
+            self._ctl_settings, self._ctl_diag, self._ctl_updates,
+        )
+
+    def __getattr__(self, name):
+        """动作分派：名字定义在某个控制器类上 → 返回该控制器上的绑定方法。
+
+        组合化之后，界面回调、控制器互调与既有调用 `app.xxx(...)` 都不用改。
+        """
+        for ctrl in self.__dict__.get("_controllers", ()):
+            if hasattr(type(ctrl), name):
+                return getattr(ctrl, name)
+        raise AttributeError("'%s' object has no attribute '%r'"
+                             % (type(self).__name__, name))
 
     def _init_window(self):
         """窗口标题 / 尺寸策略 / 深色标题栏。"""
@@ -139,8 +173,8 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._bg_tasks = 0
         self._busy = False
         self._busy_action = None      # 当前忙任务对应的屏幕动作（"on"/"off"/None）
-        self._pending_screen = None   # 忙时最后一次点击，结束后补执行一次
-        self._pending_anchor = None   # 「显示」按钮排队时保留具体锚点
+        # 忙时最后一次点击的单一串行队列（P3）：负载 (动作, 锚点)，结束后补执行一次
+        self._pending_actions = SerialQueue()
 
         # 启动时**不猜**屏幕状态：unknown 直到第一次「检测」拿到真实读数。
         # v2.01.0：以前这里从配置里读 screen_state，等于把上次的记账当成当前事实。
@@ -249,7 +283,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         # 延迟到首屏探测之后，避免被启动期的其它状态文案盖掉。
         old_cfg = old_config_present()
         if old_cfg:
-            _write_event_log("检测到旧版配置（未自动迁移）：%s" % old_cfg)
+            write_event_log("检测到旧版配置（未自动迁移）：%s" % old_cfg)
             self.root.after(1400, lambda p=old_cfg: self.status_var.set(
                 "旧版配置在 %s；要沿用就手动复制 config.json 到程序目录" % p))
 
@@ -347,7 +381,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
         self._poll_read_queue()
 
     def _poll_read_queue(self):
-        # 走查 E1-03：screen_action 分支直接调 screen_on/off → run_bg 内又同步调
+        # 走查 E1-03：回调里直接调 screen_on/off → run_bg 内又同步调
         # _poll_read_queue，每次重入都会多挂一条 after(150)，链数随调用次数
         # 线性增长且永不回落。用 _polling 护栏保证同时只有一条链。
         if getattr(self, "_polling", False):
@@ -364,9 +398,6 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
                 kind, payload, _extra = self._read_queue.get_nowait()
             except queue.Empty:
                 break
-            if kind == "screen_action":
-                (self.screen_off if payload == "off" else self.screen_on)()
-                continue
             if kind != "done":
                 continue
             on_done, result, busy = payload
@@ -440,7 +471,7 @@ class App(_BrightnessActions, _ScreenPowerActions, _ScheduleActions,
             pass
         short = "%s: %s" % (getattr(exc, "__name__", "错误"), val)
         try:
-            _write_event_log("界面异常 %s" % short)
+            write_event_log("界面异常 %s" % short)
         except Exception:
             pass
         try:
@@ -519,7 +550,7 @@ def _apply_window_icon(root):
         dlog("icon.rejected", path=ICON_FILE, err="%s: %s" % (type(e).__name__, e))
 
 
-def _start_gui(args):
+def _start_gui(args, ready_file=""):
     """单实例检查通过后装配 Tk；失败路径只提示，不抛异常。"""
     if not acquire_single_instance():
         return                                  # 已有实例：已唤起其窗口，直接退出
@@ -538,13 +569,15 @@ def _start_gui(args):
     install_wheel_router(root)      # 滚轮全局路由：只装这一次，谁都不许 unbind_all
     App(root, start_minimized=("--minimized" in args))
     apply_dark_titlebar(root)
+    # P3：装配完成 → 写就绪握手；替换脚本以它（而非固定 1.5s 观察）判定成功
+    signal_update_ready(ready_file, APP_VERSION)
     root.mainloop()
 
 
 def _log_cli_crash(exc):
     """CLI 路径的未捕获异常兜底（v2.07.0）。
 
-    打包成 --windowed 后 `sys.stderr` 是 None，`_err()` 写不出来；到点执行失败时
+    打包成 --windowed 后 `sys.stderr` 是 None，`write_err()` 写不出来；到点执行失败时
     任务计划程序只留一个退出码 1，**原因彻底丢失**。这里把完整堆栈写进 error.log，
     事件日志留一行摘要 —— 用户排障不用再靠猜。
     """
@@ -556,7 +589,7 @@ def _log_cli_crash(exc):
     except Exception:
         pass
     try:
-        _write_event_log("命令行执行异常：%s: %s" % (type(exc).__name__, exc))
+        write_event_log("命令行执行异常：%s: %s" % (type(exc).__name__, exc))
     except Exception:
         pass
     try:
@@ -568,16 +601,19 @@ def _log_cli_crash(exc):
 def main():
     args = sys.argv[1:]
     # v2.06.1：先把 stdio 固定成 UTF-8，否则重定向/管道下继承代码页写不了中文，
-    # --selftest / --diag 的中文行会被 _out 的兜底静默吞掉。
-    _ensure_utf8_stdio()
+    # --selftest / --diag 的中文行会被 write_out 的兜底静默吞掉。
+    ensure_utf8_stdio()
     # v2.01.20：不自动迁移旧配置（用户决策：每台电脑各用各的）。
     # 旧 APPDATA 文件只在界面上提示一句，由用户决定是否手动拷贝。
     _migrate_old_logs()
+    # P3：替换脚本用 `--update-ready <握手文件>` 拉起新版本；摘掉私有参数，
+    # 其余 CLI 分支与 --minimized 判定照旧。
+    ready_file, args = extract_ready_arg(args)
     dlog("app.start", ver=APP_VERSION, argv=args,
          packaged=bool(getattr(sys, "frozen", False)),
          py="%d.%d.%d" % sys.version_info[:3])
     try:
-        if _run_cli(args):
+        if run_cli(args):
             return
     except SystemExit:
         raise
@@ -585,4 +621,4 @@ def main():
         # 只兜 CLI 分支：GUI 有自己的 Tk 兜底与 PyInstaller 弹窗，不在这里吞掉
         _log_cli_crash(e)
         sys.exit(1)
-    _start_gui(args)
+    _start_gui(args, ready_file)

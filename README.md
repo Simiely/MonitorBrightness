@@ -148,6 +148,6 @@ python -m unittest discover -s tests -v
 | [`AGENTS.md`](AGENTS.md) | 给 AI / 未来自己的项目规则、关键坑、常用命令 |
 | [`DEVELOPMENT.md`](DEVELOPMENT.md) | 架构总览 + 13 篇问题记录索引 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本变更记录 |
-| [`rules/坑位.md`](rules/坑位.md) | 全部关键坑（60 条，`AGENTS.md` 只留最该先看的 5 条） |
+| [`rules/坑位.md`](rules/坑位.md) | 全部关键坑清单（`AGENTS.md` 只留最该先看的 5 条） |
 
 文档组织遵循 [knowledge-base 单项目规范](https://github.com/Simiely/knowledge-base)。

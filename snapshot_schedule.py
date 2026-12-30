@@ -24,12 +24,15 @@ from datetime import datetime, timedelta
 
 from domain.timeutil import parse_hhmm
 from core.logging import dlog
-from core.util import _short_dt
-from schedule import (
-    _LEGACY_TASKS, _fp_text, _ps, _ps_quote, _ps_script, _ps_trigger_expr,
-    _read_task_xml, _same_path, _settings_block, _slot_trigger_fingerprint,
-    _task_definition, _xml_flag, _xml_trigger_fingerprint,
+from core.task_scheduler import (
+    fp_text, run_ps, ps_quote, ps_script, ps_trigger_expr,
+    read_task_xml, same_path, settings_block, slot_trigger_fingerprint,
+    task_definition, xml_flag, xml_trigger_fingerprint,
+    can_take, is_owner_match, owner_signature as _owner_signature,
+    ownership_lines, settings_command, task_action,
 )
+from core.util import short_dt
+from schedule_report import LEGACY_TASKS
 
 TASK_PREFIX = "MonitorBrightness_Snapshot"
 TASK_SNAPSHOT = TASK_PREFIX          # v2.05.0 的单任务名：只用于清理，不再创建
@@ -37,7 +40,7 @@ TASK_SNAPSHOT = TASK_PREFIX          # v2.05.0 的单任务名：只用于清理
 # 历史名：只可能由本安装的旧版本建过，属于"该清"的范围。
 # ⚠️ 档位族（`MonitorBrightness_Schedule` / `_CatchUp`）**不在**这里 —— 它们由
 #    `schedule.py` 自己管，快照无权删（v2.08.2 之前会把它们一起删掉，见 D5/D9）。
-LEGACY_NAMES = (TASK_SNAPSHOT,) + tuple(_LEGACY_TASKS)
+LEGACY_NAMES = (TASK_SNAPSHOT,) + tuple(LEGACY_TASKS)
 
 # v2.07.0：每日对账任务。到点由它自己跑一次 `--ensure-snapshot-schedule`，
 # 把「配置」和「Windows 里真实存在的任务」重新对齐。程序不常驻，只能靠系统拉起。
@@ -65,15 +68,15 @@ def _template_name(cfg, schedule):
     return "布局模板"
 
 
+def _entry_script():
+    """源码态任务要执行的入口脚本（monitor_brightness.py）。"""
+    root = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(root, "monitor_brightness.py")
+
+
 def _action_for(arg):
     """(可执行文件, 参数) —— 源码态必须把脚本路径写进参数，否则任务只会启动 pythonw。"""
-    if getattr(sys, "frozen", False):
-        return sys.executable, arg
-    root = os.path.dirname(os.path.abspath(__file__))
-    script = os.path.join(root, "monitor_brightness.py")
-    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    runner = pyw if os.path.exists(pyw) else sys.executable
-    return runner, '"%s" %s' % (script, arg)
+    return task_action(arg, _entry_script())
 
 
 def _action_arg(task_id=None):
@@ -85,53 +88,22 @@ def _action_arg(task_id=None):
 
 
 def _settings_line():
-    return ("$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable "
-            "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
-            "-MultipleInstances IgnoreNew "
-            # v2.07.0：失败重试。只给 RestartCount 不生效，必须同时给 RestartInterval。
-            # 亮度/拓扑本身幂等，失败多是瞬时原因（屏刚从睡眠醒、DDC 没就绪），
-            # 重试 3 次 × 1 分钟能把"偶发失败等下一个计划点"变成 1 分钟内自愈。
-            "-RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) "
-            "-ExecutionTimeLimit (New-TimeSpan -Minutes 10)")
+    """v2.07.0：失败重试 3 次 × 1 分钟（亮度/拓扑幂等，瞬时失败可自愈）。"""
+    return settings_command(
+        restart_count=_TASK_RESTART_COUNT,
+        restart_interval_minutes=1,
+        exec_limit_minutes=10,
+    )
 
 
 def owner_signature():
-    """(可执行文件, 源码态脚本路径)。冻结态第二个是空串。
-
-    Windows 已经替我们存了"属主指针"：任务的 action 里写着是谁建的。
-    归属只认这个，不认任务名前缀 —— 前缀只能说明"名字长得像"。
-    """
-    exe, _arg = _action_for("")
-    if getattr(sys, "frozen", False):
-        return exe, ""
-    return exe, os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             "monitor_brightness.py")
+    """(可执行文件, 源码态脚本路径)。冻结态第二个是空串。"""
+    return _owner_signature(_entry_script())
 
 
 def _ownership_lines():
-    """PowerShell 归属判据：`Is-Mine <task>` 为真 = 这条任务由本安装创建。
-
-    冻结态比 `Execute`；源码态 `Execute` 是 pythonw.exe（同一台机器上多个检出
-    会完全一样），必须再比 `Arguments` 里的脚本路径。`Execute` 读回来是注册时
-    写入的原样字符串（可能带引号），所以先去引号再比。
-    """
-    exe, script = owner_signature()
-    return [
-        "$me = %s" % _ps_quote(exe),
-        "$meScript = %s" % _ps_quote(script),
-        "$meL = $me.ToLower()",
-        "$scL = $meScript.ToLower()",
-        "function Is-Mine($t) {",
-        "  if (-not $t) { return $false }",
-        "  $a = @($t.Actions)[0]",
-        "  if (-not $a) { return $false }",
-        "  $ex = ([string]$a.Execute) -replace '\"', ''",
-        "  if ($ex.Trim().ToLower() -ne $meL) { return $false }",
-        "  if ($scL -and -not ([string]$a.Arguments).ToLower().Contains($scL)) "
-        "{ return $false }",
-        "  return $true",
-        "}",
-    ]
+    """PowerShell 归属判据：`Is-Mine <task>` 为真 = 这条任务由本安装创建。"""
+    return ownership_lines(*owner_signature())
 
 
 def _prune_lines(keep, include_selfcheck=False):
@@ -148,8 +120,8 @@ def _prune_lines(keep, include_selfcheck=False):
     if include_selfcheck:
         watched.append(SELF_CHECK)
     return [
-        "$keep = @(%s)" % ", ".join(_ps_quote(x) for x in keep),
-        "$watched = @(%s)" % ", ".join(_ps_quote(x) for x in watched),
+        "$keep = @(%s)" % ", ".join(ps_quote(x) for x in keep),
+        "$watched = @(%s)" % ", ".join(ps_quote(x) for x in watched),
         "foreach ($t in @(Get-ScheduledTask -ErrorAction SilentlyContinue)) {",
         "  $n = [string]$t.TaskName",
         "  if (-not ($n -like '%s_*' -or $watched -contains $n)) { continue }"
@@ -176,6 +148,57 @@ def parse_pruned(text):
     return names
 
 
+def _snapshot_task_lines(i, cfg, t, exe):
+    """单条快照计划的注册/原地更新语句（Set 保留上次运行记录）。"""
+    _exe, arg = _action_arg(t["id"])
+    name = task_name(t)
+    return [
+        "$a%d = New-ScheduledTaskAction -Execute %s -Argument %s"
+        % (i, ps_quote(exe), ps_quote(arg)),
+        "$t%d = %s" % (i, ps_trigger_expr(t)),
+        "$old%d = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue"
+        % (i, ps_quote(name)),
+        "if ($old%d) {" % i,
+        "  Set-ScheduledTask -TaskName %s -Action $a%d -Trigger $t%d "
+        "-Settings $settings -ErrorAction Stop | Out-Null" % (ps_quote(name), i, i),
+        "} else {",
+        "  Register-ScheduledTask -TaskName %s -Action $a%d -Trigger $t%d "
+        "-Settings $settings -Description %s | Out-Null"
+        % (ps_quote(name), i, i,
+           ps_quote("MonitorBrightness 布局：%s" % _template_name(cfg, t))),
+        "}",
+    ]
+
+
+def _selfcheck_lines():
+    """每日对账任务（v2.07.0）+ 收尾输出。
+
+    它失败不影响主任务注册，所以整段用 SilentlyContinue，且不计入 TASKS。
+    """
+    return [
+        "$sca = New-ScheduledTaskAction -Execute %s -Argument %s"
+        % (ps_quote(_action_for("--ensure-snapshot-schedule")[0]),
+           ps_quote(_action_for("--ensure-snapshot-schedule")[1])),
+        "$sct = New-ScheduledTaskTrigger -Daily -At %s" % ps_quote(SELF_CHECK_TIME),
+        "$scold = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue"
+        % ps_quote(SELF_CHECK),
+        "if ($scold) {",
+        "  Set-ScheduledTask -TaskName %s -Action $sca -Trigger $sct "
+        "-Settings $settings -ErrorAction SilentlyContinue | Out-Null"
+        % ps_quote(SELF_CHECK),
+        "} else {",
+        "  Register-ScheduledTask -TaskName %s -Action $sca -Trigger $sct "
+        "-Settings $settings -Description %s -ErrorAction SilentlyContinue | Out-Null"
+        % (ps_quote(SELF_CHECK),
+           ps_quote("MonitorBrightness 每日对账：把计划任务与配置对齐")),
+        "}",
+        "$n = @(Get-ScheduledTask -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.TaskName -like '%s_*' }).Count" % TASK_PREFIX,
+        "Write-Output ('TASKS=' + $n)",
+        "Write-Output 'REGISTER_OK'",
+    ]
+
+
 def build_register_script(cfg, prune=True):
     """注册/更新本配置需要的任务。
 
@@ -198,49 +221,9 @@ def build_register_script(cfg, prune=True):
         # 2) 逐条注册/原地更新（Set 保留上次运行记录）
     ]
     for i, t in enumerate(tasks):
-        _exe, arg = _action_arg(t["id"])
-        name = task_name(t)
-        lines += [
-            "$a%d = New-ScheduledTaskAction -Execute %s -Argument %s"
-            % (i, _ps_quote(exe), _ps_quote(arg)),
-            "$t%d = %s" % (i, _ps_trigger_expr(t)),
-            "$old%d = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue"
-            % (i, _ps_quote(name)),
-            "if ($old%d) {" % i,
-            "  Set-ScheduledTask -TaskName %s -Action $a%d -Trigger $t%d "
-            "-Settings $settings -ErrorAction Stop | Out-Null" % (_ps_quote(name), i, i),
-            "} else {",
-            "  Register-ScheduledTask -TaskName %s -Action $a%d -Trigger $t%d "
-            "-Settings $settings -Description %s | Out-Null"
-            % (_ps_quote(name), i, i,
-               _ps_quote("MonitorBrightness 布局：%s" % _template_name(cfg, t))),
-            "}",
-        ]
-    lines += [
-        # 3) 每日对账任务（v2.07.0）：到点自己跑一次 --ensure-snapshot-schedule。
-        #    它失败不影响主任务注册，所以整段用 SilentlyContinue，且不计入 TASKS。
-        "$sca = New-ScheduledTaskAction -Execute %s -Argument %s"
-        % (_ps_quote(_action_for("--ensure-snapshot-schedule")[0]),
-           _ps_quote(_action_for("--ensure-snapshot-schedule")[1])),
-        "$sct = New-ScheduledTaskTrigger -Daily -At %s" % _ps_quote(SELF_CHECK_TIME),
-        "$scold = Get-ScheduledTask -TaskName %s -ErrorAction SilentlyContinue"
-        % _ps_quote(SELF_CHECK),
-        "if ($scold) {",
-        "  Set-ScheduledTask -TaskName %s -Action $sca -Trigger $sct "
-        "-Settings $settings -ErrorAction SilentlyContinue | Out-Null"
-        % _ps_quote(SELF_CHECK),
-        "} else {",
-        "  Register-ScheduledTask -TaskName %s -Action $sca -Trigger $sct "
-        "-Settings $settings -Description %s -ErrorAction SilentlyContinue | Out-Null"
-        % (_ps_quote(SELF_CHECK),
-           _ps_quote("MonitorBrightness 每日对账：把计划任务与配置对齐")),
-        "}",
-        "$n = @(Get-ScheduledTask -ErrorAction SilentlyContinue | "
-        "Where-Object { $_.TaskName -like '%s_*' }).Count" % TASK_PREFIX,
-        "Write-Output ('TASKS=' + $n)",
-        "Write-Output 'REGISTER_OK'",
-    ]
-    return _ps_script(lines)
+        lines += _snapshot_task_lines(i, cfg, t, exe)
+    lines += _selfcheck_lines()
+    return ps_script(lines)
 
 
 def build_unregister_script():
@@ -249,7 +232,7 @@ def build_unregister_script():
     不再有 `MonitorBrightness*` 通配 —— 那个通配会顺手删掉对账任务、档位任务，
     甚至别的安装的全部任务。现在名字只用来缩小范围，删不删看 `Is-Mine`。
     """
-    return _ps_script(
+    return ps_script(
         ["$ErrorActionPreference = 'SilentlyContinue'"]
         + _ownership_lines()
         + _prune_lines([], include_selfcheck=True)
@@ -257,12 +240,12 @@ def build_unregister_script():
 
 
 def register_snapshot_tasks(cfg, prune=True):
-    ok, out = _ps(build_register_script(cfg, prune=prune))
+    ok, out = run_ps(build_register_script(cfg, prune=prune))
     return ok == 0 and "REGISTER_OK" in out, out
 
 
 def unregister_snapshot_tasks():
-    ok, out = _ps(build_unregister_script())
+    ok, out = run_ps(build_unregister_script())
     return ok == 0 and "UNREGISTER_OK" in out, out
 
 
@@ -295,7 +278,7 @@ def _expected_tasks(cfg):
     tasks = [s for s in (cfg.get("snapshot_schedules") or []) if s.get("id")]
     for s in tasks:
         exe, arg = _action_for("--apply-snapshot-schedule %s" % s["id"])
-        specs.append((task_name(s), exe, arg, _slot_trigger_fingerprint([s])))
+        specs.append((task_name(s), exe, arg, slot_trigger_fingerprint([s])))
     exe, arg = _action_for("--ensure-snapshot-schedule")
     specs.append((SELF_CHECK, exe, arg,
                   [(parse_hhmm(SELF_CHECK_TIME, (0, 0)), frozenset())]))
@@ -305,12 +288,8 @@ def _expected_tasks(cfg):
 def _task_is_mine(xml_text):
     """任务 action 是否指向本安装（冻结态比 exe，源码态再比脚本路径）。"""
     exe, script = owner_signature()
-    command, arguments = _task_definition(xml_text)
-    if not command or not _same_path(command, exe):
-        return False
-    if script and script.lower() not in (arguments or "").lower():
-        return False
-    return True
+    command, arguments = task_definition(xml_text)
+    return is_owner_match(exe, script, command, arguments)
 
 
 def _task_takeover_ok(xml_text):
@@ -320,11 +299,9 @@ def _task_takeover_ok(xml_text):
     历史残留，可以按当前路径重建（见 docs/pitfalls/task-action-path-stale.md）。
     如果旧路径仍然存在，则可能是另一份安装/源码检出，启动自检不碰它。
     """
-    if _task_is_mine(xml_text):
-        return True
-    command, _arguments = _task_definition(xml_text)
-    path = command.strip().strip('"')
-    return bool(path) and not os.path.exists(path)
+    exe, script = owner_signature()
+    command, arguments = task_definition(xml_text)
+    return can_take(exe, script, command, arguments)
 
 
 def _task_mismatch(xml_text, exe, arg, expected_fp):
@@ -333,19 +310,19 @@ def _task_mismatch(xml_text, exe, arg, expected_fp):
     只比对会影响执行结果/可靠性的字段：action、触发器、Enabled、
     StartWhenAvailable、电池策略、多实例、执行时限、失败重试。
     """
-    command, arguments = _task_definition(xml_text)
-    if not _same_path(command, exe):
+    command, arguments = task_definition(xml_text)
+    if not same_path(command, exe):
         return "程序路径不一致"
     if arguments.strip() != arg.strip():
         return "启动参数不一致"
-    block = _settings_block(xml_text)
-    if _xml_flag(block, "Enabled") is not True:
+    block = settings_block(xml_text)
+    if xml_flag(block, "Enabled") is not True:
         return "任务未启用"
-    if _xml_flag(block, "StartWhenAvailable") is not True:
+    if xml_flag(block, "StartWhenAvailable") is not True:
         return "未开启「错过补跑」"
-    if _xml_flag(block, "DisallowStartIfOnBatteries") is not False:
+    if xml_flag(block, "DisallowStartIfOnBatteries") is not False:
         return "电池启动策略不一致"
-    if _xml_flag(block, "StopIfGoingOnBatteries") is not False:
+    if xml_flag(block, "StopIfGoingOnBatteries") is not False:
         return "电池停止策略不一致"
     m = re.search(r"<MultipleInstancesPolicy>([^<]+)</MultipleInstancesPolicy>",
                   block, re.I)
@@ -363,10 +340,10 @@ def _task_mismatch(xml_text, exe, arg, expected_fp):
     if (not im or im.group(1).strip().upper() != _TASK_RESTART_INTERVAL
             or not cm or int(cm.group(1)) != _TASK_RESTART_COUNT):
         return "失败重试设置不一致"
-    have_fp = _xml_trigger_fingerprint(xml_text)
+    have_fp = xml_trigger_fingerprint(xml_text)
     if have_fp != expected_fp:
         return "触发时间/星期不一致（任务：%s，配置：%s）" % (
-            _fp_text(have_fp), _fp_text(expected_fp))
+            fp_text(have_fp), fp_text(expected_fp))
     return ""
 
 
@@ -381,12 +358,12 @@ def inspect_snapshot_tasks(cfg):
     problems = []
     foreign = []
     for name, exe, arg, expected_fp in _expected_tasks(cfg):
-        xml = _read_task_xml(name)
+        xml = read_task_xml(name)
         if not xml:
             matched = False
             problems.append("%s 未注册或读不到" % name)
             continue
-        command, _arguments = _task_definition(xml)
+        command, _arguments = task_definition(xml)
         if not command:
             matched = False
             problems.append("%s 任务定义里没有 action" % name)
@@ -508,7 +485,7 @@ def build_status_query_script():
     界面上要逐条显示，所以不能只查一个任务名；用前缀过滤一次拿全，
     避免 N 条计划起 N 个子进程（每条 2~3 秒）。
     """
-    return _ps_script([
+    return ps_script([
         "$ErrorActionPreference = 'SilentlyContinue'",
         "Get-ScheduledTask | Where-Object { $_.TaskName -like '%s_*' } | "
         "ForEach-Object {" % TASK_PREFIX,
@@ -552,7 +529,7 @@ def parse_status_output(text):
 
 def query_task_status_map():
     """{计划id: 状态}；查询失败返回 None（和"查到 0 条"区分开，别误报成没有任务）。"""
-    code, out = _ps(build_status_query_script())
+    code, out = run_ps(build_status_query_script())
     if code != 0:
         return None
     return parse_status_output(out)
@@ -563,7 +540,7 @@ def describe_status(entry):
     if not entry:
         return "未注册（保存一次或点开关会重建）"
     nxt = entry.get("next_run") or ""
-    tail = (" · 计划中：%s" % _short_dt(nxt)) if nxt else " · 没有后续计划"
+    tail = (" · 计划中：%s" % short_dt(nxt)) if nxt else " · 没有后续计划"
     if str(entry.get("state") or "").lower() == "disabled":
         return "已禁用，到点不会执行" + tail
     code = int(entry.get("result") or 0) & 0xFFFFFFFF
@@ -571,5 +548,5 @@ def describe_status(entry):
     if not last:
         return "正常运行，等待首次执行" + tail
     if code == 0:
-        return "正常运行 · 上次 %s 成功" % _short_dt(last) + tail
-    return "上次 %s %s" % (_short_dt(last), result_text(code)) + tail
+        return "正常运行 · 上次 %s 成功" % short_dt(last) + tail
+    return "上次 %s %s" % (short_dt(last), result_text(code)) + tail

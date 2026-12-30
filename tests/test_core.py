@@ -17,6 +17,8 @@ from tests.cases_config import (  # noqa: F401
     DiagExportTest,
     SessionEventsTest,
     AnchorMigrationTest,
+    CacheSplitTest,
+    ConfigModuleSplitTest,
 )
 
 from tests.cases_schedule import (  # noqa: F401
@@ -24,6 +26,12 @@ from tests.cases_schedule import (  # noqa: F401
     RegisterScriptTest,
     PowerShellGuardTest,
     ScheduleSubprocessTest,
+    WeekdayScheduleTest,
+    MainDispatchTest,
+    CliSmokeTest,
+)
+
+from tests.cases_schedule_snapshot import (  # noqa: F401
     SnapshotScheduleTest,
     SnapshotTaskStatusTest,
     SnapshotStatusGlueTest,
@@ -31,9 +39,7 @@ from tests.cases_schedule import (  # noqa: F401
     SnapshotTaskMatchTest,
     SnapshotStartupNoWipeTest,
     SnapshotOwnershipTest,
-    WeekdayScheduleTest,
-    MainDispatchTest,
-    CliSmokeTest,
+    SharedTaskAdapterTest,
 )
 
 from tests.cases_screen import (  # noqa: F401
@@ -44,6 +50,13 @@ from tests.cases_screen import (  # noqa: F401
     SelectionAnchorsTest,
     WindowFollowTest,
     RestoreSelectionTest,
+    SnapshotPositionVerifyTest,
+    CcdRcHintTest,
+    RestoreCountdownTest,
+    TemplateHealthTest,
+)
+
+from tests.cases_snapshot import (  # noqa: F401
     VddNameTest,
     SnapshotTaskTest,
     SnapshotIdentityTest,
@@ -54,20 +67,19 @@ from tests.cases_screen import (  # noqa: F401
     SnapshotEditorModeSaveTest,
     SnapshotEditorTitleTest,
     SnapshotMigrationTest,
-    SnapshotPositionVerifyTest,
-    CcdRcHintTest,
-    RestoreCountdownTest,
-    TemplateHealthTest,
 )
 
 from tests.cases_ui import (  # noqa: F401
     UiDecisionTest,
     UiSmokeTest,
-    SnapshotPanelStatusTest,
     WheelRouterTest,
     TooltipTest,
     AppMethodTest,
     ApplyCallbackTest,
+)
+
+from tests.cases_ui_panels import (  # noqa: F401
+    SnapshotPanelStatusTest,
     BrightnessSliderSyncTest,
     SingleInstanceStateTest,
     ProgramIconTest,
@@ -79,6 +91,9 @@ from tests.cases_topology import (  # noqa: F401
     TopologySubmitShapeTest,
     TopologySourceModeSynthesisTest,
     TopologySnapshotShapeTest,
+)
+
+from tests.cases_topology_plan import (  # noqa: F401
     TopologyPositionTest,
     TopologyScheduleTest,
     TopologyPlanOnTest,
@@ -98,6 +113,7 @@ from tests.cases_coverage_cli import (  # noqa: F401
     CliDiagLinesTest,
     CliExitCodeTest,
     CliRefreshTest,
+    SelftestJsonTest,
     SnapshotCliExitCodeTest,
 )
 
@@ -113,6 +129,16 @@ from tests.cases_coverage_hw_base import (  # noqa: F401
     BasePureFunctionTest,
 )
 
+from tests.cases_golden import (  # noqa: F401
+    TaskScriptGoldenTest,
+)
+
+from tests.cases_property import (  # noqa: F401
+    TimeUtilPropertyTest,
+    SlotsPropertyTest,
+    ConfigCoercionPropertyTest,
+)
+
 from tests.cases_update import (  # noqa: F401
     VersionCompareTest,
     ManifestParseTest,
@@ -122,4 +148,5 @@ from tests.cases_update import (  # noqa: F401
     CheckUpdateCliTest,
     UpdateActionsTest,
     UpdateSheetTest,
+    UpdateHandshakeTest,
 )

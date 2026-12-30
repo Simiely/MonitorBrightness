@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """亮度 / 显示器选择控制器（R4-3，从 _ScreenActions 逐字拆出）。
 
-self.xxx 仍指向最终的 App 实例；跨 Mixin 回调由 App 多继承解析。
+P3：由 App 组合持有的控制器对象；self.xxx 经 Controller 读写 App 状态。
 """
-from domain.decisions import _short_dev
+from app.controller import Controller
+from domain.decisions import short_dev
 from domain.timeutil import clamp_level
 from hw.ccd import ccd_probe_topology
 from hw.display_mode import current_mode
@@ -12,11 +13,11 @@ from hw.ddc import (
     set_brightness_many,
 )
 from hw.topology import topology_inactive_rows
-from schedule import _as_ok_errs
+from schedule_report import as_ok_errs
 from app.common import status_payload
 
 
-class _BrightnessActions:
+class BrightnessActions(Controller):
     """显示器选择、亮度下发、快捷预设与状态探测。"""
 
     def select_all(self):
@@ -53,9 +54,9 @@ class _BrightnessActions:
         #      v2.04 起只走拓扑，这一份列表就是唯一事实源。
         try:
             rows = ccd_probe_topology()
-            self._vdd_devs = {_short_dev(r.get("gdi"))
+            self._vdd_devs = {short_dev(r.get("gdi"))
                               for r in rows if r.get("vdd")}
-            self._ccd_names = {_short_dev(r.get("gdi")): r.get("friendly")
+            self._ccd_names = {short_dev(r.get("gdi")): r.get("friendly")
                                for r in rows
                                if r.get("gdi") and r.get("friendly")}
             inactive = topology_inactive_rows(rows)
@@ -112,7 +113,7 @@ class _BrightnessActions:
                     lambda r: self._finish_apply_level(r, level), busy=True)
 
     def _finish_apply_level(self, result, level):
-        ok, errs = _as_ok_errs(result)
+        ok, errs = as_ok_errs(result)
         if ok:
             self.status_var.set("已把 %s 的亮度设为 %d%%"
                                 % ("、".join("显示器 %d" % i for i in ok), level))
@@ -135,7 +136,7 @@ class _BrightnessActions:
                     lambda r: self._finish_preset(r, level), busy=True)
 
     def _finish_preset(self, result, level):
-        ok, errs = _as_ok_errs(result)
+        ok, errs = as_ok_errs(result)
         if ok:
             self.status_var.set("全部显示器已设为 %d%%（%d 台）" % (level, len(ok)))
         if errs:

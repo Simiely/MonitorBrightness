@@ -7,6 +7,11 @@
 import re
 import sys
 
+__all__ = [
+    "stable_anchor", "write_out", "write_err", "safe_int", "short_dt",
+    "ensure_utf8_stdio",
+]
+
 
 def _write_line(stream, msg):
     """向 stream 写一行；编码不下时降级为 '?'，**绝不整行消失**。
@@ -24,20 +29,20 @@ def _write_line(stream, msg):
     stream.flush()
 
 
-def _out(msg=""):
+def write_out(msg=""):
     """打印到 stdout。--windowed 打包后若没有控制台，sys.stdout 可能是 None。"""
     try:
         if sys.stdout is not None:
             _write_line(sys.stdout, msg)
-    except Exception:
+    except (OSError, ValueError, UnicodeError):
         pass
 
 
-def _err(msg):
+def write_err(msg):
     try:
         if sys.stderr is not None:
             _write_line(sys.stderr, msg)
-    except Exception:
+    except (OSError, ValueError, UnicodeError):
         pass
 
 
@@ -55,7 +60,7 @@ def stable_anchor(anchor):
     return s
 
 
-def _ensure_utf8_stdio():
+def ensure_utf8_stdio():
     """把 stdout/stderr 统一成 UTF-8（errors='replace'）。
 
     v2.06.1：输出被重定向到管道/文件时，子进程拿到的是系统代码页（英文版
@@ -67,18 +72,18 @@ def _ensure_utf8_stdio():
         try:
             if stream is not None and hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
+        except (OSError, ValueError, AttributeError):
             pass
 
 
-def _safe_int(text, fallback=0):
+def safe_int(text, fallback=0):
     try:
         return int(float(str(text).strip()))
     except Exception:
         return fallback
 
 
-def _short_dt(text):
+def short_dt(text):
     """'2026-11-04 08:30' → '11-04 08:30'；格式不认识就原样返回。"""
     m = re.match(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$", str(text or "").strip())
     return "%s-%s %s" % (m.group(2), m.group(3), m.group(4)) if m else str(text or "")

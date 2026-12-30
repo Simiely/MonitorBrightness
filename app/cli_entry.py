@@ -15,8 +15,8 @@ from cli import (
     parse_screen_action,
 )
 from core.config import load_config
-from core.logging import _diag_file, diag_dump, diag_export
-from core.util import _out
+from core.logging import diag_file, diag_dump, diag_export
+from core.util import write_out
 from hw.ccd import screen_verdict
 
 # 存名字而不是函数对象：测试 patch `app.cli_entry.cli_list` 后，
@@ -35,14 +35,14 @@ _SIMPLE_COMMANDS = {
 
 def _run_diag_log(args):
     lines = diag_dump(200)
-    _out("diag.log：%s（%d 行）" % (_diag_file(), len(lines)))
+    write_out("diag.log：%s（%d 行）" % (diag_file(), len(lines)))
     for line in lines:
-        _out(line)
+        write_out(line)
 
 
 def _run_diag_export(args):
     path, err = diag_export()
-    _out(err or ("已导出：%s" % path))
+    write_out(err or ("已导出：%s" % path))
 
 
 def _run_screen_cli(arg):
@@ -51,18 +51,18 @@ def _run_screen_cli(arg):
     if arg == "status":
         # 与界面同一套结论：当场读、不读任何记账（v2.01.0）
         v = screen_verdict(load_config())
-        _out(v["text"])
+        write_out(v["text"])
         if v.get("detail"):
-            _out("  " + v["detail"])
+            write_out("  " + v["detail"])
         return
     action = parse_screen_action(arg)
     if action is None:
-        _out("--screen 参数需为 off 或 on")
+        write_out("--screen 参数需为 off 或 on")
         sys.exit(2)
     cli_screen(action)
 
 
-def _run_cli(args):
+def run_cli(args):
     """处理命令行分支；返回 True 表示已处理，main() 应直接返回。"""
     if not args:
         return False
@@ -80,7 +80,7 @@ def _run_cli(args):
         return True
     if cmd == "--set-refresh":
         if len(args) < 3:
-            _out("用法：--set-refresh <all|0,1> <hz>")
+            write_out("用法：--set-refresh <all|0,1> <hz>")
             sys.exit(2)
         cli_set_refresh(args[1], args[2])
         return True

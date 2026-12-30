@@ -11,7 +11,7 @@ from tkinter import ttk
 
 from domain.decisions import display_name_for_row
 from domain.timeutil import clamp_level, parse_hhmm
-from ui.theme import UI, _aa_circle, _aa_rounded, _ui_font
+from ui.theme import UI, aa_circle
 from ui.widgets import (
     Button, Card, Label, ScrollArea, SectionTitle, Segmented, Slider, Switch,
     Tooltip,
@@ -289,8 +289,8 @@ class StatusCard(Card):
         self.dot = tk.Canvas(row, width=10, height=10, bg=UI["card"],
                              highlightthickness=0, bd=0)
         self.dot.pack(side="left")
-        self._dot_on = _aa_circle(10, UI["green"])
-        self._dot_off = _aa_circle(10, UI["fill_off"])
+        self._dot_on = aa_circle(10, UI["green"])
+        self._dot_off = aa_circle(10, UI["fill_off"])
         self._dot_item = self.dot.create_image(0, 0, anchor="nw",
                                                image=self._dot_on)
         self.title_lbl = Label(row, "屏幕亮着", size=13, bold=True, bg=UI["card"])

@@ -275,9 +275,12 @@ class ApplyScriptTest(_Tmp):
         text = updater.build_apply_script(self.APP, self.STAGING, 4321, "2.16.1")
         for must in ("Local\\MonitorBrightness.UpdateApply", "WaitOne",
                      "$ExeOld", "'_internal.old'", "Undo-Update", "Clear-Temp",
-                     "Start-Sleep -Milliseconds 1500", "exit 7", "exit 0",
+                     "--update-ready", "Test-Path -LiteralPath $ReadyFile",
+                     "Stop-Process -Id $proc.Id", "exit 7", "exit 8", "exit 0",
                      "$proc.HasExited", "Add-Content -LiteralPath $LogFile"):
             self.assertIn(must, text)
+        self.assertNotIn("Start-Sleep -Milliseconds 1500", text,
+                         "P3：就绪判定不得再依赖固定 1.5s 观察")
         self.assertIn("4321", text)
         self.assertIn("'2.16.1'", text)
         self.assertIn("'D:\\Tool\\Monitor Brightness'", text)
@@ -309,7 +312,7 @@ class ApplyScriptTest(_Tmp):
 
 class CheckUpdateCliTest(unittest.TestCase):
     def _run(self):
-        with unittest.mock.patch.object(cli_mod, "_out") as out:
+        with unittest.mock.patch.object(cli_mod, "write_out") as out:
             with self.assertRaises(SystemExit) as ctx:
                 cli_mod.cli_check_update()
         return ctx.exception.code, out
@@ -325,7 +328,7 @@ class CheckUpdateCliTest(unittest.TestCase):
     def test_latest_exits_0(self):
         with unittest.mock.patch.object(cli_mod, "fetch_manifest",
                                         return_value={"version": "0.0.1"}):
-            code, _out = self._run()
+            code, write_out = self._run()
         self.assertEqual(code, 0)
 
     def test_error_exits_1(self):
@@ -337,7 +340,60 @@ class CheckUpdateCliTest(unittest.TestCase):
         self.assertTrue(any("检查更新失败" in str(c) for c in out.call_args_list))
 
 
-class _FakeUpdateApp(update_actions._UpdateActions):
+class UpdateHandshakeTest(unittest.TestCase):
+    """P3：更新就绪握手三路径（显式 ready 成功 / 进程退出失败 / 超时）。"""
+
+    def test_script_wires_handshake_and_timeout_constants(self):
+        text = updater.build_apply_script("D:\\a", "D:\\a\\staging", 1, "2.16.1")
+        self.assertIn("AddMilliseconds(%d)" % updater.READY_TIMEOUT_MS, text)
+        self.assertIn("Start-Sleep -Milliseconds %d" % updater.READY_POLL_MS, text)
+        self.assertIn("'update-ready.flag'", text)
+
+    def test_ready_signal_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = os.path.join(tmp, "update-ready.flag")
+            self.assertTrue(updater.signal_update_ready(ready, "9.9.9"))
+            self.assertFalse(os.path.exists(ready + ".tmp"), "握手文件必须原子落盘")
+            with open(ready, encoding="utf-8") as f:
+                data = json.load(f)
+            self.assertEqual(data["version"], "9.9.9")
+            self.assertEqual(data["pid"], os.getpid())
+            verdict = updater.wait_update_ready(
+                ready, lambda: True, timeout_ms=500,
+                clock=lambda: 0.0, sleep=lambda _s: None)
+        self.assertEqual(verdict, "ready")
+
+    def test_process_exit_before_ready_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = updater.wait_update_ready(
+                os.path.join(tmp, "update-ready.flag"), lambda: False)
+        self.assertEqual(verdict, "exited")
+
+    def test_timeout_without_signal_fails(self):
+        now = [0.0]
+
+        def clock():
+            return now[0]
+
+        def sleep(sec):
+            now[0] += sec
+
+        with tempfile.TemporaryDirectory() as tmp:
+            verdict = updater.wait_update_ready(
+                os.path.join(tmp, "update-ready.flag"), lambda: True,
+                timeout_ms=1000, poll_ms=100, clock=clock, sleep=sleep)
+        self.assertEqual(verdict, "timeout")
+        self.assertGreaterEqual(now[0], 1.0)
+
+    def test_extract_ready_arg_strips_private_flag(self):
+        path, rest = updater.extract_ready_arg(
+            ["--minimized", "--update-ready", r"D:\a b\update-ready.flag"])
+        self.assertEqual(path, r"D:\a b\update-ready.flag")
+        self.assertEqual(rest, ["--minimized"])
+        self.assertEqual(updater.extract_ready_arg(["--list"]), ("", ["--list"]))
+
+
+class _FakeUpdateApp(update_actions.UpdateActions):
     """假 App：继承更新 mixin（方法之间互调要走真实现），其余全部记录不执行。"""
 
     def __init__(self, **kw):
@@ -391,7 +447,7 @@ class UpdateActionsTest(unittest.TestCase):
         app = _FakeUpdateApp()
         with unittest.mock.patch.object(update_actions, "running_from_install",
                                         return_value=False):
-            mb.App.check_update_manual(app)
+            update_actions.UpdateActions.check_update_manual(app)
         self.assertTrue(app.infos)
         self.assertIn("Releases", app.infos[0][1])
         self.assertEqual(app.jobs, [])
@@ -400,7 +456,7 @@ class UpdateActionsTest(unittest.TestCase):
         app = _FakeUpdateApp()
         with unittest.mock.patch.object(update_actions, "running_from_install",
                                         return_value=True):
-            mb.App.check_update_manual(app)
+            update_actions.UpdateActions.check_update_manual(app)
         self.assertEqual(len(app.jobs), 1)
         self.assertTrue(app._update_busy)
         app.jobs[0][1](updater.UpdateError("boom"))
@@ -409,7 +465,7 @@ class UpdateActionsTest(unittest.TestCase):
 
     def test_latest_version_does_not_prompt(self):
         app = _FakeUpdateApp()
-        mb.App._on_manifest_manual(app, {"version": "0.0.1"})
+        update_actions.UpdateActions._on_manifest_manual(app, {"version": "0.0.1"})
         self.assertEqual(app.asks, [])
         self.assertIn("已是最新版本", app.status[-1])
 
@@ -428,7 +484,7 @@ class UpdateActionsTest(unittest.TestCase):
         with unittest.mock.patch.object(update_actions, "ensure_update_dir",
                                         return_value=self.tmp_dir()), \
                 unittest.mock.patch.object(update_actions, "UpdateSheet", _Sheet):
-            mb.App._on_manifest_manual(app, self.INFO)
+            update_actions.UpdateActions._on_manifest_manual(app, self.INFO)
         self.assertEqual(len(app.asks), 1)
         self.assertIn("100 B", app.asks[0][1], "确认框要显示更新包大小")
         self.assertEqual(len(sheet_calls), 1)
@@ -443,13 +499,13 @@ class UpdateActionsTest(unittest.TestCase):
 
     def test_cancel_marks_status_without_error(self):
         app = _FakeUpdateApp()
-        mb.App._on_download_done(app, updater.UpdateCancelled("已取消下载"))
+        update_actions.UpdateActions._on_download_done(app, updater.UpdateCancelled("已取消下载"))
         self.assertEqual(app.errors, [])
         self.assertIn("已取消更新", app.status[-1])
 
     def test_download_failure_offers_manual_link(self):
         app = _FakeUpdateApp()
-        mb.App._on_download_done(app, updater.UpdateError("校验失败"))
+        update_actions.UpdateActions._on_download_done(app, updater.UpdateError("校验失败"))
         self.assertTrue(app.errors)
         self.assertIn("github.com/Simiely/MonitorBrightness/releases",
                       app.errors[0][1])
@@ -459,7 +515,7 @@ class UpdateActionsTest(unittest.TestCase):
         seen = {}
         with unittest.mock.patch.object(update_actions, "apply",
                                         side_effect=lambda *a: seen.setdefault("args", a)):
-            mb.App._replace_and_restart(app, r"D:\app\update\staging")
+            update_actions.UpdateActions._replace_and_restart(app, r"D:\app\update\staging")
         self.assertEqual(seen["args"][1], r"D:\app\update\staging")
         self.assertEqual(seen["args"][3], "99.0.0")
         self.assertIn("正在更新到 v99.0.0", app.status[-1])
@@ -467,13 +523,13 @@ class UpdateActionsTest(unittest.TestCase):
 
     def test_silent_check_reports_available_only_when_newer(self):
         app = _FakeUpdateApp()
-        mb.App._on_manifest_silent(app, self.INFO)
+        update_actions.UpdateActions._on_manifest_silent(app, self.INFO)
         self.assertIn("发现新版本 v99.0.0", app.status[-1])
         app2 = _FakeUpdateApp()
-        mb.App._on_manifest_silent(app2, {"version": "0.0.1"})
+        update_actions.UpdateActions._on_manifest_silent(app2, {"version": "0.0.1"})
         self.assertEqual(app2.status, [])
         app3 = _FakeUpdateApp()
-        mb.App._on_manifest_silent(app3, updater.UpdateError("offline"))
+        update_actions.UpdateActions._on_manifest_silent(app3, updater.UpdateError("offline"))
         self.assertEqual(app3.status, [])
 
 

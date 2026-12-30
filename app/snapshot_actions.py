@@ -9,8 +9,9 @@ v2.06 起的数据模型：
 import copy
 import uuid
 
+from app.controller import Controller
 from core.config import save_config
-from core.logging import _write_event_log, dlog
+from core.logging import write_event_log, dlog
 from snapshot_schedule import (
     SYNC_SKIP_PREFIX, apply_snapshot_tasks, describe_status, parse_pruned,
     query_task_status_map, sync_snapshot_tasks, task_status_text,
@@ -21,7 +22,7 @@ from snapshots import (
 )
 
 
-class _SnapshotActions:
+class SnapshotActions(Controller):
     # ---------- 读取 ----------
     def _templates(self):
         return list(self.cfg.get("snapshot_templates") or [])
@@ -266,7 +267,7 @@ class _SnapshotActions:
             self.status_var.set("计划任务写入失败：%s" % detail)
             # v2.07.0：失败必须留痕。之前这里只改状态栏 + 弹窗 + 回滚，
             # events.log 一个字都没有，事后再查根本不知道发生过什么。
-            _write_event_log("计划任务写入失败：%s" % detail)
+            write_event_log("计划任务写入失败：%s" % detail)
             self._revert_enabled(revert_to)
             return
         ok, out = result
@@ -274,12 +275,12 @@ class _SnapshotActions:
             detail = (out or "").strip()[-160:] or "未知原因"
             self.status_var.set("计划任务写入失败：%s" % detail)
             self.msg.showerror("计划任务写入失败", out or "未知错误")
-            _write_event_log("计划任务写入失败：%s" % detail)
+            write_event_log("计划任务写入失败：%s" % detail)
             self._revert_enabled(revert_to)
             return
         self.sch_panel.set_task_status(task_status_text(self.cfg))
         self.status_var.set("计划任务已更新")
-        _write_event_log("计划任务已更新：%s" % task_status_text(self.cfg))
+        write_event_log("计划任务已更新：%s" % task_status_text(self.cfg))
         # v2.08.2：删了哪些任务必须留痕。以前只记一句"已更新"，事故后翻日志
         # 根本看不出"是谁把 5 条任务删掉的"。
         self._log_pruned(out)
@@ -290,15 +291,15 @@ class _SnapshotActions:
         pruned = parse_pruned(out)
         if not pruned:
             return 0
-        _write_event_log("计划任务已回收 %d 条（本安装创建、配置里已无）：%s"
+        write_event_log("计划任务已回收 %d 条（本安装创建、配置里已无）：%s"
                          % (len(pruned), "、".join(pruned)))
         return len(pruned)
 
     def refresh_snapshot_task_status(self, allow_reconcile=True):
         """后台读每条计划的真实状态（谁的 LastRunTime/结果码/下次时间）。
 
-        名字必须和 `_ScheduleActions.refresh_task_status`（每日亮度定时）区分开：
-        App 的 MRO 里 _ScheduleActions 在前，同名方法会把这里整个覆盖掉，
+        名字必须和 `ScheduleActions.refresh_task_status`（每日亮度定时）区分开：
+        App 的 MRO 里 ScheduleActions 在前，同名方法会把这里整个覆盖掉，
         快照计划的状态行就永远不刷新（v2.11.0 实测）。
 
         只读查询，2~3 秒，不占界面；`busy=False` 免得每次刷新把按钮全灰一遍。
@@ -378,7 +379,7 @@ class _SnapshotActions:
         if orphans:
             # 只报告。这里删等于"刷新一下就替用户做了决定"，正是事故的成因。
             names = "、".join(sorted(orphans))
-            _write_event_log("计划任务与配置不一致：多出 %d 条（未删除）：%s"
+            write_event_log("计划任务与配置不一致：多出 %d 条（未删除）：%s"
                              % (len(orphans), names))
             self.status_var.set("检测到 %d 条配置里没有的任务（未删除）"
                                 % len(orphans))
@@ -395,15 +396,15 @@ class _SnapshotActions:
         if isinstance(result, Exception):
             detail = "%s: %s" % (type(result).__name__, result)
             self.status_var.set("自动对齐失败：%s" % detail)
-            _write_event_log("计划任务自动对齐失败：%s" % detail)
+            write_event_log("计划任务自动对齐失败：%s" % detail)
             return
         ok, out = result
         if not ok:
             detail = (out or "").strip()[-160:] or "未知原因"
             self.status_var.set("自动对齐失败：%s" % detail)
-            _write_event_log("计划任务自动对齐失败：%s" % detail)
+            write_event_log("计划任务自动对齐失败：%s" % detail)
             return
-        _write_event_log("计划任务已自动对齐：%s" % task_status_text(self.cfg))
+        write_event_log("计划任务已自动对齐：%s" % task_status_text(self.cfg))
         self.status_var.set("计划任务已自动对齐")
         # 再读一次状态给界面看；这次不再触发对账，避免来回循环
         self.refresh_snapshot_task_status(allow_reconcile=False)
@@ -436,7 +437,7 @@ class _SnapshotActions:
     def _finish_template_health(self, result):
         self._health_busy = False
         if isinstance(result, Exception):
-            _write_event_log("模板有效性检查失败：%s: %s"
+            write_event_log("模板有效性检查失败：%s: %s"
                              % (type(result).__name__, result))
             return
         try:
@@ -476,13 +477,13 @@ class _SnapshotActions:
         if isinstance(result, Exception):
             detail = "%s: %s" % (type(result).__name__, result)
             self.status_var.set("计划任务自检失败：%s" % detail)
-            _write_event_log("计划任务自检失败：%s" % detail)
+            write_event_log("计划任务自检失败：%s" % detail)
             return
         ok, out = result
         if not ok:
             detail = (out or "").strip()[-160:] or "未知原因"
             self.status_var.set("计划任务自检失败：%s" % detail)
-            _write_event_log("计划任务自检失败：%s" % detail)
+            write_event_log("计划任务自检失败：%s" % detail)
             return
         text = task_status_text(self.cfg)
         self.sch_panel.set_task_status(text)
@@ -491,9 +492,9 @@ class _SnapshotActions:
         # 什么"，没有成功日志就只能靠猜（当时确实查不出来）。
         skipped = str(out or "").startswith(SYNC_SKIP_PREFIX)
         if skipped:
-            _write_event_log("启动自检：%s" % str(out)[len(SYNC_SKIP_PREFIX):])
+            write_event_log("启动自检：%s" % str(out)[len(SYNC_SKIP_PREFIX):])
         else:
-            _write_event_log("启动自检：%s" % text)
+            write_event_log("启动自检：%s" % text)
         # 零写入且初始状态查询已经成功 → 不必再起一次 PowerShell。
         # 如果初始查询还在跑/失败了，仍然刷新（busy 守卫会避免并发）。
         if skipped and getattr(self, "_plan_status_ok", False):

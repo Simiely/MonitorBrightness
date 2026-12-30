@@ -34,8 +34,8 @@ _ERR = {0: "OK", 87: "ERROR_INVALID_PARAMETER", 31: "ERROR_GEN_FAILURE",
 
 def check(u32, paths, modes, pc, mc, label, flags=None):
     """用 VALIDATE 试提交：APPLY/SAVE 换成 VALIDATE，其余旗标不动。"""
-    flags = mb._CCD_APPLY_FLAGS if flags is None else flags
-    flags = (flags | _SDC_VALIDATE) & ~(mb._SDC_APPLY | mb._SDC_SAVE_TO_DATABASE)
+    flags = mb.CCD_APPLY_FLAGS if flags is None else flags
+    flags = (flags | _SDC_VALIDATE) & ~(mb.SDC_APPLY | mb.SDC_SAVE_TO_DATABASE)
     rc = u32.SetDisplayConfig(pc, ctypes.byref(paths), mc, ctypes.byref(modes),
                               flags)
     print("  %-40s pc=%-4d rc=%-4d %s"
@@ -44,7 +44,7 @@ def check(u32, paths, modes, pc, mc, label, flags=None):
 
 
 def clone(paths, n):
-    out = (mb._CcdPathInfo * n)()
+    out = (mb.CcdPathInfo * n)()
     ctypes.memmove(ctypes.byref(out), ctypes.byref(paths), ctypes.sizeof(out))
     return out
 
@@ -66,7 +66,7 @@ def dump_table(paths, rows):
 
 
 def main():
-    u32 = mb._ccd_api()
+    u32 = mb.ccd_api()
     if u32 is None:
         print("非 Windows")
         return 2
@@ -74,7 +74,7 @@ def main():
                                      wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
     u32.SetDisplayConfig.restype = wintypes.LONG
 
-    raw = mb._ccd_query_raw(u32)
+    raw = mb.ccd_query_raw(u32)
     if raw is None:
         print("CCD 查询失败")
         return 2
@@ -85,12 +85,12 @@ def main():
     # 挑副屏：ACTIVE + connected + 非 VDD + 非主屏（主屏断开 Windows 直接拒）
     targets = mb.enumerate_targets()
     try:
-        primary = {mb._short_dev(t.get("dev")) for t in targets if t.get("primary")}
+        primary = {mb.short_dev(t.get("dev")) for t in targets if t.get("primary")}
     finally:
         mb.release_targets(targets)
     actives = [r for r in rows if r.get("active") and r.get("connected")
                and not r.get("vdd") and r.get("anchor")
-               and mb._short_dev(r.get("gdi")) not in primary]
+               and mb.short_dev(r.get("gdi")) not in primary]
     if not actives:
         print("\n没有可模拟的副屏（当前只有主屏 ACTIVE）")
         return 1
@@ -105,9 +105,9 @@ def main():
     print("\n模拟【断开】（复刻 topology_off 的改法）")
     off = clone(paths, pc)
     op = off[victim["pathIndex"]]
-    op.flags &= ~mb._CCD_PATH_ACTIVE
-    op.sourceInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
-    op.targetInfo.modeInfoIdx = mb._CCD_MODE_IDX_INVALID
+    op.flags &= ~mb.CCD_PATH_ACTIVE
+    op.sourceInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
+    op.targetInfo.modeInfoIdx = mb.CCD_MODE_IDX_INVALID
     op.sourceInfo.statusFlags = 0
     op.targetInfo.statusFlags = 0
     rc_off = check(u32, clone(off, pc), modes, pc, mc, "断开副屏")
@@ -122,7 +122,7 @@ def main():
             r["active"] = False
             r["gdi"] = ""
     plan, errs, noop = mb.topology_plan_on(
-        [victim["anchor"]], rows_off, mb._ccd_mode_entries(modes, mc))
+        [victim["anchor"]], rows_off, mb.ccd_mode_entries(modes, mc))
     print("  接回计划：%s  错误：%s  noop=%s" % (plan, errs, noop))
     if not plan:
         print("  ⚠️ 现算不出计划，无法继续")
@@ -135,11 +135,11 @@ def main():
     def build(s, td):
         arr = clone(off, pc)
         p = arr[victim["pathIndex"]]
-        p.flags |= mb._CCD_PATH_ACTIVE
-        p.sourceInfo.modeInfoIdx = (mb._CCD_MODE_IDX_INVALID if s is None
+        p.flags |= mb.CCD_PATH_ACTIVE
+        p.sourceInfo.modeInfoIdx = (mb.CCD_MODE_IDX_INVALID if s is None
                                    else ((int(s) << 16) | 0xFFFF))
         p.targetInfo.modeInfoIdx = (
-            mb._CCD_MODE_IDX_INVALID if td is None
+            mb.CCD_MODE_IDX_INVALID if td is None
             else ((int(td[0]) << 16) | int(td[1])))
         p.sourceInfo.statusFlags = 0
         p.targetInfo.statusFlags = 0
@@ -163,18 +163,18 @@ def main():
                        ("+ALLOW_PATH_ORDER", _SDC_ALLOW_ORDER),
                        ("+三者全加", _SDC_PATH_PERSIST | _SDC_FORCE_MODE_ENUM
                         | _SDC_ALLOW_ORDER)):
-        check(u32, clone(bad, pc), modes, pc, mc, lab, mb._CCD_APPLY_FLAGS | extra)
+        check(u32, clone(bad, pc), modes, pc, mc, lab, mb.CCD_APPLY_FLAGS | extra)
 
     print("\n参考：只交 ACTIVE + 当前目标（不采用，仅记录 Windows 也认）")
     keep = sorted({r["pathIndex"] for r in rows
                    if r.get("active") and r.get("connected")}
                   | {victim["pathIndex"]})
-    small = (mb._CcdPathInfo * len(keep))()
+    small = (mb.CcdPathInfo * len(keep))()
     for j, i in enumerate(keep):
         ctypes.memmove(ctypes.byref(small[j]), ctypes.byref(off[i]),
-                       ctypes.sizeof(mb._CcdPathInfo))
+                       ctypes.sizeof(mb.CcdPathInfo))
     p = small[keep.index(victim["pathIndex"])]
-    p.flags |= mb._CCD_PATH_ACTIVE
+    p.flags |= mb.CCD_PATH_ACTIVE
     p.sourceInfo.modeInfoIdx = ((int(good_src) << 16) | 0xFFFF)
     p.targetInfo.modeInfoIdx = ((int(good_tgt[0]) << 16) | int(good_tgt[1]))
     p.sourceInfo.statusFlags = 0

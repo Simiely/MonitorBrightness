@@ -3,17 +3,13 @@
 import os
 import subprocess
 
+from app.controller import Controller
 from core.logging import diag_export
 from core.paths import LOG_DIR
 
 
-class _DiagActions:
-    """诊断：打开日志目录、导出诊断包。
-
-    v2.03.0 U5-2：从 App 里按职责切出。方法体一字未改（`self.xxx`
-    仍指向最终的 App 实例），因此零行为变化。将来的物理分离只需
-    把这些类搬到独立文件再 import —— 那时才算真正的模块化。
-    """
+class DiagActions(Controller):
+    """诊断：打开日志目录、导出诊断包（P3 起由 App 组合持有的控制器）。"""
 
     def open_log_dir(self):
         """打开日志目录（和程序同目录；不可写时才在 APPDATA）。"""

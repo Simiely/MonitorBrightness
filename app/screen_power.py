@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """逐台开关屏 / 忙时排队控制器（R4-3，从 _ScreenActions 逐字拆出）。
 
-其它 self.xxx 仍由 App 多继承解析，跨 Mixin 调用不需要 import。
+P3：由 App 组合持有的控制器对象；self.xxx 经 Controller 读写 App 状态，
+跨控制器调用由 App.__getattr__ 分派。
 """
+from app.controller import Controller
 from core.config import save_config
-from core.logging import _write_event_log, dlog
-from schedule import _as_ok_errs
+from core.logging import write_event_log, dlog
+from schedule_report import as_ok_errs
 from service import (
     anchor_is_vdd, screen_off_cfg, screen_on_cfg, screen_on_row,
     selection_anchors,
@@ -13,7 +15,7 @@ from service import (
 from app.common import row_action_blocker
 
 
-class _ScreenPowerActions:
+class ScreenPowerActions(Controller):
     """熄灭 / 点亮、逐台动作与忙时请求排队。"""
 
     def _row_action_blocker(self):
@@ -72,9 +74,9 @@ class _ScreenPowerActions:
 
         v2.04：断开行「显示」按钮排队时必须保留 anchor，否则补执行会退化成
         `screen_on()`（按当前勾选点亮），可能点亮了错误的屏。
+        P3：排队统一进单一串行队列 `_pending_actions`，不再散存两个字段。
         """
-        self._pending_screen = action
-        self._pending_anchor = anchor
+        self._pending_actions.put((action, anchor))
         label = "点亮" if action == "on" else "熄灭"
         if self._busy_action == "on":
             head = "正在唤醒中…"
@@ -83,17 +85,19 @@ class _ScreenPowerActions:
         else:
             head = "正在处理其他操作…"
         self.status_var.set("%s%s请求已排队，完成后自动执行" % (head, label))
-        _write_event_log("忙时%s请求已排队（当前动作：%s）"
+        write_event_log("忙时%s请求已排队（当前动作：%s）"
                          % (label, {"on": "点亮", "off": "熄灭"}.get(
                              self._busy_action, "其它")))
 
     def _dispatch_pending_screen(self):
         """当前忙任务结束后补执行排队的那一次屏幕请求。返回是否补执行。"""
-        if self._busy or not self._pending_screen:
+        if self._busy:
             return False
-        action, self._pending_screen = self._pending_screen, None
-        anchor, self._pending_anchor = getattr(self, "_pending_anchor", None), None
-        _write_event_log("补执行忙时排队的%s请求" % ("点亮" if action == "on" else "熄灭"))
+        item = self._pending_actions.take()
+        if not item:
+            return False
+        action, anchor = item
+        write_event_log("补执行忙时排队的%s请求" % ("点亮" if action == "on" else "熄灭"))
         if action == "on" and anchor:
             self.topology_enable(anchor)
         elif action == "on":
@@ -118,7 +122,7 @@ class _ScreenPowerActions:
 
     def _finish_screen_off(self, result):
         row_action, self._row_action = getattr(self, "_row_action", False), False
-        ok, errs = _as_ok_errs(result)
+        ok, errs = as_ok_errs(result)
         if ok or not errs:
             # 行内逐台操作不碰"勾选"：用户点的是这一行，不是改选择
             if not row_action:
@@ -150,7 +154,7 @@ class _ScreenPowerActions:
 
     def _finish_screen_on(self, result):
         row_action, self._row_action = getattr(self, "_row_action", False), False
-        ok, errs = _as_ok_errs(result)
+        ok, errs = as_ok_errs(result)
         if ok:
             if not row_action:
                 self._remember_selection()

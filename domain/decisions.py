@@ -5,14 +5,15 @@
 搬家的目的是让它们能脱离 Tk 和 Win32 单独测试。
 """
 
+__all__ = [
+    "short_dev", "is_vdd_index", "ccd_friendly_name", "restore_selection",
+    "plan_model_updates", "is_vdd_row", "display_name_for_row",
+]
+
 
 def short_dev(name):
     """'\\\\.\\DISPLAY1' / 'DISPLAY1' -> 'display1'（大小写、前缀都归一）。"""
     return str(name or "").split("\\")[-1].strip().lower()
-
-
-# 兼容主文件里的老名字（那边还有 19 处引用）
-_short_dev = short_dev
 
 
 def is_vdd_index(index, monitors, vdd_devs):
@@ -62,7 +63,7 @@ def plan_model_updates(models, current, count):
     for i, name in models.items():
         try:
             idx = int(i)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if not name or idx < 0 or idx >= count or current.get(idx) == name:
             continue

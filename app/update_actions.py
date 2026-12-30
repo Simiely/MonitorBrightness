@@ -6,6 +6,7 @@
 import os
 import sys
 
+from app.controller import Controller
 from core.config import APP_VERSION
 from core.logging import dlog
 from core.updater import (
@@ -16,7 +17,7 @@ from core.updater import (
 from ui.sheets import UpdateSheet
 
 
-class _UpdateActions:
+class UpdateActions(Controller):
     """设置页「检查更新」与启动静默检查共用一套流程。"""
 
     # ---------- 检查 ----------

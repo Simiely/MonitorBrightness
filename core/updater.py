@@ -274,9 +274,16 @@ def ensure_update_dir(app_dir):
 # 四、替换脚本（PowerShell：本进程退出后才动手）
 # ============================================================
 # 关键时序：等旧进程退出 → 独占打开 exe 确认真没人占 → 旧文件改名 →
-# 新文件就位 → 启动并观察 1.5s → 失败按相反顺序回滚并启动旧版。
+# 新文件就位 → 启动新版并等待就绪握手（ready 文件 / 进程退出 / 超时）→
+# 失败按相反顺序回滚并启动旧版。
+# P3：就绪判定不再是固定 1.5s 观察（启动慢会误判、崩溃晚于 1.5s 会漏判），
+# 改为新版本自己写完握手文件才算成功。
+READY_FLAG = "--update-ready"
+READY_TIMEOUT_MS = 30000
+READY_POLL_MS = 100
+
 _APPLY_SCRIPT = r"""# 由 MonitorBrightness 生成（每次更新重写）
-# 顺序：等旧进程退出 → 换 exe/_internal → 启动自检 → 失败回滚
+# 顺序：等旧进程退出 → 换 exe/_internal → 启动并等就绪握手 → 失败回滚
 $ErrorActionPreference = 'Stop'
 $AppDir = __APP_DIR__
 $Staging = __STAGING__
@@ -289,6 +296,7 @@ $ExeOld = Join-Path $AppDir ($ExeName + '.old')
 $InternalOld = Join-Path $AppDir '_internal.old'
 $LogDir = Join-Path $AppDir 'update'
 $LogFile = Join-Path $LogDir 'apply.log'
+$ReadyFile = Join-Path $LogDir 'update-ready.flag'
 
 function Write-Log([string]$msg) {
     try {
@@ -301,6 +309,7 @@ function Clear-Temp {
     # 失败路径也要清掉暂存与下载包，否则一次失败就在安装目录留下 ~44MB
     Remove-Item -LiteralPath $Staging -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath (Join-Path $LogDir 'update.zip') -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $ReadyFile -Force -ErrorAction SilentlyContinue
 }
 
 function Undo-Update {
@@ -368,9 +377,11 @@ try {
     exit 5
 }
 
-# 5) 启动并观察 1.5s：新版起不来就回滚，别让用户既没新版也没旧版
+# 5) 启动新版本并等显式就绪握手（--update-ready 指向握手文件）
+Remove-Item -LiteralPath $ReadyFile -Force -ErrorAction SilentlyContinue
 try {
-    $proc = Start-Process -FilePath $Exe -WorkingDirectory $AppDir -PassThru
+    $proc = Start-Process -FilePath $Exe -WorkingDirectory $AppDir `
+        -ArgumentList ('--update-ready "{0}"' -f $ReadyFile) -PassThru
 } catch {
     Write-Log ('新版本无法启动：{0}，回滚' -f $_.Exception.Message)
     Undo-Update
@@ -378,21 +389,36 @@ try {
     Clear-Temp
     exit 6
 }
-Start-Sleep -Milliseconds 1500
-$proc.Refresh()
-if ($proc.HasExited) {
-    Write-Log ('新版本启动后立即退出（ExitCode={0}），回滚' -f $proc.ExitCode)
+# 判定顺序与 core.updater.wait_update_ready 一致：先看 ready 文件，再看进程退出，最后超时
+$deadline = (Get-Date).AddMilliseconds(__READY_TIMEOUT_MS__)
+$ready = $false
+while ((Get-Date) -lt $deadline) {
+    if (Test-Path -LiteralPath $ReadyFile) { $ready = $true; break }
+    $proc.Refresh()
+    if ($proc.HasExited) {
+        Write-Log ('新版本启动后立即退出（ExitCode={0}），回滚' -f $proc.ExitCode)
+        Undo-Update
+        Start-Process -FilePath $Exe -WorkingDirectory $AppDir -ErrorAction SilentlyContinue | Out-Null
+        Clear-Temp
+        exit 7
+    }
+    Start-Sleep -Milliseconds __READY_POLL_MS__
+}
+if (-not $ready) {
+    Write-Log ('新版本 __READY_TIMEOUT_MS__ 毫秒内未发出就绪信号，回滚')
+    try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch { }
     Undo-Update
     Start-Process -FilePath $Exe -WorkingDirectory $AppDir -ErrorAction SilentlyContinue | Out-Null
     Clear-Temp
-    exit 7
+    exit 8
 }
 
-# 6) 成功：清掉旧文件、暂存目录与下载包
+# 6) 成功：清掉旧文件、暂存目录、下载包与握手文件
 Remove-Item -LiteralPath $InternalOld -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $ExeOld -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath $Staging -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath (Join-Path $LogDir 'update.zip') -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $ReadyFile -Force -ErrorAction SilentlyContinue
 Write-Log ('更新完成：{0}，新进程 PID {1}' -f $Version, $proc.Id)
 exit 0
 """
@@ -408,7 +434,63 @@ def build_apply_script(app_dir, staging, pid, version):
     text = _APPLY_SCRIPT.replace("__APP_DIR__", _psq(app_dir))
     text = text.replace("__STAGING__", _psq(staging))
     text = text.replace("__VERSION__", _psq(version))
+    text = text.replace("__READY_TIMEOUT_MS__", str(int(READY_TIMEOUT_MS)))
+    text = text.replace("__READY_POLL_MS__", str(int(READY_POLL_MS)))
     return text.replace("__OLD_PID__", str(int(pid)))
+
+
+# ============================================================
+# 五、更新就绪握手（新版本 → 替换脚本的显式 ready 信号）
+# ============================================================
+# 握手文件由新版本启动到界面装配完成后原子写入；替换脚本轮询它决定成败。
+# 脚本是真正的执行方，Python 侧保留同构的判定函数供单测覆盖三条路径。
+def extract_ready_arg(args):
+    """从启动参数里摘掉 `--update-ready <路径>`，返回 (路径, 其余参数)。"""
+    path, rest, i = "", [], 0
+    while i < len(args):
+        if args[i] == READY_FLAG and i + 1 < len(args):
+            path = args[i + 1]
+            i += 2
+            continue
+        rest.append(args[i])
+        i += 1
+    return path, rest
+
+
+def signal_update_ready(path, version=""):
+    """新版本装配完成后写握手文件；失败只返回 False，绝不拦启动。"""
+    if not path:
+        return False
+    try:
+        folder = os.path.dirname(os.path.abspath(path))
+        os.makedirs(folder, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"version": version, "pid": os.getpid(),
+                       "at": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def wait_update_ready(ready_path, is_alive, timeout_ms=READY_TIMEOUT_MS,
+                      poll_ms=READY_POLL_MS, clock=time.monotonic,
+                      sleep=time.sleep):
+    """等就绪握手，返回 "ready" / "exited" / "timeout"。
+
+    判定顺序与 apply.ps1 的等待循环一致：先看 ready 文件，再看进程是否退出，
+    最后超时；脚本从本模块注入同一组 READY_* 常量。
+    """
+    deadline = clock() + timeout_ms / 1000.0
+    while True:
+        if os.path.exists(ready_path):
+            return "ready"
+        if not is_alive():
+            return "exited"
+        if clock() >= deadline:
+            return "timeout"
+        sleep(poll_ms / 1000.0)
 
 
 def apply(app_dir, staging, pid, version):

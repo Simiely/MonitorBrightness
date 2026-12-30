@@ -6,8 +6,8 @@ DDC 只用于亮度读写；策略集中在 service.py。
 """
 from core.config import load_config, normalize_indices
 from core.logging import dlog
-from domain.decisions import _short_dev
-from domain.slots import _minutes, _slot_minutes, active_slot
+from domain.decisions import short_dev
+from domain.slots import minutes_of_day, slot_minutes, active_slot
 from hw.ccd import ccd_probe_topology
 from hw.ddc import enumerate_targets, release_targets, set_brightness_many
 from hw.topology import (
@@ -106,7 +106,7 @@ def _is_vdd_anchor(anchors, restored=None):
 def current_level(cfg=None, now=None):
     """当前时刻应处的亮度（纯逻辑；定时任务与「测试当前档」共用）。"""
     cfg = cfg or load_config()
-    return active_slot(_slot_minutes(cfg), _minutes(now))[1]
+    return active_slot(slot_minutes(cfg), minutes_of_day(now))[1]
 
 def anchor_is_vdd(anchor):
     """这个锚点是不是虚拟显示器（现读拓扑，不信界面缓存）。"""
@@ -136,7 +136,7 @@ def selection_anchors(indices, targets=None, allow_vdd=False):
     if owned:
         targets = enumerate_targets()
     try:
-        wanted = {_short_dev(t["dev"]) for t in targets if t["index"] in idx}
+        wanted = {short_dev(t["dev"]) for t in targets if t["index"] in idx}
         rows = ccd_probe_topology()
         out = []
         for r in rows:
@@ -149,7 +149,7 @@ def selection_anchors(indices, targets=None, allow_vdd=False):
             # 两块 → 候选只剩 VDD（用户 19:46 截图实证）。
             if not r.get("active"):
                 continue
-            if _short_dev(r.get("gdi")) in wanted and r["anchor"] not in out:
+            if short_dev(r.get("gdi")) in wanted and r["anchor"] not in out:
                 out.append(r["anchor"])
         return out
     finally:
@@ -172,7 +172,7 @@ def resolve_monitors(cfg):
     if anchors or ids:
         targets = enumerate_targets()
         try:
-            by_dev = {_short_dev(t["dev"]): t["index"] for t in targets}
+            by_dev = {short_dev(t["dev"]): t["index"] for t in targets}
         finally:
             release_targets(targets)      # 只借一瞬，别把句柄漏在这
         hit = set()
@@ -180,11 +180,11 @@ def resolve_monitors(cfg):
             for r in ccd_probe_topology():
                 if r["vdd"] or r["anchor"] not in anchors:
                     continue
-                names = [_short_dev(r.get("gdi"))] + [
-                    _short_dev(a) for a in r.get("aliases", [])]
+                names = [short_dev(r.get("gdi"))] + [
+                    short_dev(a) for a in r.get("aliases", [])]
                 hit.update(by_dev[n] for n in names if n in by_dev)
         if not hit and ids:
-            hit.update(by_dev[d] for d in (_short_dev(i) for i in ids) if d in by_dev)
+            hit.update(by_dev[d] for d in (short_dev(i) for i in ids) if d in by_dev)
         if hit:
             return sorted(hit)
     return normalize_indices(cfg.get("monitors"))

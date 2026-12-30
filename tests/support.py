@@ -34,9 +34,14 @@ import unittest.mock
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import core.autostart as autostart_mod
 import core.config as cfg_mod
+import core.config_migrate as cfg_migrate_mod
+import core.config_schema as cfg_schema_mod
+import core.config_store as cfg_store_mod
 from core import state as _core_state
 import core.logging as log_mod
+import core.task_scheduler as task_sched_mod
 import domain.slots as slots_mod
 import hw.ccd as hw_ccd
 import hw.ccd_structs as hw_structs
@@ -47,15 +52,17 @@ import hw.winfollow as hw_winfollow
 import monitor_brightness as mb
 import schedule as schedule_mod
 import schedule_report as sched_report_mod
+import snapshot_schedule as snapshot_sched_mod
 import service as svc_mod
 import ui.sheets as ui_sheets_mod
 
 # R2：同一个函数可能同时绑在主文件与多个 hw/service 模块里。测试 patch 必须
 # 覆盖**调用方所在的那个绑定**，否则 mock 根本不会被调用到。这里用同一个
 # mock 实例同时 patch 所有持有该名字的模块，`as x` 拿到的仍是这个实例。
-_PATCH_MODULES = (mb, cfg_mod, log_mod, slots_mod, hw_ddc, hw_structs, hw_ccd,
+_PATCH_MODULES = (mb, cfg_mod, cfg_schema_mod, cfg_migrate_mod, cfg_store_mod,
+                  autostart_mod, log_mod, task_sched_mod, slots_mod, hw_ddc, hw_structs, hw_ccd,
                   hw_topology, hw_geometry, hw_winfollow, svc_mod,
-                  schedule_mod, sched_report_mod, cli_mod, ui_sheets_mod,
+                  schedule_mod, sched_report_mod, snapshot_sched_mod, cli_mod, ui_sheets_mod,
                   app_settings_mod, app_diag_mod, app_common_mod,
                   app_bright_mod, app_power_mod, app_schedule_mod,
                   app_layout_mod, app_base_mod)
@@ -109,7 +116,7 @@ _MODULE_TMP = None
 # 到点会套用档位直接改亮度/熄屏），"测试全绿"却是靠写脏真机换来的。
 # 拦在 subprocess.run 层：只拦 powershell/pwsh，测试里正常的
 # `python xxx.py --set 0 abc` 子进程不受影响；用例自己 patch 掉 subprocess.run
-# （如 `_ps` 的超时/缺命令用例）仍可照常测。
+# （如 `run_ps` 的超时/缺命令用例）仍可照常测。
 _REAL_RUN = subprocess.run
 
 
@@ -118,7 +125,7 @@ def _guarded_run(args, *a, **kw):
     if "powershell" in str(exe).lower() or "pwsh" in str(exe).lower():
         raise AssertionError(
             "单测禁止调用真实 PowerShell（会改本机计划任务/触发器）："
-            "请用 patch_any('_ps', ...) 或 patch_any('task_match_reason', ...) 打桩。"
+            "请用 patch_any('run_ps', ...) 或 patch_any('task_match_reason', ...) 打桩。"
             "见 tests/support.py 的 _guarded_run。")
     return _REAL_RUN(args, *a, **kw)
 
@@ -127,7 +134,7 @@ def setUpModule():
     """整份测试都不许写用户的真实配置 / 日志目录。
 
     有些用例类（TopologyPlanOnTest 等）直接继承 unittest.TestCase，不经过
-    TempConfigCase；它们一旦触发 dlog / _write_event_log，就会写到
+    TempConfigCase；它们一旦触发 dlog / write_event_log，就会写到
     %APPDATA%\\MonitorBrightness 去 —— 实测把单元测试的假数据写进了真实
     diag.log。这里给整份测试兜一个临时目录。
     """
@@ -142,7 +149,7 @@ def setUpModule():
     mb.EVENTS_FILE = log_mod.EVENTS_FILE = os.path.join(_MODULE_TMP, "events.log")
     # v2.01.20：save_config 会把配置镜像到 APPDATA，模块级也必须隔离，
     # 否则任何没继承 TempConfigCase 的用例都会写进用户真实配置。
-    mb._LEGACY_CONFIG_DIR = cfg_mod._LEGACY_CONFIG_DIR = _MODULE_LEGACY
+    mb.LEGACY_CONFIG_DIR = cfg_mod.LEGACY_CONFIG_DIR = _MODULE_LEGACY
     subprocess.run = _guarded_run
 
 
@@ -166,7 +173,7 @@ def pump_ui(root, rounds=2):
 class TempConfigCase(unittest.TestCase):
     """把 CONFIG_DIR / CONFIG_FILE / EVENTS_FILE 指到临时目录。
 
-    v2.01.20：`_LEGACY_CONFIG_DIR` 也必须一起指走 —— `save_config` 现在会
+    v2.01.20：`LEGACY_CONFIG_DIR` 也必须一起指走 —— `save_config` 现在会
     镜像一份配置到 APPDATA 当迁移种子，不隔离的话单测会覆盖**用户真实配置**
     （走查时自查发现，属 P-24）。
     """
@@ -174,9 +181,9 @@ class TempConfigCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="mb-test-")
         self._old = (mb.CONFIG_DIR, mb.CONFIG_FILE, mb.EVENTS_FILE,
-                     mb.LOG_DIR, mb._LEGACY_CONFIG_DIR,
+                     mb.LOG_DIR, mb.LEGACY_CONFIG_DIR,
                      cfg_mod.CONFIG_DIR, cfg_mod.CONFIG_FILE,
-                     cfg_mod._LEGACY_CONFIG_DIR,
+                     cfg_mod.LEGACY_CONFIG_DIR,
                      log_mod.LOG_DIR, log_mod.EVENTS_FILE)
         # R6：会被重新赋值的状态走访问器，旧模块名只做只读兼容。
         self._old_load_error = _core_state.get_load_error()
@@ -186,13 +193,13 @@ class TempConfigCase(unittest.TestCase):
         mb.LOG_DIR = log_mod.LOG_DIR = self.tmp
         mb.EVENTS_FILE = log_mod.EVENTS_FILE = os.path.join(self.tmp, "events.log")
         _core_state.set_load_error("")
-        mb._LEGACY_CONFIG_DIR = cfg_mod._LEGACY_CONFIG_DIR = os.path.join(self.tmp, "legacy")
+        mb.LEGACY_CONFIG_DIR = cfg_mod.LEGACY_CONFIG_DIR = os.path.join(self.tmp, "legacy")
 
     def tearDown(self):
         (mb.CONFIG_DIR, mb.CONFIG_FILE, mb.EVENTS_FILE,
-         mb.LOG_DIR, mb._LEGACY_CONFIG_DIR,
+         mb.LOG_DIR, mb.LEGACY_CONFIG_DIR,
          cfg_mod.CONFIG_DIR, cfg_mod.CONFIG_FILE,
-         cfg_mod._LEGACY_CONFIG_DIR,
+         cfg_mod.LEGACY_CONFIG_DIR,
          log_mod.LOG_DIR, log_mod.EVENTS_FILE) = self._old
         _core_state.set_load_error(self._old_load_error)
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -287,7 +294,7 @@ class _TopoFixture(TempConfigCase):
         索引 → (infoType, id)：0→(1,0) 1→(2,100) 2→(3,100)
                               3→(1,1) 4→(2,200) 5→(3,200)
         """
-        modes = (mb._CcdModeInfo * 6)()
+        modes = (mb.CcdModeInfo * 6)()
         for i, (info_type, ident) in enumerate(
                 [(1, 0), (2, 100), (3, 100), (1, 1), (2, 200), (3, 200)]):
             modes[i].infoType = info_type
@@ -295,34 +302,34 @@ class _TopoFixture(TempConfigCase):
         return modes
 
     def _raw(self):
-        paths = (mb._CcdPathInfo * 3)()
+        paths = (mb.CcdPathInfo * 3)()
         modes = self._modes()
-        paths[0].flags = mb._CCD_PATH_ACTIVE
-        paths[1].flags = mb._CCD_PATH_ACTIVE
+        paths[0].flags = mb.CCD_PATH_ACTIVE
+        paths[1].flags = mb.CCD_PATH_ACTIVE
         for p in paths:
             p.targetInfo.targetAvailable = 1
         return (paths, modes, 3, 6, [dict(r) for r in self.ROWS_RAW]), paths
 
     def _off_raw(self):
         """断开后的拓扑：只剩主屏 ACTIVE，A2 有一条 source=1 空闲的 path。"""
-        paths = (mb._CcdPathInfo * 4)()
+        paths = (mb.CcdPathInfo * 4)()
         modes = self._modes()
         rows = [dict(r) for r in self.ROWS_RAW]
         rows[1].update(active=False, gdi="")
         rows.append({"pathIndex": 3, "index": -1, "anchor": "A2", "active": False,
                      "connected": True, "gdi": "", "friendly": "P2", "vdd": False,
                      "srcId": 1, "tgtId": 200})
-        paths[0].flags = mb._CCD_PATH_ACTIVE
+        paths[0].flags = mb.CCD_PATH_ACTIVE
         for p in paths:
             p.targetInfo.targetAvailable = 1
         return paths, modes, 4, 6, rows
 
     def _base_patches(self, fake_query, apply_rc=0, verify=True):
         return (
-            patch_any("_ccd_api", return_value=object()),
-            patch_any("_ccd_query_raw", side_effect=fake_query),
-            patch_any("_ccd_apply", return_value=apply_rc),
-            patch_any("_ccd_wait_state", return_value=verify),
+            patch_any("ccd_api", return_value=object()),
+            patch_any("ccd_query_raw", side_effect=fake_query),
+            patch_any("ccd_apply", return_value=apply_rc),
+            patch_any("ccd_wait_state", return_value=verify),
             patch_any("enumerate_targets",
                                        return_value=list(self.TARGETS)),
             patch_any("release_targets"),

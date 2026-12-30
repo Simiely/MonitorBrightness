@@ -47,13 +47,13 @@ def main():
                     help="真的执行断开/接回（默认只打印计划）")
     args = ap.parse_args()
 
-    u32 = mb._ccd_api()
-    raw = mb._ccd_query_raw(u32)
+    u32 = mb.ccd_api()
+    raw = mb.ccd_query_raw(u32)
     if raw is None:
         log("CCD 查询失败，放弃")
         return 1
     paths, modes, pc, mc, raw_rows = raw
-    rescue = mb._ccd_make_snapshot(paths, modes, pc, mc, [])
+    rescue = mb.ccd_make_snapshot(paths, modes, pc, mc, [])
     log("救援快照已拍（内存内，%d paths / %d modes）" % (pc, mc))
 
     dump("当前拓扑")
@@ -64,10 +64,10 @@ def main():
         subs = [t for t in targets if not t.get("primary")]
         sub_idx = [t["index"] for t in subs]
         sub_anchor = None
-        by_dev = {mb._short_dev(t["dev"]): t["index"] for t in targets}
+        by_dev = {mb.short_dev(t["dev"]): t["index"] for t in targets}
         for r in mb.ccd_probe_topology():
             if r.get("active") and not r.get("vdd") and \
-                    by_dev.get(mb._short_dev(r.get("gdi"))) in set(sub_idx):
+                    by_dev.get(mb.short_dev(r.get("gdi"))) in set(sub_idx):
                 sub_anchor = r["anchor"]
                 break
     finally:
@@ -93,8 +93,8 @@ def main():
     dump("断开后")
 
     # 断开后现读一次，确认这块屏的 path / mode 是否还查得到
-    raw2 = mb._ccd_query_raw(u32)
-    entries2 = mb._ccd_mode_entries(raw2[1], raw2[3]) if raw2 else []
+    raw2 = mb.ccd_query_raw(u32)
+    entries2 = mb.ccd_mode_entries(raw2[1], raw2[3]) if raw2 else []
     log("断开后 modes=%s" % (entries2,))
     plan, perrs, noop = mb.topology_plan_on([sub_anchor], raw2[4], entries2)
     log("接回计划：errs=%s noop=%s" % (perrs, noop))
@@ -117,7 +117,7 @@ def main():
         return 0
 
     log("❌ 接回未成功，用救援快照原样恢复")
-    rc = mb._ccd_restore_from_bytes(u32, rescue)
+    rc = mb.ccd_restore_from_bytes(u32, rescue)
     log("救援恢复 rc=%d" % rc)
     time.sleep(1)
     dump("救援后")

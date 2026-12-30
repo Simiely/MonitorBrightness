@@ -48,7 +48,7 @@ class ConfigTest(TempConfigCase):
         cfg = mb.load_config()
         self.assertTrue(cfg_mod.CONFIG_LOAD_ERROR, "读坏必须显式记录，不能静默")
         self.assertIn("备份", cfg_mod.CONFIG_LOAD_ERROR)
-        self.assertEqual(cfg["slots"], mb._coerce_slots(None))
+        self.assertEqual(cfg["slots"], mb.coerce_slots(None))
         self.assertTrue(glob.glob(mb.CONFIG_FILE + ".bad-*.json"),
                         "坏配置必须留副本，避免下一次保存覆盖掉用户原文件")
 
@@ -96,7 +96,7 @@ class TimeTest(unittest.TestCase):
         self.assertEqual(mb.shift_time("00:05", -15), "23:50")
 
     def test_slots_coerce_forward_compatible(self):
-        got = mb._coerce_slots([
+        got = mb.coerce_slots([
             {"time": "9:5", "level": "80", "screen": "OFF"},
             {"time": "09:05", "level": 30},          # 同一分钟的不同写法 -> 去重
             {"time": "bad", "level": 10},
@@ -115,7 +115,7 @@ class StartupCheckTest(TempConfigCase):
     def make_cfg(self, slots=None):
         cfg = mb.default_config()
         cfg["enabled"] = True
-        cfg["slots"] = mb._coerce_slots(slots or [
+        cfg["slots"] = mb.coerce_slots(slots or [
             {"time": "08:30", "level": 80},
             {"time": "21:00", "level": 0},
         ])
@@ -176,7 +176,7 @@ class DiagLogTest(TempConfigCase):
 
     def test_path_follows_config_dir(self):
         """CONFIG_DIR 会被测试/便携模式改，路径必须现算，不能导入时定死。"""
-        self.assertEqual(mb._diag_file(), os.path.join(self.tmp, "diag.log"))
+        self.assertEqual(mb.diag_file(), os.path.join(self.tmp, "diag.log"))
 
     def test_load_config_syncs_the_switch(self):
         cfg = mb.default_config()
@@ -189,7 +189,7 @@ class DiagLogTest(TempConfigCase):
         mb.diag_set_enabled(True)
         path = os.path.join(self.tmp, "diag.log")
         with open(path, "w", encoding="utf-8") as f:
-            f.write("x" * (mb._DIAG_LIMIT + 10))
+            f.write("x" * (mb.DIAG_LIMIT + 10))
         mb.dlog("after.rotate")
         self.assertTrue(os.path.exists(path + ".1"))
         self.assertEqual(json.loads(mb.diag_dump()[0])["tag"], "after.rotate")
@@ -203,20 +203,20 @@ class DiagExportTest(TempConfigCase):
         super().tearDown()
 
     def test_log_dir_is_app_dir_when_writable(self):
-        self.assertEqual(mb._pick_log_dir(), mb.APP_DIR)
+        self.assertEqual(mb.pick_log_dir(), mb.APP_DIR)
 
     def test_log_dir_falls_back_to_config_dir_when_readonly(self):
-        """v2.03.0 U5：_pick_log_dir 搬到 core/paths.py 后，它在本模块内查找
+        """v2.03.0 U5：pick_log_dir 搬到 core/paths.py 后，它在本模块内查找
         _dir_writable，所以要 patch 那里 —— patch 主文件的名字不再生效。"""
         from core import paths as _paths
         with unittest.mock.patch.object(_paths, "_dir_writable", return_value=False):
-            self.assertEqual(mb._pick_log_dir(), _paths.CONFIG_DIR)
+            self.assertEqual(mb.pick_log_dir(), _paths.CONFIG_DIR)
 
     def test_export_zip_contains_logs_and_env(self):
         import zipfile
         mb.diag_set_enabled(True)
         mb.dlog("demo", a=1)
-        mb._write_event_log("事件一行")
+        mb.write_event_log("事件一行")
         path, err = mb.diag_export()
         self.assertEqual(err, "")
         self.assertTrue(path.endswith(".zip"))
@@ -247,17 +247,17 @@ class SessionEventsTest(TempConfigCase):
 
     def setUp(self):
         super().setUp()
-        mb._SESSION_EVENTS.clear()
+        _core_state.session_events().clear()
 
     def tearDown(self):
-        mb._SESSION_EVENTS.clear()
+        _core_state.session_events().clear()
         super().tearDown()
 
     def test_history_file_is_not_shown_in_ui(self):
         with open(mb.EVENTS_FILE, "w", encoding="utf-8") as f:
             f.write("01-01 08:00 很久以前的事件\n")
         self.assertEqual(mb.read_session_events(), [])       # 界面什么都拿不到
-        mb._write_event_log("本次事件")
+        mb.write_event_log("本次事件")
         got = mb.read_session_events()
         self.assertEqual(len(got), 1)
         self.assertIn("本次事件", got[0])
@@ -266,7 +266,7 @@ class SessionEventsTest(TempConfigCase):
 
     def test_session_events_are_capped(self):
         for i in range(60):
-            mb._write_event_log("事件 %d" % i)
+            mb.write_event_log("事件 %d" % i)
         got = mb.read_session_events(3)
         self.assertEqual(len(got), 3)
         self.assertIn("事件 59", got[-1])
@@ -276,9 +276,8 @@ class SessionEventsTest(TempConfigCase):
         _core_state.set_load_error("boom")
         self.assertEqual(mb.CONFIG_LOAD_ERROR, "boom")
         self.assertEqual(cfg_mod.CONFIG_LOAD_ERROR, "boom")
-        self.assertIs(mb._CAPS_CACHE, _core_state.caps_cache())
-        self.assertIs(cfg_mod._CAPS_CACHE, _core_state.caps_cache())
-        self.assertIs(mb._SESSION_EVENTS, _core_state.session_events())
+        self.assertIs(mb.CAPS_CACHE, _core_state.caps_cache())
+        self.assertIs(cfg_mod.CAPS_CACHE, _core_state.caps_cache())
 
 
 class AnchorMigrationTest(TempConfigCase):
@@ -303,3 +302,105 @@ class AnchorMigrationTest(TempConfigCase):
         self.assertEqual(
             loaded["snapshot_templates"][0]["screens"][0]["anchor"],
             "AE30/68C7/1")
+
+
+class CacheSplitTest(TempConfigCase):
+    """P2：models/caps 运行期缓存迁到 cache.json，旧 config.json 内嵌缓存兼容读取。"""
+
+    def setUp(self):
+        super().setUp()
+        self._old_caps = dict(_core_state.caps_cache())
+        _core_state.caps_cache().clear()
+
+    def tearDown(self):
+        _core_state.caps_cache().clear()
+        _core_state.caps_cache().update(self._old_caps)
+        super().tearDown()
+
+    def _seed_old_config(self):
+        raw = {"version": 12, "enabled": True, "monitors": [0, 1],
+               "caps": {"DISPLAY1#abc12345": "00FF00FF", "badkey": "xx"},
+               "models": {"0": "Legacy Model", "1": ""}}
+        with open(mb.CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(raw, f)
+
+    def _cache_path(self):
+        return os.path.join(self.tmp, "cache.json")
+
+    def test_legacy_embedded_cache_is_read_without_write(self):
+        self._seed_old_config()
+        with open(mb.CONFIG_FILE, encoding="utf-8") as f:
+            before = f.read()
+        cfg = mb.load_config()
+        self.assertEqual(cfg_mod.CONFIG_LOAD_ERROR, "")
+        self.assertTrue(cfg["enabled"])
+        self.assertEqual(cfg["models"], {"0": "Legacy Model"})   # 空值被滤掉
+        self.assertEqual(_core_state.caps_cache(),
+                         {"DISPLAY1#abc12345": "00FF00FF"})
+        with open(mb.CONFIG_FILE, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)      # 加载只读，不改写旧配置
+        self.assertFalse(os.path.exists(self._cache_path()),
+                         "启动零写入：迁移推迟到下一次保存")
+
+    def test_save_moves_cache_to_cache_json(self):
+        self._seed_old_config()
+        cfg = mb.load_config()
+        ok, msg = mb.save_config(cfg)
+        self.assertTrue(ok, msg)
+        with open(mb.CONFIG_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertNotIn("models", saved)
+        self.assertNotIn("caps", saved)
+        self.assertEqual(saved["monitors"], [0, 1])
+        with open(self._cache_path(), encoding="utf-8") as f:
+            cache = json.load(f)
+        self.assertEqual(cache["models"], {"0": "Legacy Model"})
+        self.assertEqual(cache["caps"], {"DISPLAY1#abc12345": "00FF00FF"})
+        again = mb.load_config()                    # 迁移后再读结果与旧版一致
+        self.assertEqual(again["models"], {"0": "Legacy Model"})
+        self.assertEqual(again["monitors"], [0, 1])
+
+    def test_cache_file_wins_over_stale_legacy_copy(self):
+        self._seed_old_config()
+        with open(self._cache_path(), "w", encoding="utf-8") as f:
+            json.dump({"models": {"0": "New Model"},
+                       "caps": {"DISPLAY1#abc12345": "NEWCAPS"}}, f)
+        cfg = mb.load_config()
+        self.assertEqual(cfg["models"], {"0": "New Model"})
+        self.assertEqual(_core_state.caps_cache(),
+                         {"DISPLAY1#abc12345": "NEWCAPS"})
+
+    def test_bad_cache_file_falls_back_to_legacy(self):
+        self._seed_old_config()
+        with open(self._cache_path(), "w", encoding="utf-8") as f:
+            f.write("{ broken")
+        cfg = mb.load_config()
+        self.assertEqual(cfg_mod.CONFIG_LOAD_ERROR, "")
+        self.assertEqual(cfg["models"], {"0": "Legacy Model"})
+        self.assertEqual(_core_state.caps_cache(),
+                         {"DISPLAY1#abc12345": "00FF00FF"})
+
+
+class ConfigModuleSplitTest(TempConfigCase):
+    """P2：core.config 拆模块后门面兼容面不丢；旧路径 patch 仍驱动真实存储。"""
+
+    def test_old_public_names_still_reachable(self):
+        for name in ("APP_TITLE", "APP_VERSION", "SETTINGS", "SETTING_BY_KEY",
+                     "DEFAULT_SLOTS", "CONFIG_VERSION", "coerce_setting",
+                     "coerce_positions", "coerce_slots", "normalize_indices",
+                     "default_config", "load_config", "save_config",
+                     "old_config_present", "get_autostart", "set_autostart",
+                     "AUTOSTART_RUN_NAME"):
+            self.assertTrue(hasattr(cfg_mod, name), name)
+        for old_private in ("_coerce_snapshot_templates",
+                            "_coerce_snapshot_schedules", "_migrate_snapshot_tasks",
+                            "_atomic_write_text", "_backup_bad_config",
+                            "_load_model_cache"):
+            self.assertTrue(hasattr(cfg_mod, old_private), old_private)
+
+    def test_path_patch_on_facade_drives_store(self):
+        """cfg_mod.CONFIG_FILE 赋值必须改到真正读写文件的 config_store。"""
+        import core.config_store as store_mod
+        self.assertEqual(store_mod.CONFIG_FILE, cfg_mod.CONFIG_FILE)
+        self.assertEqual(store_mod.CONFIG_DIR, self.tmp)
+        self.assertEqual(cfg_mod.CONFIG_FILE, mb.CONFIG_FILE)

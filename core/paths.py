@@ -39,7 +39,7 @@ def _dir_writable(path):
     except Exception:
         try:
             os.remove(probe)
-        except Exception:
+        except OSError:
             pass
         return False
 
@@ -47,20 +47,20 @@ def _dir_writable(path):
 # v2.01.17：配置也便携化到**程序所在目录**（用户要求）。
 # 便携化是软件常见做法（SO #4897525）：配置文件放程序根目录，整个目录拷走
 # 设置就跟着走。只有程序目录不可写（Program Files / 只读介质）才回退 APPDATA。
-_LEGACY_CONFIG_DIR = os.path.join(
+LEGACY_CONFIG_DIR = os.path.join(
     os.environ.get("APPDATA", os.path.expanduser("~")), "MonitorBrightness")
 
 
 APP_DIR = _app_dir()
 
 
-CONFIG_DIR = APP_DIR if _dir_writable(APP_DIR) else _LEGACY_CONFIG_DIR
+CONFIG_DIR = APP_DIR if _dir_writable(APP_DIR) else LEGACY_CONFIG_DIR
 
 
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 
 
-def _pick_log_dir():
+def pick_log_dir():
     """日志放**程序同目录**（便携、出问题整个目录发给开发者就行）。
 
     只有程序目录不可写才回退到 APPDATA —— 装在 Program Files、只读介质、
@@ -94,7 +94,7 @@ ICON_FILE = os.path.join(RESOURCE_DIR, "assets", "MonitorBrightness.ico")
 
 # 事件日志：任务重建 / 配置恢复等旁路记账落在这里，界面只读展示。
 # ⚠️ 本程序启动时不会主动熄屏：启动自检只校验计划任务定义，绝不补执行任何档位。
-LOG_DIR = _pick_log_dir()
+LOG_DIR = pick_log_dir()
 
 
 EVENTS_FILE = os.path.join(LOG_DIR, "events.log")
