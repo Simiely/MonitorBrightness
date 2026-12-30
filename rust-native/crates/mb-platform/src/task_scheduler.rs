@@ -15,7 +15,7 @@
 //!
 //! 纯逻辑部分（归属判据、触发器指纹、XML/结构生成、报告解析）与 COM 部分分离，便于单测。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use windows::core::{init_mta, BSTR, Interface};
@@ -945,64 +945,6 @@ pub fn fp_text(fp: &TriggerFingerprint) -> String {
         ));
     }
     parts.join(" ")
-}
-
-/// 指纹列表 → `{分钟: 星期集合}`；"每天"给空集合。
-pub fn days_by_min_from_fp(fp: &TriggerFingerprint) -> BTreeMap<u32, BTreeSet<u8>> {
-    let mut out: BTreeMap<u32, BTreeSet<u8>> = BTreeMap::new();
-    for (mins, days) in fp {
-        let entry = out.entry(*mins).or_default();
-        entry.extend(days.iter().copied());
-    }
-    out
-}
-
-/// 多触发器取「离现在最近的下一次」。
-///
-/// `days_by_min` 为空集合 = 每天；给了就按真实星期推算。
-pub fn next_run_text(
-    minutes_list: &[u32],
-    today_weekday: u8,
-    now_minute: u32,
-    days_by_min: &BTreeMap<u32, BTreeSet<u8>>,
-) -> String {
-    if minutes_list.is_empty() {
-        return String::new();
-    }
-    let today = today_weekday as i64;
-    let now_min = now_minute as i64;
-    let mut best: Option<(i64, u32)> = None;
-    for m in minutes_list {
-        let days = days_by_min.get(m);
-        for delta in 0..8i64 {
-            let wd = ((today - 1 + delta) % 7 + 1) as u8;
-            if let Some(d) = days {
-                if !d.is_empty() && !d.contains(&wd) {
-                    continue;
-                }
-            }
-            if delta == 0 && i64::from(*m) <= now_min {
-                continue;
-            }
-            let candidate = (delta, *m);
-            if best.is_none_or(|b| candidate < b) {
-                best = Some(candidate);
-            }
-            break;
-        }
-    }
-    let Some((delta, m)) = best else {
-        return String::new();
-    };
-    let day = if delta == 0 {
-        "今天".to_string()
-    } else if delta == 1 {
-        "明天".to_string()
-    } else {
-        let idx = ((today - 1 + delta) % 7) as usize;
-        format!("周{}", WEEKDAY_LABELS[idx])
-    };
-    format!("{} {:02}:{:02}", day, m / 60, m % 60)
 }
 
 /// 档位任务一致性检查：一致返回空串，否则返回人话原因。

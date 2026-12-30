@@ -3,7 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const APP_TITLE: &str = "显示器亮度定时调节";
-pub const APP_VERSION: &str = "2.17.3";
+pub const APP_VERSION: &str = "2.17.4";
 pub const CONFIG_VERSION: i64 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

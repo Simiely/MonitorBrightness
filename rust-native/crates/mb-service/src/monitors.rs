@@ -10,6 +10,8 @@ use mb_platform::{ccd, ddc};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonitorRow {
     pub index: u32,
+    /// 稳定锚点（与模板/位置/自定义名称共用同一标识）
+    pub anchor: String,
     pub label: String,
     pub w: i32,
     pub h: i32,
@@ -39,29 +41,26 @@ pub fn list_monitors() -> Vec<MonitorRow> {
     let rows = ccd::ccd_probe_topology();
     let mut out = Vec::new();
     for t in &targets {
-        let model = {
-            let short = short_dev(&t.dev);
-            rows.iter()
-                .find(|r| {
-                    short_dev(&r.gdi) == short
-                        || r.aliases.iter().any(|a| short_dev(a) == short)
-                })
-                .map(|r| {
-                    if r.friendly.is_empty() {
-                        r.gdi.clone()
-                    } else {
-                        r.friendly.clone()
-                    }
-                })
-                .filter(|s| !s.is_empty())
-                .or_else(|| {
-                    if t.desc.is_empty() {
-                        None
-                    } else {
-                        Some(t.desc.clone())
-                    }
-                })
-        };
+        let short = short_dev(&t.dev);
+        let ccd_row = rows.iter().find(|r| {
+            short_dev(&r.gdi) == short || r.aliases.iter().any(|a| short_dev(a) == short)
+        });
+        let model = ccd_row
+            .map(|r| {
+                if r.friendly.is_empty() {
+                    r.gdi.clone()
+                } else {
+                    r.friendly.clone()
+                }
+            })
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if t.desc.is_empty() {
+                    None
+                } else {
+                    Some(t.desc.clone())
+                }
+            });
         let label = ddc::monitor_label(
             t.index,
             Some((&t.dev, t.w, t.h, t.primary)),
@@ -69,6 +68,7 @@ pub fn list_monitors() -> Vec<MonitorRow> {
         );
         out.push(MonitorRow {
             index: t.index,
+            anchor: ccd_row.map(|r| r.anchor.clone()).unwrap_or_default(),
             label,
             w: t.w,
             h: t.h,

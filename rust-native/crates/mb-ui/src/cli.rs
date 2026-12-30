@@ -2,7 +2,8 @@
 
 use mb_config::ConfigStore;
 use mb_domain::snapshot::find_template;
-use mb_domain::APP_VERSION;
+use mb_domain::timeutil::days_match;
+use mb_domain::{SnapshotSchedule, APP_VERSION};
 use mb_platform::task_scheduler::TaskSchedulerClient;
 use mb_service::snapshot;
 
@@ -95,7 +96,9 @@ fn apply_snapshot_schedule(task_id: Option<&str>) -> i32 {
             let now = mb_platform::local_now();
             let minute = now.minute_of_day();
             let target = format!("{:02}:{:02}", minute / 60, minute % 60);
-            cfg.snapshot_schedules.iter().find(|s| s.time == target)
+            cfg.snapshot_schedules
+                .iter()
+                .find(|s| schedule_matches_minute(s, &target, now.weekday))
         }
     };
     let Some(sch) = schedule else {
@@ -118,6 +121,10 @@ fn apply_snapshot_schedule(task_id: Option<&str>) -> i32 {
     }
 }
 
+fn schedule_matches_minute(sch: &SnapshotSchedule, hhmm: &str, weekday: u8) -> bool {
+    sch.time == hhmm && days_match(&sch.days, weekday)
+}
+
 fn ensure_snapshot_schedule() -> i32 {
     let store = ConfigStore::default_store();
     let loaded = store.load();
@@ -131,5 +138,31 @@ fn ensure_snapshot_schedule() -> i32 {
     } else {
         eprintln!("{}", r.message);
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schedule(id: &str, time: &str, days: Vec<u8>) -> SnapshotSchedule {
+        SnapshotSchedule {
+            id: id.into(),
+            template: "aaaaaaaa".into(),
+            time: time.into(),
+            days,
+        }
+    }
+
+    #[test]
+    fn fallback_schedule_selection_respects_weekday_and_duplicate_times() {
+        let monday = schedule("11111111", "22:00", vec![1]);
+        let daily = schedule("22222222", "22:00", vec![]);
+        // 周三：仅周一的同名计划不能命中，只有每天计划命中。
+        assert!(!schedule_matches_minute(&monday, "22:00", 3));
+        assert!(schedule_matches_minute(&daily, "22:00", 3));
+        // 周一：先匹配到只属于周一的计划。
+        assert!(schedule_matches_minute(&monday, "22:00", 1));
+        assert!(!schedule_matches_minute(&monday, "22:01", 1));
     }
 }

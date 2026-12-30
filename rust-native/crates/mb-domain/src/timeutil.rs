@@ -104,9 +104,14 @@ pub fn clamp_level(value: f64) -> u8 {
     v.clamp(0, 100) as u8
 }
 
-pub fn slot_matches_weekday(slot: &Slot, weekday: u8) -> bool {
-    let days = normalize_days(slot.days.iter().map(|d| *d as i64));
+/// 空 `days` 表示每天；否则按 ISO 星期（1=周一 … 7=周日）匹配。
+pub fn days_match(days: &[u8], weekday: u8) -> bool {
+    let days = normalize_days(days.iter().map(|d| *d as i64));
     days.is_empty() || days.contains(&weekday)
+}
+
+pub fn slot_matches_weekday(slot: &Slot, weekday: u8) -> bool {
+    days_match(&slot.days, weekday)
 }
 
 pub fn slots_for_weekday(slots: &[Slot], weekday: u8) -> Vec<Slot> {

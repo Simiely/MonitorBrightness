@@ -1,7 +1,7 @@
 //! 主窗口「场景台」：全自绘 GDI 界面（场景簿 + 合成屏舞台 + 亮度控制坞 + 定时恢复坞 + 调整场景浮层）。
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -41,7 +41,8 @@ const HIT_RESTORE_SCENE: u32 = 31;
 const HIT_STORE_SCENE: u32 = 32;
 
 const HIT_TPL_BASE: u32 = 100; // 100..164 场景卡片
-const HIT_MON_BASE: u32 = 200; // 200..232 显示器
+const HIT_MON_BASE: u32 = 200; // 200..232 显示器本体
+const HIT_MON_TAG_BASE: u32 = 240; // 240..272 显示器下方标签（双击重命名）
 const HIT_PRESET_BASE: u32 = 300; // 300..302 预设
 const HIT_SLIDER: u32 = 310;
 const HIT_OFF_SEL: u32 = 320;
@@ -107,8 +108,32 @@ const ICON_WARN: char = '\u{E7BA}';
 const ICON_TUNE: char = '\u{E9E9}';
 const ICON_POWER: char = '\u{E7E8}';
 
+/// 配置中与 Windows 快照计划任务直接对应的字段，用于失败回滚与对账。
+#[derive(Clone, PartialEq, Eq)]
+struct PlanState {
+    enabled: bool,
+    snapshot_templates: Vec<SnapshotTemplate>,
+    snapshot_schedules: Vec<SnapshotSchedule>,
+}
+
+impl PlanState {
+    fn capture(cfg: &Config) -> Self {
+        Self {
+            enabled: cfg.enabled,
+            snapshot_templates: cfg.snapshot_templates.clone(),
+            snapshot_schedules: cfg.snapshot_schedules.clone(),
+        }
+    }
+
+    fn apply(&self, cfg: &mut Config) {
+        cfg.enabled = self.enabled;
+        cfg.snapshot_templates = self.snapshot_templates.clone();
+        cfg.snapshot_schedules = self.snapshot_schedules.clone();
+    }
+}
+
 /// 后台操作完成后要走的收尾分支。
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone)]
 enum Tag {
     Refresh,
     SetLevel,
@@ -117,15 +142,16 @@ enum Tag {
     ApplyTemplate,
     CaptureNew,
     CaptureStore,
-    SyncTasks { revert_enabled: Option<bool> },
+    SyncTasks { plan: PlanState, success: String },
     StartupSync,
     PlanStatus,
 }
 
-/// 待执行的场景切换：倒计时结束后应用 `template`。
+/// 待执行的场景切换：倒计时结束后按 id 取当前配置里的最新模板。
 struct SwitchState {
     left: u8,
-    template: SnapshotTemplate,
+    template_id: String,
+    name: String,
 }
 
 /// 已下载并解压好的暂存目录，等待替换器接管。
@@ -134,17 +160,51 @@ struct UpdateReady {
     staging: PathBuf,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UpdatePhase {
+    Idle,
+    Checking,
+    Downloading,
+}
+
 /// 后台更新线程回传的结果。
 enum UpdateResult {
     Checked(Result<mb_update::manifest::Manifest, String>),
     Downloaded(Result<UpdateReady, String>),
-    /// 启动 8s 后的静默检查发现新版（只改状态栏提示）。
-    SilentAvailable(String),
 }
 
 fn slider_rect() -> Rect {
     Rect::new(316, 344, 486, 46)
 }
+
+fn monitor_hit_rects(
+    bezel: Rect,
+    tag_x: i32,
+    tag_y: i32,
+    tag_w: i32,
+    tag_h: i32,
+) -> (Rect, Rect) {
+    let left = bezel.x.min(tag_x);
+    let right = (bezel.x + bezel.w).max(tag_x + tag_w);
+    let body = Rect::new(left, bezel.y, right - left, tag_y - bezel.y);
+    let tag = Rect::new(tag_x, tag_y, tag_w, tag_h);
+    (body, tag)
+}
+
+fn is_read_tag(tag: &Tag) -> bool {
+    matches!(tag, Tag::Refresh | Tag::PlanStatus)
+}
+
+fn same_read_tag(a: &Tag, b: &Tag) -> bool {
+    matches!(
+        (a, b),
+        (Tag::Refresh, Tag::Refresh) | (Tag::PlanStatus, Tag::PlanStatus)
+    )
+}
+
+
+
+
 
 pub struct App {
     hwnd: Hwnd,
@@ -160,13 +220,15 @@ pub struct App {
     sel_mon: Vec<usize>,
     mon_anchor: usize,
     plan_status: BTreeMap<String, String>,
+    plan_next: BTreeMap<String, String>,
     status_loaded: bool,
     statuses_loaded: bool,
     startup_synced: bool,
     busy: bool,
-    pending: Option<(Op, Tag)>,
+    pending: VecDeque<(Op, Tag)>,
     tag: Option<Tag>,
     slot: Arc<Mutex<Option<OpOutcome>>>,
+    last_synced_plan: PlanState,
     switch_countdown: Option<SwitchState>,
     started_hidden: bool,
     // 自绘界面状态
@@ -178,7 +240,8 @@ pub struct App {
     plan_scroll: i32,
     // 在线更新
     update_slot: Arc<Mutex<Option<UpdateResult>>>,
-    update_busy: bool,
+    update_phase: UpdatePhase,
+    update_manual_requested: bool,
 }
 
 pub fn run(ready_file: &str) -> i32 {
@@ -235,6 +298,7 @@ impl App {
         } else {
             Some(0)
         };
+        let last_synced_plan = PlanState::capture(&cfg);
         Self {
             hwnd: 0,
             store,
@@ -249,13 +313,15 @@ impl App {
             sel_mon: Vec::new(),
             mon_anchor: 0,
             plan_status: BTreeMap::new(),
+            plan_next: BTreeMap::new(),
             status_loaded: false,
             statuses_loaded: false,
             startup_synced: false,
             busy: false,
-            pending: None,
+            pending: VecDeque::new(),
             tag: None,
             slot: Arc::new(Mutex::new(None)),
+            last_synced_plan,
             switch_countdown: None,
             started_hidden,
             status_text: "就绪".to_string(),
@@ -265,7 +331,8 @@ impl App {
             tpl_scroll: 0,
             plan_scroll: 0,
             update_slot: Arc::new(Mutex::new(None)),
-            update_busy: false,
+            update_phase: UpdatePhase::Idle,
+            update_manual_requested: false,
         }
     }
 
@@ -290,10 +357,24 @@ impl App {
     // ---- 后台派发与收尾 -----------------------------------------------------
 
     fn dispatch(&mut self, op: Op, tag: Tag) {
-        if self.busy {
-            self.pending = Some((op, tag));
+        // 只读刷新类操作合并为一次，避免排队重复；用户操作保持 FIFO，不静默丢弃。
+        if is_read_tag(&tag)
+            && (self.tag.as_ref().is_some_and(|t| same_read_tag(t, &tag))
+                || self.pending.iter().any(|(_, t)| same_read_tag(t, &tag)))
+        {
             return;
         }
+        self.pending.push_back((op, tag));
+        self.pump();
+    }
+
+    fn pump(&mut self) {
+        if self.busy {
+            return;
+        }
+        let Some((op, tag)) = self.pending.pop_front() else {
+            return;
+        };
         self.busy = true;
         self.tag = Some(tag);
         let cfg = self.cfg.clone();
@@ -311,13 +392,12 @@ impl App {
     fn on_op_done(&mut self) {
         let out = self.slot.lock().ok().and_then(|mut g| g.take());
         let tag = self.tag.take();
-        self.busy = false;
         if let Some(out) = out {
+            // handle_outcome 期间保持 busy，内部派发都排到现有队列之后，处理完再 pump。
             self.handle_outcome(tag, out);
         }
-        if let Some((op, tag)) = self.pending.take() {
-            self.dispatch(op, tag);
-        }
+        self.busy = false;
+        self.pump();
     }
 
     fn handle_outcome(&mut self, tag: Option<Tag>, out: OpOutcome) {
@@ -388,10 +468,8 @@ impl App {
                         screens: tpl.screens,
                     });
                     self.selected_tpl = Some(self.cfg.snapshot_templates.len() - 1);
-                    self.save_cfg();
                     self.render_templates();
-                    self.set_status(&format!("已抓取当前布局为场景「{name}」"));
-                    self.sync_tasks(false, None);
+                    self.sync_tasks_commit(false, format!("已抓取当前布局为场景「{name}」"));
                 } else {
                     self.set_status("抓取布局失败");
                 }
@@ -402,43 +480,60 @@ impl App {
                         if let Some(slot) = self.cfg.snapshot_templates.get_mut(idx) {
                             slot.screens = tpl.screens;
                             let name = slot.name.clone();
-                            self.save_cfg();
                             self.render_templates();
-                            self.set_status(&format!("当前配置已保存到「{name}」"));
-                            self.sync_tasks(false, None);
+                            self.sync_tasks_commit(false, format!("当前配置已保存到「{name}」"));
                         }
                     }
                 } else {
                     self.set_status("读取当前布局失败");
                 }
             }
-            Some(Tag::SyncTasks { revert_enabled }) => {
+            Some(Tag::SyncTasks { plan, success }) => {
                 popup_errors = false;
                 let ok = tasks.as_ref().map(|t| t.0).unwrap_or(false);
+                let current = PlanState::capture(&self.cfg);
                 if ok {
-                    self.set_status(&message);
-                    self.render_plans();
-                    self.dispatch(Op::PlanStatus, Tag::PlanStatus);
-                } else {
-                    if let Some(prev) = revert_enabled {
-                        self.cfg.enabled = prev;
+                    self.last_synced_plan = plan.clone();
+                    if current == plan {
                         self.save_cfg();
+                        self.set_status(&success);
+                        self.render_templates();
+                        self.render_plans();
                         self.redraw();
+                        self.dispatch(Op::PlanStatus, Tag::PlanStatus);
                     }
+                } else {
                     let detail = if errors.is_empty() {
                         message.clone()
                     } else {
                         errors.join("\n")
                     };
-                    self.set_status("计划任务写入失败");
-                    msgbox::message_box(self.hwnd, "计划任务写入失败", &detail, true);
+                    if current == plan {
+                        self.last_synced_plan.apply(&mut self.cfg);
+                        self.save_cfg();
+                        self.render_templates();
+                        self.render_plans();
+                        self.redraw();
+                        self.set_status("计划任务写入失败，已恢复原配置");
+                        msgbox::message_box(self.hwnd, "计划任务写入失败", &detail, true);
+                        self.dispatch(Op::PlanStatus, Tag::PlanStatus);
+                    } else {
+                        // 已有更新的计划修改排队，等它按最新配置重新对账，不覆盖较新的意图。
+                        self.set_status("计划任务同步失败，正在按最新配置重试…");
+                    }
                 }
             }
             Some(Tag::StartupSync) => {
                 popup_errors = false;
-                if !message.is_empty() {
-                    let text = message.trim_start_matches("SKIP ").to_string();
-                    self.set_status(&text);
+                let ok = tasks.as_ref().map(|t| t.0).unwrap_or(true);
+                if ok {
+                    if !message.is_empty() {
+                        let text = message.trim_start_matches("SKIP ").to_string();
+                        self.set_status(&text);
+                    }
+                } else {
+                    popup_errors = true;
+                    self.set_status("计划任务自检失败，可重新保存或开关定时计划重试");
                 }
                 self.render_plans();
                 self.status_loaded = true;
@@ -449,6 +544,7 @@ impl App {
                 self.statuses_loaded = true;
                 if let Some(entries) = plan_status {
                     self.plan_status = present::plan_status_texts(&entries);
+                    self.plan_next = present::plan_next_runs(&entries);
                 }
                 self.render_plans();
             }
@@ -559,12 +655,16 @@ impl App {
         }
     }
 
+    fn plan_switch_on(&self) -> bool {
+        self.cfg.enabled && !self.cfg.snapshot_schedules.is_empty()
+    }
+
     fn on_tray_callback(&mut self, lparam: isize) {
         let ev = lparam as usize;
         if ev == WM_LBUTTONUP_EVT || ev == ui::WM_LBUTTONDBLCLK_EVT {
             ui::show_window(self.hwnd);
         } else if ev == ui::WM_RBUTTONUP_EVT || ev == ui::WM_CONTEXTMENU_EVT {
-            let plan_label = if self.cfg.enabled {
+            let plan_label = if self.plan_switch_on() {
                 "停用定时恢复"
             } else {
                 "启用定时恢复"
@@ -590,7 +690,7 @@ impl App {
                     self.screen_on(all);
                 }
                 4 => {
-                    let on = !self.cfg.enabled;
+                    let on = !self.plan_switch_on();
                     self.toggle_plan_enabled(on);
                 }
                 5 => {
@@ -614,10 +714,13 @@ impl App {
             return;
         }
         let secs = self.cfg.restore_seconds;
-        self.set_status(&format!("{secs} 秒后切换到「{}」，可随时取消", tpl.name));
+        let template_id = tpl.id.clone();
+        let name = tpl.name.clone();
+        self.set_status(&format!("{secs} 秒后切换到「{name}」，可随时取消"));
         self.switch_countdown = Some(SwitchState {
             left: secs,
-            template: tpl,
+            template_id,
+            name,
         });
         ui::set_timer(self.hwnd, TIMER_COUNTDOWN, 1000);
         self.redraw();
@@ -628,35 +731,66 @@ impl App {
             ui::kill_timer(self.hwnd, TIMER_COUNTDOWN);
             self.redraw();
             if notify {
-                self.set_status(&format!("已取消切换到「{}」", s.template.name));
+                self.set_status(&format!("已取消切换到「{}」", s.name));
             }
         }
     }
 
+    fn cancel_switch_for_template(&mut self, template_id: &str) -> bool {
+        let matched = self
+            .switch_countdown
+            .as_ref()
+            .is_some_and(|s| s.template_id == template_id);
+        if matched {
+            self.cancel_switch(false);
+        }
+        matched
+    }
+
+    fn current_template_name(&self, template_id: &str, fallback: &str) -> String {
+        self.cfg
+            .snapshot_templates
+            .iter()
+            .find(|t| t.id == template_id)
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| fallback.to_string())
+    }
+
     fn on_countdown_tick(&mut self) {
-        let Some(s) = self.switch_countdown.as_mut() else {
+        let Some((left, template_id, fallback_name)) = self
+            .switch_countdown
+            .as_ref()
+            .map(|s| (s.left, s.template_id.clone(), s.name.clone()))
+        else {
             ui::kill_timer(self.hwnd, TIMER_COUNTDOWN);
             return;
         };
-        if s.left > 1 {
-            s.left -= 1;
-            let left = s.left;
-            let name = s.template.name.clone();
-            self.set_status(&format!("{left} 秒后切换到「{name}」，可随时取消"));
+        let name = self.current_template_name(&template_id, &fallback_name);
+        if left > 1 {
+            if let Some(s) = self.switch_countdown.as_mut() {
+                s.left -= 1;
+                s.name = name.clone();
+            }
+            self.set_status(&format!("{} 秒后切换到「{name}」，可随时取消", left - 1));
             self.redraw();
             return;
         }
-        let Some(done) = self.switch_countdown.take() else {
+        let Some(_) = self.switch_countdown.take() else {
             return;
         };
         ui::kill_timer(self.hwnd, TIMER_COUNTDOWN);
         self.redraw();
-        self.dispatch(
-            Op::ApplyTemplate {
-                template: done.template,
-            },
-            Tag::ApplyTemplate,
-        );
+        let Some(template) = self
+            .cfg
+            .snapshot_templates
+            .iter()
+            .find(|t| t.id == template_id)
+            .cloned()
+        else {
+            self.set_status(&format!("场景「{name}」已不存在，已取消切换"));
+            return;
+        };
+        self.dispatch(Op::ApplyTemplate { template }, Tag::ApplyTemplate);
     }
 
     // ---- 动作 ---------------------------------------------------------------
@@ -705,7 +839,7 @@ impl App {
             }
             let h = HeirDialog::dialog_height(&cands);
             let result = Rc::new(RefCell::new(None));
-            let dlg_handler = HeirDialog::new(cands, Rc::clone(&result));
+            let dlg_handler = HeirDialog::new(&self.cfg, cands, Rc::clone(&result));
             if let Ok(dlg) =
                 ui::create_dialog_window(self.hwnd, "选择接任主屏", 400, h, Box::new(dlg_handler))
             {
@@ -720,25 +854,35 @@ impl App {
         self.dispatch(Op::ScreenOff { indices, heir }, Tag::ScreenOff);
     }
 
-    fn sync_tasks(&mut self, allow_disable: bool, revert_enabled: Option<bool>) {
-        let cfg = self.cfg.clone();
-        let enabled = self.cfg.enabled;
+    /// 计划相关修改统一提交：先乐观更新界面，系统任务同步成功后再落盘；失败恢复上次已同步配置。
+    fn sync_tasks_commit(&mut self, allow_disable: bool, success: String) {
+        let candidate = self.cfg.clone();
+        let plan = PlanState::capture(&candidate);
+        self.set_status("正在同步计划任务…");
         self.dispatch(
             Op::SyncTasks {
-                cfg,
-                enabled,
+                cfg: candidate,
+                enabled: plan.enabled,
                 allow_disable,
             },
-            Tag::SyncTasks { revert_enabled },
+            Tag::SyncTasks { plan, success },
         );
     }
 
     fn toggle_plan_enabled(&mut self, on: bool) {
-        let prev = self.cfg.enabled;
+        if on && self.cfg.snapshot_schedules.is_empty() {
+            self.set_status("请先创建定时计划，再开启定时恢复");
+            self.redraw();
+            return;
+        }
         self.cfg.enabled = on;
-        self.save_cfg();
         self.render_plans();
-        self.sync_tasks(!on, if on { Some(prev) } else { None });
+        let success = if on {
+            "定时恢复已开启".to_string()
+        } else {
+            "定时恢复已停用".to_string()
+        };
+        self.sync_tasks_commit(!on, success);
     }
 
     // ---- 场景簿动作 ---------------------------------------------------------
@@ -760,7 +904,7 @@ impl App {
                 } else {
                     &sc.label
                 };
-                present::monitor_name(&self.cfg, raw)
+                present::monitor_name(&self.cfg, &sc.anchor, raw)
             })
             .collect();
         let active: Vec<bool> = tpl.screens.iter().map(|sc| sc.active).collect();
@@ -796,10 +940,9 @@ impl App {
                 mb_config::ensure_one_primary(&mut slot.screens);
             }
             self.cfg.restore_seconds = r.restore_seconds;
-            self.save_cfg();
+            self.render_templates();
             self.redraw();
-            self.set_status(&format!("场景「{}」已保存", r.name));
-            self.sync_tasks(false, None);
+            self.sync_tasks_commit(false, format!("场景「{}」已保存", r.name));
         }
         ui::invalidate(self.hwnd);
     }
@@ -860,6 +1003,7 @@ impl App {
         ) {
             return;
         }
+        let canceled_switch = self.cancel_switch_for_template(&tpl.id);
         self.cfg.snapshot_templates.remove(idx);
         self.selected_tpl = if self.cfg.snapshot_templates.is_empty() {
             None
@@ -868,7 +1012,11 @@ impl App {
         };
         self.save_cfg();
         self.render_templates();
-        self.set_status(&format!("已删除场景「{}」", tpl.name));
+        if canceled_switch {
+            self.set_status(&format!("已删除场景「{}」，并取消切换倒计时", tpl.name));
+        } else {
+            self.set_status(&format!("已删除场景「{}」", tpl.name));
+        }
     }
 
     fn show_tpl_menu(&mut self) {
@@ -950,10 +1098,8 @@ impl App {
                     self.selected_plan = Some(self.cfg.snapshot_schedules.len() - 1);
                 }
             }
-            self.save_cfg();
             self.render_plans();
-            self.set_status(&format!("定时恢复 {time} 已保存"));
-            self.sync_tasks(false, None);
+            self.sync_tasks_commit(false, format!("定时恢复 {time} 已保存"));
         }
     }
 
@@ -973,15 +1119,22 @@ impl App {
             return;
         }
         self.cfg.snapshot_schedules.remove(idx);
+        let auto_disabled = self.cfg.snapshot_schedules.is_empty() && self.cfg.enabled;
+        if self.cfg.snapshot_schedules.is_empty() {
+            self.cfg.enabled = false;
+        }
         self.selected_plan = if self.cfg.snapshot_schedules.is_empty() {
             None
         } else {
             Some(idx.min(self.cfg.snapshot_schedules.len() - 1))
         };
-        self.save_cfg();
         self.render_plans();
-        self.set_status(&format!("已删除定时恢复 {}", sch.time));
-        self.sync_tasks(true, None);
+        let success = if auto_disabled {
+            format!("已删除定时恢复 {}，已无计划并自动停用", sch.time)
+        } else {
+            format!("已删除定时恢复 {}", sch.time)
+        };
+        self.sync_tasks_commit(true, success);
     }
 
     fn run_selected_plan(&mut self) {
@@ -1028,8 +1181,15 @@ impl App {
     fn open_settings(&mut self) {
         let (auto_now, _) = autostart::get_autostart();
         let result = Rc::new(RefCell::new(None));
+        let update_request = Rc::new(RefCell::new(false));
         let dir = self.store.dir().display().to_string();
-        let handler = SettingsDialog::new(self.cfg.clone(), dir, auto_now, Rc::clone(&result));
+        let handler = SettingsDialog::new(
+            self.cfg.clone(),
+            dir,
+            auto_now,
+            Rc::clone(&result),
+            Rc::clone(&update_request),
+        );
         if let Ok(dlg) = ui::create_dialog_window(self.hwnd, "设置", 500, 584, Box::new(handler))
         {
             ui::run_modal(self.hwnd, dlg);
@@ -1039,31 +1199,39 @@ impl App {
             self.cfg.presets = r.presets.to_vec();
             self.cfg.restore_seconds = r.restore_seconds;
             self.cfg.tray_enabled = r.tray_enabled;
-            self.cfg.diag_log = r.diag_log;
             self.cfg.window_follow = r.window_follow;
+            let mut status = "设置已保存".to_string();
             if r.autostart != auto_now {
                 let exe = std::env::current_exe()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default();
                 let command = format!("\"{exe}\" --minimized");
                 match autostart::set_autostart(r.autostart, &command) {
-                    Ok(_) => self.set_status(if r.autostart {
-                        "已开启开机自启动"
-                    } else {
-                        "已关闭开机自启动"
-                    }),
-                    Err(e) => msgbox::message_box(
-                        self.hwnd,
-                        "自启动设置失败",
-                        &format!("写入开机自启动失败：{e}"),
-                        true,
-                    ),
+                    Ok(_) => {
+                        status = if r.autostart {
+                            "已开启开机自启动".to_string()
+                        } else {
+                            "已关闭开机自启动".to_string()
+                        };
+                    }
+                    Err(e) => {
+                        status = "设置已保存，但开机自启动设置失败".to_string();
+                        msgbox::message_box(
+                            self.hwnd,
+                            "自启动设置失败",
+                            &format!("写入开机自启动失败：{e}"),
+                            true,
+                        );
+                    }
                 }
             }
             self.save_cfg();
             self.redraw();
             self.update_tray();
-            self.set_status("设置已保存");
+            self.set_status(&status);
+        }
+        if *update_request.borrow() {
+            self.show_update();
         }
     }
 
@@ -1081,17 +1249,34 @@ impl App {
     }
 
     fn show_update(&mut self) {
-        if self.update_busy {
-            self.set_status("正在检查或下载更新，请稍候…");
-            return;
+        match self.update_phase {
+            UpdatePhase::Downloading => {
+                self.set_status("正在下载更新，请稍候…");
+                return;
+            }
+            UpdatePhase::Checking => {
+                // 静默检查在途时用户主动点更新：把这次结果按手动检查处理，不另开线程抢写槽。
+                self.update_manual_requested = true;
+                self.set_status("正在检查更新…");
+                return;
+            }
+            UpdatePhase::Idle => {}
         }
-        self.update_busy = true;
-        self.set_status("正在检查更新…");
+        self.start_update_check(true);
+    }
+
+    fn start_update_check(&mut self, manual: bool) {
+        self.update_phase = UpdatePhase::Checking;
+        self.update_manual_requested = manual;
+        if manual {
+            self.set_status("正在检查更新…");
+        }
         let slot = Arc::clone(&self.update_slot);
         let hwnd = self.hwnd;
         let url = mb_update::online::manifest_url();
         std::thread::spawn(move || {
-            let res = mb_update::online::fetch_manifest(&url, mb_update::online::MANIFEST_TIMEOUT_MS);
+            let res =
+                mb_update::online::fetch_manifest(&url, mb_update::online::MANIFEST_TIMEOUT_MS);
             if let Ok(mut g) = slot.lock() {
                 *g = Some(UpdateResult::Checked(res));
             }
@@ -1101,26 +1286,10 @@ impl App {
 
     /// 启动 8s 后的静默检查：失败不打扰；有新版只在状态栏提示。
     fn start_silent_update_check(&mut self) {
-        if self.update_busy {
+        if self.update_phase != UpdatePhase::Idle {
             return;
         }
-        let slot = Arc::clone(&self.update_slot);
-        let hwnd = self.hwnd;
-        let url = mb_update::online::manifest_url();
-        std::thread::spawn(move || {
-            if let Ok(info) =
-                mb_update::online::fetch_manifest(&url, mb_update::online::MANIFEST_TIMEOUT_MS)
-            {
-                if mb_update::manifest::is_newer(&info.version, APP_VERSION) {
-                    if let Ok(mut g) = slot.lock() {
-                        if g.is_none() {
-                            *g = Some(UpdateResult::SilentAvailable(info.version));
-                        }
-                    }
-                    ui::post_message(hwnd, WM_APP_UPDATE_DONE, 0, 0);
-                }
-            }
-        });
+        self.start_update_check(false);
     }
 
     fn on_update_result(&mut self) {
@@ -1128,59 +1297,71 @@ impl App {
             return;
         };
         match res {
-            UpdateResult::SilentAvailable(version) => {
-                self.set_status(&format!(
-                    "发现新版本 v{version}，点右上角「更新」即可升级"
-                ));
-            }
-            UpdateResult::Checked(Err(e)) => {
-                self.update_busy = false;
-                self.set_status("检查更新失败");
-                msgbox::message_box(
-                    self.hwnd,
-                    "检查更新失败",
-                    &format!(
-                        "{e}\n\n可手动下载：\n{}",
-                        mb_update::online::RELEASES_URL
-                    ),
-                    true,
-                );
-            }
-            UpdateResult::Checked(Ok(info)) => {
-                self.update_busy = false;
-                if !mb_update::manifest::is_newer(&info.version, APP_VERSION) {
-                    self.set_status(&format!("已是最新版本 v{APP_VERSION}"));
-                    msgbox::message_box(
-                        self.hwnd,
-                        "检查更新",
-                        &format!("已是最新版本 v{APP_VERSION}。"),
-                        false,
-                    );
-                } else {
-                    let prompt = update_prompt(&info);
-                    if msgbox::confirm(self.hwnd, "发现新版本", &prompt) {
-                        self.start_update_download(info);
-                    } else {
-                        self.set_status("已取消更新");
+            UpdateResult::Checked(result) => {
+                self.update_phase = UpdatePhase::Idle;
+                let manual = std::mem::take(&mut self.update_manual_requested);
+                if !manual {
+                    if let Ok(info) = result {
+                        if mb_update::manifest::is_newer(&info.version, APP_VERSION) {
+                            self.set_status(&format!(
+                                "发现新版本 v{}，点右上角「更新」即可升级",
+                                info.version
+                            ));
+                        }
+                    }
+                    return;
+                }
+                match result {
+                    Err(e) => {
+                        self.set_status("检查更新失败");
+                        msgbox::message_box(
+                            self.hwnd,
+                            "检查更新失败",
+                            &format!(
+                                "{e}\n\n可手动下载：\n{}",
+                                mb_update::online::RELEASES_URL
+                            ),
+                            true,
+                        );
+                    }
+                    Ok(info) => {
+                        if !mb_update::manifest::is_newer(&info.version, APP_VERSION) {
+                            self.set_status(&format!("已是最新版本 v{APP_VERSION}"));
+                            msgbox::message_box(
+                                self.hwnd,
+                                "检查更新",
+                                &format!("已是最新版本 v{APP_VERSION}。"),
+                                false,
+                            );
+                        } else {
+                            let prompt = update_prompt(&info);
+                            if msgbox::confirm(self.hwnd, "发现新版本", &prompt) {
+                                self.start_update_download(info);
+                            } else {
+                                self.set_status("已取消更新");
+                            }
+                        }
                     }
                 }
             }
-            UpdateResult::Downloaded(Err(e)) => {
-                self.update_busy = false;
-                self.set_status("更新失败");
-                msgbox::message_box(
-                    self.hwnd,
-                    "更新失败",
-                    &format!(
-                        "{e}\n\n可手动下载：\n{}",
-                        mb_update::online::RELEASES_URL
-                    ),
-                    true,
-                );
-            }
-            UpdateResult::Downloaded(Ok(ready)) => {
-                self.update_busy = false;
-                self.launch_update(ready);
+            UpdateResult::Downloaded(result) => {
+                self.update_phase = UpdatePhase::Idle;
+                self.update_manual_requested = false;
+                match result {
+                    Err(e) => {
+                        self.set_status("更新失败");
+                        msgbox::message_box(
+                            self.hwnd,
+                            "更新失败",
+                            &format!(
+                                "{e}\n\n可手动下载：\n{}",
+                                mb_update::online::RELEASES_URL
+                            ),
+                            true,
+                        );
+                    }
+                    Ok(ready) => self.launch_update(ready),
+                }
             }
         }
     }
@@ -1215,7 +1396,8 @@ impl App {
                 return;
             }
         };
-        self.update_busy = true;
+        self.update_phase = UpdatePhase::Downloading;
+        self.update_manual_requested = false;
         self.set_status(&format!("正在下载更新 v{}…", info.version));
         let slot = Arc::clone(&self.update_slot);
         let hwnd = self.hwnd;
@@ -1723,7 +1905,7 @@ impl App {
             let has_level = m.brightness.is_some();
             let selected = self.sel_mon.contains(&i);
             let id = HIT_MON_BASE + i as u32;
-            let hot = hover == Some(id);
+            let hot = hover == Some(id) || hover == Some(HIT_MON_TAG_BASE + i as u32);
             let display_y = area.y + 4 + (92 - h) / 2;
             let bezel = Rect::new(x - 5, display_y - 5, w + 10, h + 10);
             c.round_rect(t.bezel, bezel.x, bezel.y, bezel.w, bezel.h, 8);
@@ -1779,7 +1961,7 @@ impl App {
             c.round_rect(base_c, x + (w - base_w) / 2, stand_y + 7, base_w, 4, 2);
 
             // 标签
-            let short = present::monitor_name(&self.cfg, &m.label);
+            let short = present::monitor_name(&self.cfg, &m.anchor, &m.label);
             let lv_text = match m.brightness {
                 Some(b) => format!("{b}%"),
                 None => "—".to_string(),
@@ -1849,13 +2031,10 @@ impl App {
                 false,
             );
 
-            let hr = Rect::new(
-                bezel.x.min(tag_x),
-                bezel.y,
-                bezel.w.max(tag_w),
-                tag_y + tag_h - bezel.y,
-            );
-            self.hits.add(hr, id);
+            let (body_hr, tag_hr) = monitor_hit_rects(bezel, tag_x, tag_y, tag_w, tag_h);
+            self.hits.add(body_hr, id);
+            // 标签后加，命中优先于本体：仅标签双击触发重命名
+            self.hits.add(tag_hr, HIT_MON_TAG_BASE + i as u32);
             x += w + gap;
         }
         c.restore_dc(save);
@@ -1964,7 +2143,7 @@ impl App {
                 .sel_mon
                 .iter()
                 .filter_map(|i| self.monitors.get(*i))
-                .map(|m| present::monitor_name(&self.cfg, &m.label))
+                .map(|m| present::monitor_name(&self.cfg, &m.anchor, &m.label))
                 .collect();
             format!("作用于已选 {} 台：{}", names.len(), names.join("、"))
         };
@@ -2144,7 +2323,7 @@ impl App {
         self.hits.add(on_all, HIT_ON_ALL);
 
         if let Some(s) = &self.switch_countdown {
-            let text = format!("{} 秒后切换到「{}」", s.left, s.template.name);
+            let text = format!("{} 秒后切换到「{}」", s.left, s.name);
             let cancel_r = Rect::new(ir - 56, py, 56, 28);
             ctx.button(
                 cancel_r,
@@ -2193,14 +2372,11 @@ impl App {
             TextAlign::Left,
             false,
         );
-        let state_text = if self.cfg.enabled {
-            "已启用"
-        } else {
-            "已停用"
-        };
+        let plan_on = self.plan_switch_on();
+        let state_text = if plan_on { "已启用" } else { "已停用" };
         let tw = c.text_width(11, false, state_text);
         let switch_x = ir - tw - 7 - 32;
-        ctx.switch(switch_x, ty + 2, self.cfg.enabled);
+        ctx.switch(switch_x, ty + 2, plan_on);
         c.text_in(
             t.sub,
             11,
@@ -2218,10 +2394,9 @@ impl App {
             HIT_PLAN_SWITCH,
         );
 
-        // 下一次提示
+        // 下一次提示：与计划行同源，直接使用系统任务返回的 NextRunTime
         let ny = card.y + 38;
-        let now = mb_platform::local_now().minute_of_day();
-        let line = present::next_plan_line(&self.cfg, now);
+        let line = present::next_plan_line(&self.cfg, &self.plan_next, self.statuses_loaded);
         c.ellipse(t.accent, ix + 2, ny + 6, 6, 6);
         c.text_in(
             t.sub,
@@ -2299,7 +2474,7 @@ impl App {
                 .map(|x| x.name.as_str())
                 .unwrap_or("（模板已丢失）");
             // 状态列右缘与卡片内容右边界 ir 对齐，模板名区随之收窄避免与状态列重叠
-            let status_w = 228;
+            let status_w = 300;
             let status_x = ir - status_w;
             let name_x = ix + 128;
             let name_w = (status_x - 8 - name_x).max(120);
@@ -2488,13 +2663,23 @@ impl App {
                     ui::invalidate(hwnd);
                     self.switch_scene(i, true);
                 }
-            } else if (HIT_MON_BASE..HIT_MON_BASE + 32).contains(&id) {
-                // 双击显示器标签：重命名（清空输入框即恢复默认名称）
-                let i = (id - HIT_MON_BASE) as usize;
-                let Some((base, initial)) = self.monitors.get(i).map(|m| {
+            } else if (HIT_MON_TAG_BASE..HIT_MON_TAG_BASE + 32).contains(&id) {
+                // 双击显示器标签：按稳定锚点重命名（清空输入框即恢复默认名称）
+                let i = (id - HIT_MON_TAG_BASE) as usize;
+                let Some((anchor, base, initial)) = self.monitors.get(i).map(|m| {
                     let base = present::monitor_short_name(&m.label);
-                    let initial = self.cfg.monitor_names.get(&base).cloned().unwrap_or_default();
-                    (base, initial)
+                    let anchor = m.anchor.clone();
+                    let initial = if anchor.is_empty() {
+                        self.cfg.monitor_names.get(&base).cloned().unwrap_or_default()
+                    } else {
+                        self.cfg
+                            .monitor_names
+                            .get(&anchor)
+                            .or_else(|| self.cfg.monitor_names.get(&base))
+                            .cloned()
+                            .unwrap_or_default()
+                    };
+                    (anchor, base, initial)
                 }) else {
                     return;
                 };
@@ -2502,10 +2687,14 @@ impl App {
                     crate::dialogs::rename_monitor(hwnd, "重命名显示器", &initial)
                 {
                     let trimmed = newname.trim();
-                    if trimmed.is_empty() {
+                    let key = if anchor.is_empty() { base.clone() } else { anchor };
+                    if key != base {
                         self.cfg.monitor_names.remove(&base);
+                    }
+                    if trimmed.is_empty() {
+                        self.cfg.monitor_names.remove(&key);
                     } else {
-                        self.cfg.monitor_names.insert(base, trimmed.to_string());
+                        self.cfg.monitor_names.insert(key, trimmed.to_string());
                     }
                     self.save_cfg();
                     self.set_status("显示器名称已更新");
@@ -2584,6 +2773,11 @@ impl App {
             self.select_monitor(i, mods);
             return;
         }
+        if (HIT_MON_TAG_BASE..HIT_MON_TAG_BASE + 32).contains(&id) {
+            let i = (id - HIT_MON_TAG_BASE) as usize;
+            self.select_monitor(i, mods);
+            return;
+        }
         if (HIT_PLAN_BASE..HIT_PLAN_BASE + 64).contains(&id) {
             let i = (id - HIT_PLAN_BASE) as usize;
             if i < self.cfg.snapshot_schedules.len() {
@@ -2624,7 +2818,7 @@ impl App {
             }
             HIT_CANCEL_SWITCH => self.cancel_switch(true),
             HIT_PLAN_SWITCH => {
-                let on = !self.cfg.enabled;
+                let on = !self.plan_switch_on();
                 self.toggle_plan_enabled(on);
             }
             HIT_PLAN_NEW => self.open_schedule_editor(None, None),
@@ -2699,6 +2893,10 @@ impl WindowHandler for App {
             ui::WM_KEYDOWN_MSG => None,
             ui::WM_COMMAND => Some(0),
             ui::WM_TIMER => {
+                // 模态/菜单/消息框打开期间暂停倒计时与静默更新检查，关闭后自然恢复。
+                if ui::is_modal_active() {
+                    return Some(0);
+                }
                 if wparam == TIMER_COUNTDOWN {
                     self.on_countdown_tick();
                 } else if wparam == TIMER_UPDATE_CHECK {
@@ -2708,19 +2906,33 @@ impl WindowHandler for App {
                 Some(0)
             }
             ui::WM_APP_OP_DONE => {
-                self.on_op_done();
+                if ui::is_modal_active() {
+                    ui::post_message(self.hwnd, msg, wparam, lparam);
+                } else {
+                    self.on_op_done();
+                }
                 Some(0)
             }
             WM_APP_UPDATE_DONE => {
-                self.on_update_result();
+                if ui::is_modal_active() {
+                    ui::post_message(self.hwnd, msg, wparam, lparam);
+                } else {
+                    self.on_update_result();
+                }
                 Some(0)
             }
             WM_APP_UPDATE_EXIT => {
-                ui::destroy_window(self.hwnd);
+                if ui::is_modal_active() {
+                    ui::post_message(self.hwnd, msg, wparam, lparam);
+                } else {
+                    ui::destroy_window(self.hwnd);
+                }
                 Some(0)
             }
             ui::WM_TRAY_CALLBACK => {
-                self.on_tray_callback(lparam);
+                if !ui::is_modal_active() {
+                    self.on_tray_callback(lparam);
+                }
                 Some(0)
             }
             ui::WM_CLOSE => {
@@ -2788,5 +3000,39 @@ mod tests {
         assert!(hit.contains(TRACK_X, hit.y + 1));
         assert!(hit.contains(TRACK_X + TRACK_W, hit.y + 1));
         assert!(TRACK_X > hit.x && TRACK_X + TRACK_W < hit.x + hit.w);
+    }
+
+    #[test]
+    fn monitor_body_hit_does_not_include_label() {
+        let bezel = Rect::new(100, 50, 120, 80);
+        let (body, tag) = monitor_hit_rects(bezel, 110, 160, 80, 22);
+        assert!(body.contains(150, 90));
+        assert!(!body.contains(150, 165));
+        assert!(tag.contains(150, 165));
+        assert!(!tag.contains(150, 90));
+    }
+
+    #[test]
+    fn plan_state_rollback_only_touches_plan_fields() {
+        let mut cfg = Config {
+            enabled: true,
+            restore_seconds: 9,
+            ..Config::default()
+        };
+        cfg.snapshot_schedules.push(SnapshotSchedule {
+            id: "bbbbbbbb".into(),
+            template: "aaaaaaaa".into(),
+            time: "21:00".into(),
+            days: vec![1],
+        });
+        let base = PlanState::capture(&cfg);
+        cfg.enabled = false;
+        cfg.snapshot_schedules.clear();
+        cfg.window_follow = false;
+        base.apply(&mut cfg);
+        assert!(cfg.enabled);
+        assert_eq!(cfg.snapshot_schedules.len(), 1);
+        assert_eq!(cfg.restore_seconds, 9);
+        assert!(!cfg.window_follow);
     }
 }

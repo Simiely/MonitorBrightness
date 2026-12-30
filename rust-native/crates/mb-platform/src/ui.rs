@@ -4,7 +4,7 @@
 //! 业务状态机与事件处理放在 `mb-ui`（业务 crate，`forbid(unsafe_code)`），
 //! 通过 [`WindowHandler::on_message`] 回调接收原始消息。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -229,6 +229,21 @@ static INIT_DONE: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     static FONTS: RefCell<HashMap<u32, HFONT>> = RefCell::new(HashMap::new());
+    /// 模态/弹出消息循环嵌套深度：主窗口据此暂停定时器与异步回调，直到对话框关闭。
+    static MODAL_DEPTH: Cell<usize> = const { Cell::new(0) };
+}
+
+/// 当前线程是否正处在模态或弹出消息循环中。
+pub fn is_modal_active() -> bool {
+    MODAL_DEPTH.with(|d| d.get() > 0)
+}
+
+fn modal_enter() {
+    MODAL_DEPTH.with(|d| d.set(d.get() + 1));
+}
+
+fn modal_leave() {
+    MODAL_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
 }
 
 fn hwnd_hwnd(v: Hwnd) -> HWND {
@@ -632,6 +647,7 @@ pub fn run_message_loop() -> i32 {
 
 /// 模态运行一个已创建的对话框窗口（禁用属主，直到对话框销毁）。
 pub fn run_modal(owner: Hwnd, dialog: Hwnd) {
+    modal_enter();
     unsafe {
         let _ = EnableWindow(hwnd_hwnd(owner), false);
         let _ = ShowWindow(hwnd_hwnd(dialog), SW_SHOW);
@@ -652,6 +668,7 @@ pub fn run_modal(owner: Hwnd, dialog: Hwnd) {
         let _ = EnableWindow(hwnd_hwnd(owner), true);
         let _ = SetForegroundWindow(hwnd_hwnd(owner));
     }
+    modal_leave();
 }
 
 /// 创建无边框弹出窗口（物理像素尺寸与屏幕坐标），用于自绘深色菜单。
@@ -669,6 +686,7 @@ pub fn create_popup_window(
 
 /// 运行弹出窗口的局部消息循环（捕获鼠标，直到窗口销毁）。
 pub fn run_popup_loop(dialog: Hwnd) {
+    modal_enter();
     unsafe {
         let _ = ShowWindow(hwnd_hwnd(dialog), SW_SHOW);
         let _ = SetForegroundWindow(hwnd_hwnd(dialog));
@@ -685,6 +703,7 @@ pub fn run_popup_loop(dialog: Hwnd) {
         }
         let _ = ReleaseCapture();
     }
+    modal_leave();
 }
 
 /// 当前光标屏幕坐标（物理像素）。

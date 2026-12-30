@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use mb_config::Config;
 use mb_domain::timeutil::days_label;
 use mb_domain::{SnapshotSchedule, SnapshotTemplate};
-use mb_platform::task_scheduler::{describe_status, SnapshotTaskStatus, TASK_SNAPSHOT_PREFIX};
+use mb_platform::task_scheduler::{
+    describe_status, short_dt, SnapshotTaskStatus, TASK_SNAPSHOT_PREFIX,
+};
 use mb_service::monitors::{LiveScreen, MonitorRow};
 
 /// 模板摘要：`2 屏点亮 · A 72% · B 45%`。
@@ -46,11 +48,17 @@ pub fn monitor_short_name(label: &str) -> String {
     rest.split(" · ").next().unwrap_or(rest).trim().to_string()
 }
 
-/// 显示器在界面上的显示名：用户自定义名称优先，没有则用型号短名。
-pub fn monitor_name(cfg: &Config, label: &str) -> String {
+/// 显示器在界面上的显示名：优先按稳定锚点取自定义名称，兼容旧版按短名保存的键。
+pub fn monitor_name(cfg: &Config, anchor: &str, label: &str) -> String {
     let base = monitor_short_name(label);
-    cfg.monitor_names
-        .get(&base)
+    let anchor = anchor.trim();
+    let custom = if anchor.is_empty() {
+        None
+    } else {
+        cfg.monitor_names.get(anchor)
+    }
+    .or_else(|| cfg.monitor_names.get(&base));
+    custom
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
@@ -99,50 +107,55 @@ pub fn template_matches(tpl: &SnapshotTemplate, live: &[LiveScreen]) -> bool {
     true
 }
 
-fn minute_of(text: &str) -> Option<u32> {
-    let (h, m) = text.trim().split_once(':')?;
-    let h: u32 = h.trim().parse().ok()?;
-    let m: u32 = m.trim().parse().ok()?;
-    if h > 23 || m > 59 {
-        return None;
-    }
-    Some(h * 60 + m)
-}
-
-/// 定时恢复卡片上的「现在 … · 下一次 …」一行。
-pub fn next_plan_line(cfg: &Config, now_min: u32) -> String {
-    let hhmm = format!("{:02}:{:02}", now_min / 60, now_min % 60);
+/// 定时恢复卡片上的「下一次 …」一行：只使用系统任务返回的 `NextRunTime`，不自行推算星期。
+pub fn next_plan_line(
+    cfg: &Config,
+    plan_next: &BTreeMap<String, String>,
+    statuses_loaded: bool,
+) -> String {
     if !cfg.enabled {
-        return format!("现在 {hhmm} · 定时恢复已停用");
+        return "定时恢复已停用".to_string();
     }
-    let mut best: Option<(u32, &SnapshotSchedule, &SnapshotTemplate)> = None;
+    if cfg.snapshot_schedules.is_empty() {
+        return "暂无计划".to_string();
+    }
+    if !statuses_loaded {
+        return "正在读取计划任务状态…".to_string();
+    }
+    let mut best: Option<(&str, &str)> = None;
     for s in &cfg.snapshot_schedules {
         let Some(tpl) = cfg.snapshot_templates.iter().find(|t| t.id == s.template) else {
             continue;
         };
-        let Some(mins) = minute_of(&s.time) else {
+        let Some(next) = plan_next
+            .get(&s.id)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        else {
             continue;
         };
-        let mut diff = mins as i64 - now_min as i64;
-        if diff <= 0 {
-            diff += 1440;
-        }
-        let diff = diff as u32;
-        if best.map(|(d, _, _)| diff < d).unwrap_or(true) {
-            best = Some((diff, s, tpl));
+        if best.map(|(b, _)| next < b).unwrap_or(true) {
+            best = Some((next, tpl.name.as_str()));
         }
     }
     match best {
-        None => format!("现在 {hhmm} · 暂无计划"),
-        Some((diff, s, tpl)) => {
-            let h = diff / 60;
-            let m = diff % 60;
-            format!(
-                "现在 {hhmm} · 下一次 {} 自动执行「{}」 · 还有 {} 小时 {} 分",
-                s.time, tpl.name, h, m
-            )
+        Some((next, name)) => format!("下一次 {} 自动执行「{}」", short_dt(next), name),
+        None => "暂无后续执行（请检查定时计划任务）".to_string(),
+    }
+}
+
+/// 从系统任务状态条目提取 `计划 id -> NextRunTime`。
+pub fn plan_next_runs(entries: &[SnapshotTaskStatus]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for e in entries {
+        if let Some(id) = schedule_id_from_task_name(&e.name) {
+            let next = e.next_run.trim();
+            if !next.is_empty() {
+                out.insert(id, next.to_string());
+            }
         }
     }
+    out
 }
 
 /// 计划列表行。
@@ -277,29 +290,40 @@ mod tests {
     }
 
     #[test]
-    fn next_plan_line_covers_disabled_empty_and_next() {
+    fn next_plan_line_uses_system_next_run_only() {
         let mut cfg = Config {
             enabled: true,
             ..Config::default()
         };
-        assert!(next_plan_line(&cfg, 9 * 60 + 41).contains("暂无计划"));
+        let empty = BTreeMap::new();
+        assert!(next_plan_line(&cfg, &empty, true).contains("暂无计划"));
         cfg.snapshot_templates.push(tpl(vec![screen("A", true, 72, false)]));
         cfg.snapshot_schedules.push(SnapshotSchedule {
             id: "bbbbbbbb".into(),
             template: "aaaaaaaa".into(),
             time: "21:00".into(),
-            days: vec![],
+            // 仅周一有效：显示值必须完全服从系统任务返回的 NextRunTime，不自行补齐或推算。
+            days: vec![1],
         });
-        cfg.enabled = true;
-        let line = next_plan_line(&cfg, 9 * 60 + 41);
-        assert!(line.contains("现在 09:41"));
-        assert!(line.contains("下一次 21:00 自动执行「工作」"));
-        assert!(line.contains("还有 11 小时 19 分"));
-        // 已过 21:00 → 顺延到明天
-        let line = next_plan_line(&cfg, 22 * 60);
-        assert!(line.contains("还有 23 小时 0 分"));
+        assert!(next_plan_line(&cfg, &empty, false).contains("正在读取"));
+        let mut next = BTreeMap::new();
+        next.insert("bbbbbbbb".to_string(), "2027-01-04 21:00".to_string());
+        let line = next_plan_line(&cfg, &next, true);
+        assert!(line.contains("下一次 01-04 21:00 自动执行「工作」"), "{line}");
         cfg.enabled = false;
-        assert!(next_plan_line(&cfg, 9 * 60 + 41).contains("已停用"));
+        assert!(next_plan_line(&cfg, &next, true).contains("已停用"));
+    }
+
+    #[test]
+    fn monitor_name_prefers_anchor_and_falls_back_to_legacy_short_name() {
+        let mut cfg = Config::default();
+        cfg.monitor_names.insert("A1".into(), "左屏".into());
+        cfg.monitor_names.insert("B1".into(), "右屏".into());
+        cfg.monitor_names.insert("Dell U2720Q".into(), "旧名字".into());
+        assert_eq!(monitor_name(&cfg, "A1", "1: Dell U2720Q · 3840×2160"), "左屏");
+        assert_eq!(monitor_name(&cfg, "B1", "2: Dell U2720Q · 3840×2160"), "右屏");
+        assert_eq!(monitor_name(&cfg, "C1", "3: Dell U2720Q · 3840×2160"), "旧名字");
+        assert_eq!(monitor_name(&cfg, "C2", "4: LG 27UK850 · 3840×2160"), "LG 27UK850");
     }
 
     #[test]
@@ -315,5 +339,10 @@ mod tests {
         let text = map.get("bbbbbbbb").unwrap();
         assert!(text.contains("正常运行"));
         assert!(plan_status_texts(&[]).is_empty());
+        let next = plan_next_runs(&entries);
+        assert_eq!(
+            next.get("bbbbbbbb").map(String::as_str),
+            Some("2026-12-31 08:30:00")
+        );
     }
 }

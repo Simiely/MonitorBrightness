@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use mb_platform::paint::TextAlign;
 use mb_platform::ui::{self, Hwnd, WindowHandler};
 
 use crate::kit::{BtnKind, Ctx, HitMap, Rect};
@@ -44,7 +43,6 @@ fn estimate_lines(text: &str, width: i32, px: i32) -> i32 {
 }
 
 pub struct MessageDialog {
-    title: String,
     text: String,
     error: bool,
     confirm: bool,
@@ -56,13 +54,14 @@ pub struct MessageDialog {
 /// 正文实际渲染字号（与 paint.rs 的统一字阶一致：传入 12 会映射到 13px）
 const BODY_PX: i32 = 13;
 const BODY_LINE_H: i32 = 21;
+const BODY_TOP: i32 = 18;
 
 impl MessageDialog {
     fn dialog_height(&self) -> i32 {
         let body_w = MD_W - if self.error { 60 } else { 36 };
         // 多留 1 行余量，避免长文（如使用说明）底部被裁切
         let lines = estimate_lines(&self.text, body_w, BODY_PX) + 1;
-        50 + lines * BODY_LINE_H + 10 + 60
+        BODY_TOP + lines * BODY_LINE_H + 8 + 60
     }
 
     fn close(&mut self, hwnd: Hwnd, value: bool) {
@@ -78,25 +77,13 @@ impl MessageDialog {
         c.fill(t.dialog_bg);
         self.hits.clear();
         let hover = self.hover;
-        c.text_in(
-            t.text,
-            13,
-            true,
-            16,
-            0,
-            MD_W - 32,
-            38,
-            &self.title,
-            TextAlign::Left,
-            true,
-        );
         let (tx, tw) = if self.error {
-            c.icon(t.warn, 14, 20, 50, 16, 16, '\u{E7BA}');
+            c.icon(t.warn, 14, 20, BODY_TOP, 16, 16, '\u{E7BA}');
             (46, MD_W - 46 - 16)
         } else {
             (18, MD_W - 36)
         };
-        c.text_wrap(t.text, 12, false, tx, 50, tw, h - 50 - 60 - 8, &self.text);
+        c.text_wrap(t.text, 12, false, tx, BODY_TOP, tw, h - BODY_TOP - 60 - 8, &self.text);
 
         let div_y = h - 60;
         c.rect(t.divider, 0, div_y, MD_W, 1);
@@ -178,7 +165,6 @@ impl WindowHandler for MessageDialog {
 fn open(owner: Hwnd, title: &str, text: &str, error: bool, confirm: bool) -> bool {
     let result = Rc::new(RefCell::new(None));
     let dialog = MessageDialog {
-        title: title.to_string(),
         text: text.to_string(),
         error,
         confirm,

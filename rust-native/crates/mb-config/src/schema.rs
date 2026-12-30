@@ -48,7 +48,7 @@ pub struct Config {
     pub window_follow: bool,
     /// 不息屏开关：阻止系统空闲休眠与显示器自动关闭（仅本程序运行期间生效）
     pub keep_awake: bool,
-    /// 显示器自定义名称：键为显示器短名（设备/型号），值为用户起的名称
+    /// 显示器自定义名称：键优先为稳定锚点，兼容旧版短名键；值为用户起的名称
     pub monitor_names: BTreeMap<String, String>,
 }
 

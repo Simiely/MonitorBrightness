@@ -75,22 +75,6 @@ fn cursor_logical(hwnd: Hwnd, lparam: isize) -> (i32, i32) {
     (ui::to_logical(dpi, px), ui::to_logical(dpi, py))
 }
 
-/// 对话框顶部标题（关闭沿用系统标题栏按钮）。
-fn paint_head(c: &Canvas, t: &Theme, w: i32, title: &str) {
-    c.text_in(
-        t.text,
-        13,
-        true,
-        16,
-        0,
-        w - 32,
-        38,
-        title,
-        TextAlign::Left,
-        true,
-    );
-}
-
 /// 对话框底部：分隔线 + 右对齐按钮（取消在左、主按钮在右）。
 #[allow(clippy::too_many_arguments)]
 fn paint_foot(
@@ -159,7 +143,6 @@ pub struct SettingsResult {
     pub restore_seconds: u8,
     pub tray_enabled: bool,
     pub autostart: bool,
-    pub diag_log: bool,
     pub window_follow: bool,
 }
 
@@ -169,7 +152,6 @@ const S_ED_PRESET2: u32 = 12;
 const S_ED_RESTORE: u32 = 13;
 const S_HIT_TRAY: u32 = 100;
 const S_HIT_FOLLOW: u32 = 101;
-const S_HIT_DIAG: u32 = 102;
 const S_HIT_AUTO: u32 = 103;
 const S_HIT_UPDATE: u32 = 104;
 
@@ -180,10 +162,10 @@ pub struct SettingsDialog {
     cfg: Config,
     dir: String,
     result: Rc<RefCell<Option<SettingsResult>>>,
+    request_update: Rc<RefCell<bool>>,
     sheet: Sheet,
     edits: [Hwnd; 4],
     tray: bool,
-    diag: bool,
     follow: bool,
     auto: bool,
     hover: Option<u32>,
@@ -196,18 +178,18 @@ impl SettingsDialog {
         dir: String,
         autostart_initial: bool,
         result: Rc<RefCell<Option<SettingsResult>>>,
+        request_update: Rc<RefCell<bool>>,
     ) -> Self {
         let tray = cfg.tray_enabled;
-        let diag = cfg.diag_log;
         let follow = cfg.window_follow;
         Self {
             cfg,
             dir,
             result,
+            request_update,
             sheet: Sheet::new(),
             edits: [0; 4],
             tray,
-            diag,
             follow,
             auto: autostart_initial,
             hover: None,
@@ -275,7 +257,6 @@ impl SettingsDialog {
             restore_seconds: sec as u8,
             tray_enabled: self.tray,
             autostart: self.auto,
-            diag_log: self.diag,
             window_follow: self.follow,
         });
         ui::destroy_window(hwnd);
@@ -290,7 +271,6 @@ impl SettingsDialog {
         c.fill(base);
         self.hits.clear();
         let hover = self.hover;
-        paint_head(&c, &t, SETTINGS_W, "设置");
         let ctx = Ctx::new(&c, &t, base);
 
         // 界面与托盘
@@ -319,18 +299,6 @@ impl SettingsDialog {
         );
         let w2 = 28 + 22 + c.text_width(12, false, label2) + 6;
         self.hits.add(Rect::new(28, 100, w2, 24), S_HIT_FOLLOW);
-        let label3 = "写入诊断日志";
-        ctx.checkbox(
-            250,
-            100,
-            24,
-            label3,
-            self.diag,
-            hover == Some(S_HIT_DIAG),
-            true,
-        );
-        let w3 = 250 + 22 + c.text_width(12, false, label3) + 6;
-        self.hits.add(Rect::new(250, 100, w3, 24), S_HIT_DIAG);
 
         // 亮度与恢复
         paint_group(&c, &t, Rect::new(16, 142, 468, 162), "亮度与恢复");
@@ -439,7 +407,7 @@ impl SettingsDialog {
             468,
             440,
             18,
-            "内置原生替换器，在线检查/下载待接入。",
+            "内置在线检查、下载与原生替换，可一键升级。",
             TextAlign::Left,
             true,
         );
@@ -505,24 +473,13 @@ impl WindowHandler for SettingsDialog {
                         self.follow = !self.follow;
                         ui::invalidate(hwnd);
                     }
-                    Some(S_HIT_DIAG) => {
-                        self.diag = !self.diag;
-                        ui::invalidate(hwnd);
-                    }
                     Some(S_HIT_AUTO) => {
                         self.auto = !self.auto;
                         ui::invalidate(hwnd);
                     }
                     Some(S_HIT_UPDATE) => {
-                        message_box(
-                            hwnd,
-                            "检查更新",
-                            &format!(
-                                "当前版本 {}。\n原生替换器与就绪握手已内置；在线检查/下载尚未接入，当前请手动下载新版。",
-                                mb_domain::APP_VERSION
-                            ),
-                            false,
-                        );
+                        *self.request_update.borrow_mut() = true;
+                        ui::destroy_window(hwnd);
                     }
                     _ => {}
                 }
@@ -666,12 +623,6 @@ impl ScheduleEditor {
         c.fill(base);
         self.hits.clear();
         let hover = self.hover;
-        let title = if self.schedule.id.is_empty() {
-            "新建定时恢复"
-        } else {
-            "编辑定时恢复"
-        };
-        paint_head(&c, &t, SCHEDULE_W, title);
         let ctx = Ctx::new(&c, &t, base);
 
         // 布局模板（点击左右箭头或框体循环切换）
@@ -902,6 +853,7 @@ const HD_W: i32 = 400;
 
 pub struct HeirDialog {
     candidates: Vec<mb_service::monitors::HeirCandidate>,
+    labels: Vec<String>,
     selected: usize,
     result: Rc<RefCell<Option<String>>>,
     hover: Option<u32>,
@@ -914,11 +866,17 @@ impl HeirDialog {
     }
 
     pub fn new(
+        cfg: &Config,
         candidates: Vec<mb_service::monitors::HeirCandidate>,
         result: Rc<RefCell<Option<String>>>,
     ) -> Self {
+        let labels = candidates
+            .iter()
+            .map(|c| crate::present::monitor_name(cfg, &c.anchor, &c.label))
+            .collect();
         Self {
             candidates,
+            labels,
             selected: 0,
             result,
             hover: None,
@@ -942,7 +900,6 @@ impl HeirDialog {
         c.fill(base);
         self.hits.clear();
         let hover = self.hover;
-        paint_head(&c, &t, HD_W, "选择接任主屏");
 
         // 警示条
         let warn_bg = crate::theme::blend(t.warn, t.dialog_bg, 12);
@@ -987,7 +944,7 @@ impl HeirDialog {
                 y + 9,
                 320,
                 20,
-                &crate::present::monitor_short_name(&cand.label),
+                &self.labels[i],
                 TextAlign::Left,
                 true,
             );
@@ -1380,7 +1337,6 @@ impl QuickDialog {
         let hover = self.hover;
         let n = self.labels.len();
         let h = quick_dialog_h(n);
-        paint_head(&c, &t, QK_W, "调整当前场景");
         let ctx = Ctx::new(&c, &t, base);
 
         c.text_in(t.sub, 12, false, 20, 42, QK_W - 40, 18, "名称", TextAlign::Left, true);

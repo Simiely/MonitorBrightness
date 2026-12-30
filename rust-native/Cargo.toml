@@ -5,7 +5,6 @@ members = [
     "crates/mb-domain",
     "crates/mb-config",
     "crates/mb-service",
-    "crates/mb-schedule",
     "crates/mb-update",
     "crates/mb-cli",
     "crates/mb-ui",

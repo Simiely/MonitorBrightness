@@ -17,7 +17,6 @@ fn business_crates_forbid_unsafe_and_do_not_reverse_dependencies() {
         "mb-domain",
         "mb-config",
         "mb-service",
-        "mb-schedule",
         "mb-update",
         "mb-cli",
         "mb-ui",
@@ -43,10 +42,10 @@ fn business_crates_forbid_unsafe_and_do_not_reverse_dependencies() {
         }
     }
     let forbidden_deps: [(&str, &[&str]); 4] = [
-        ("mb-domain", &["mb-config", "mb-service", "mb-schedule", "mb-cli"]),
-        ("mb-config", &["mb-service", "mb-schedule", "mb-cli"]),
+        ("mb-domain", &["mb-config", "mb-service", "mb-cli"]),
+        ("mb-config", &["mb-service", "mb-cli"]),
         ("mb-service", &["mb-cli"]),
-        ("mb-update", &["mb-config", "mb-service", "mb-schedule", "mb-cli", "mb-ui"]),
+        ("mb-update", &["mb-config", "mb-service", "mb-cli", "mb-ui"]),
     ];
     for (name, forbidden) in forbidden_deps {
         let manifest = fs::read_to_string(root.join(name).join("Cargo.toml")).unwrap();

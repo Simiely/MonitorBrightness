@@ -87,13 +87,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mb-schedule"
-version = "0.1.0"
-dependencies = [
- "mb-domain",
-]
-
-[[package]]
 name = "mb-service"
 version = "0.1.0"
 dependencies = [

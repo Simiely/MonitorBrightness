@@ -350,19 +350,6 @@ fn report_parsing_and_summary() {
     );
     assert_eq!(task_info_next("TaskInfo=Foo|MISSING|NONE\n"), "");
 
-    let fp = vec![(510, Vec::new()), (1200, vec![1, 3, 6])];
-    let by_min = days_by_min_from_fp(&fp);
-    assert_eq!(next_run_text(&[510, 1200], 1, 480, &by_min), "今天 08:30");
-    assert_eq!(next_run_text(&[510, 1200], 1, 510, &by_min), "今天 20:00");
-    assert_eq!(next_run_text(&[510, 1200], 1, 1200, &by_min), "明天 08:30");
-    // 周二 10:00 → 明天（周三）20:00
-    assert_eq!(next_run_text(&[1200], 2, 600, &by_min), "明天 20:00");
-    // 周六 21:40 → 后天（周一）20:00
-    assert_eq!(next_run_text(&[1200], 6, 1300, &by_min), "周一 20:00");
-    // 仅周六有计划时，从周二看是“周六”
-    let sat_only = days_by_min_from_fp(&vec![(1200, vec![6])]);
-    assert_eq!(next_run_text(&[1200], 2, 600, &sat_only), "周六 20:00");
-    assert_eq!(next_run_text(&[], 1, 0, &by_min), "");
     assert_eq!(short_dt("2026-11-04 08:30"), "11-04 08:30");
     assert_eq!(short_dt("raw"), "raw");
 
