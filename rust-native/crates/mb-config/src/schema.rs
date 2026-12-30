@@ -11,7 +11,7 @@ use mb_domain::model::{
 use mb_domain::timeutil::normalize_time_input;
 use serde_json::{Map, Value};
 
-pub const SETTING_KEYS: [&str; 15] = [
+pub const SETTING_KEYS: [&str; 16] = [
     "monitors",
     "monitor_ids",
     "presets",
@@ -27,6 +27,7 @@ pub const SETTING_KEYS: [&str; 15] = [
     "diag_log",
     "window_follow",
     "keep_awake",
+    "monitor_names",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +48,8 @@ pub struct Config {
     pub window_follow: bool,
     /// 不息屏开关：阻止系统空闲休眠与显示器自动关闭（仅本程序运行期间生效）
     pub keep_awake: bool,
+    /// 显示器自定义名称：键为显示器短名（设备/型号），值为用户起的名称
+    pub monitor_names: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -67,6 +70,7 @@ impl Default for Config {
             diag_log: true,
             window_follow: true,
             keep_awake: false,
+            monitor_names: BTreeMap::new(),
         }
     }
 }
@@ -530,6 +534,19 @@ pub fn apply_setting(cfg: &mut Config, key: &str, value: &Value) {
         "diag_log" => cfg.diag_log = value_truthy(value),
         "window_follow" => cfg.window_follow = value_truthy(value),
         "keep_awake" => cfg.keep_awake = value_truthy(value),
+        "monitor_names" => {
+            cfg.monitor_names.clear();
+            if let Value::Object(map) = value {
+                for (k, v) in map {
+                    if let Some(name) = v.as_str() {
+                        let name = name.trim();
+                        if !name.is_empty() && !k.trim().is_empty() {
+                            cfg.monitor_names.insert(k.clone(), name.to_string());
+                        }
+                    }
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -575,5 +592,9 @@ pub fn config_to_value(cfg: &Config) -> Value {
     obj.insert("diag_log".into(), Value::Bool(cfg.diag_log));
     obj.insert("window_follow".into(), Value::Bool(cfg.window_follow));
     obj.insert("keep_awake".into(), Value::Bool(cfg.keep_awake));
+    obj.insert(
+        "monitor_names".into(),
+        serde_json::to_value(&cfg.monitor_names).unwrap_or(Value::Object(Default::default())),
+    );
     Value::Object(obj)
 }

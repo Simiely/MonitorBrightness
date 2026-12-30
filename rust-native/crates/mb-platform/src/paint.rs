@@ -13,10 +13,10 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
     GetStockObject, GetTextExtentPoint32W, IntersectClipRect, LineTo, MoveToEx, RestoreDC,
-    RoundRect, SaveDC, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
+    RoundRect, SaveDC, SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY,
     CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DRAW_TEXT_FORMAT, DT_CENTER,
     DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_TOP, DT_VCENTER,
-    DT_WORDBREAK, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN,
+    DT_WORDBREAK, FF_DONTCARE, FW_BOLD, FW_NORMAL, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN,
     NULL_BRUSH, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -72,6 +72,8 @@ fn pen(color: Color, width_px: i32) -> HPEN {
 }
 
 fn font(dpi: u32, px: i32, bold: bool, face: u8) -> HFONT {
+    // 中文字形最小 12px：10/11px 的微软雅黑笔画过细，在深色底上容易发虚
+    let px = if face == FACE_ICON { px } else { px.max(12) };
     let key = (dpi, px, bold, face);
     if let Some(f) = FONTS.with(|m| m.borrow().get(&key).copied()) {
         return f;
@@ -79,7 +81,8 @@ fn font(dpi: u32, px: i32, bold: bool, face: u8) -> HFONT {
     let name = if face == FACE_ICON {
         "Segoe MDL2 Assets"
     } else {
-        "Microsoft YaHei UI"
+        // 系统自带的微软雅黑；句柄按 (dpi, px, bold) 缓存，切换字体名不影响运行性能
+        "Microsoft YaHei"
     };
     let name_w = wide(name);
     // 同名多一个 0 结尾，CreateFontW 需要以 NUL 结尾的名字
@@ -87,7 +90,7 @@ fn font(dpi: u32, px: i32, bold: bool, face: u8) -> HFONT {
     name_z.push(0);
     let height = -((px as f64) * (dpi as f64) / 96.0).round() as i32;
     let weight: i32 = if bold {
-        FW_SEMIBOLD.0 as i32
+        FW_BOLD.0 as i32
     } else {
         FW_NORMAL.0 as i32
     };
@@ -104,7 +107,8 @@ fn font(dpi: u32, px: i32, bold: bool, face: u8) -> HFONT {
             DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,
             CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
+            // 深色底用灰度抗锯齿，避免 ClearType 亚像素彩色边缘被看成发虚
+            ANTIALIASED_QUALITY,
             (DEFAULT_PITCH.0 as u32) | (FF_DONTCARE.0 as u32),
             PCWSTR(name_z.as_ptr()),
         )

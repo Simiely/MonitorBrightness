@@ -1685,7 +1685,7 @@ impl App {
             c.round_rect(base_c, x + (w - base_w) / 2, stand_y + 7, base_w, 4, 2);
 
             // 标签
-            let short = present::monitor_short_name(&m.label);
+            let short = present::monitor_name(&self.cfg, &m.label);
             let lv_text = match m.brightness {
                 Some(b) => format!("{b}%"),
                 None => "—".to_string(),
@@ -1870,7 +1870,7 @@ impl App {
                 .sel_mon
                 .iter()
                 .filter_map(|i| self.monitors.get(*i))
-                .map(|m| present::monitor_short_name(&m.label))
+                .map(|m| present::monitor_name(&self.cfg, &m.label))
                 .collect();
             format!("作用于已选 {} 台：{}", names.len(), names.join("、"))
         };
@@ -2401,7 +2401,7 @@ impl App {
             } else {
                 &sc.label
             };
-            let label = present::monitor_short_name(raw_label);
+            let label = present::monitor_name(&self.cfg, raw_label);
             c.text_in(
                 if on { t.text } else { t.muted },
                 12,
@@ -2597,6 +2597,29 @@ impl App {
                     self.selected_tpl = Some(i);
                     ui::invalidate(hwnd);
                     self.execute_template(i, true);
+                }
+            } else if (HIT_MON_BASE..HIT_MON_BASE + 32).contains(&id) {
+                // 双击显示器标签：重命名（清空输入框即恢复默认名称）
+                let i = (id - HIT_MON_BASE) as usize;
+                let Some((base, initial)) = self.monitors.get(i).map(|m| {
+                    let base = present::monitor_short_name(&m.label);
+                    let initial = self.cfg.monitor_names.get(&base).cloned().unwrap_or_default();
+                    (base, initial)
+                }) else {
+                    return;
+                };
+                if let Some(newname) =
+                    crate::dialogs::rename_monitor(hwnd, "重命名显示器", &initial)
+                {
+                    let trimmed = newname.trim();
+                    if trimmed.is_empty() {
+                        self.cfg.monitor_names.remove(&base);
+                    } else {
+                        self.cfg.monitor_names.insert(base, trimmed.to_string());
+                    }
+                    self.save_cfg();
+                    self.set_status("显示器名称已更新");
+                    ui::invalidate(hwnd);
                 }
             }
         }

@@ -46,6 +46,17 @@ pub fn monitor_short_name(label: &str) -> String {
     rest.split(" · ").next().unwrap_or(rest).trim().to_string()
 }
 
+/// 显示器在界面上的显示名：用户自定义名称优先，没有则用型号短名。
+pub fn monitor_name(cfg: &Config, label: &str) -> String {
+    let base = monitor_short_name(label);
+    cfg.monitor_names
+        .get(&base)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or(base)
+}
+
 /// 显示器列表行。
 pub fn monitor_row(m: &MonitorRow) -> String {
     match m.brightness {
