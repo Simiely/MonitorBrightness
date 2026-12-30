@@ -132,12 +132,15 @@ last_reviewed: 2026-12-30
 |---|---:|---:|---|
 | release 单 exe 体积 | ≤3 MB | ≤2 MB | 仓库外/忽略的发布产物，LTO+strip 后 |
 | 空闲 Private Working Set | ≤8 MB | ≤5 MB | 窗口稳定显示后（无操作 4s 后） |
-| 空闲 Working Set | ≤15 MB | ≤10 MB | 同时间点 |
+| 空闲 Private Bytes（私有提交） | ≤10 MB | ≤8 MB | 同时间点 |
+| 空闲 Working Set | ≤同机裸窗口基线 +2 MB | ≤同机裸窗口基线 | 同时间点；系统/输入法注入 DLL 会抬高共享页 |
 | 首次出现窗口 | ≤150 ms | ≤100 ms | 从启动到 MainWindowHandle 非 0 |
 | 空闲 CPU | 0.00 s / 10 s | 0.00 s | 无交互、无动画/轮询 |
-| 常驻线程 | ≤3 | 1–2 | 主线程 + 必要工作线程 |
+| 常驻线程 | ≤同机裸窗口基线 +1 | 与裸窗口基线相同 | 仅计应用自建线程；Win11 输入法/系统注入可能自带十余线程 |
 | 常驻子进程 | 0 | 0 | 任何时刻不常驻 PowerShell/helper |
-| 运行期依赖 | 仅 Windows 系统 DLL | — | 不依赖 Python/WebView/GPU 框架 |
+| 运行期依赖 | 仅应用 exe + Windows 系统 DLL | — | 不依赖 Python/WebView；不自行渲染 GPU 框架 |
+
+> P1 实测校准（2026-12-30）：本机 Windows 11 上，一个仅 `CreateWindowExW + GetMessageW` 的裸窗口就被系统注入 `MSCTF/IMM32/DarkMagicX64/wetype_tip/d2d1/DWrite` 等 DLL，实测 Working Set 23.72 MB、Private Working Set 6.32 MB、16 线程、302 句柄。因此绝对阈值 `Working Set≤15MB`、`线程≤3` 在 GUI 进程上不可达且会把系统注入算成应用开销；改为以同机裸窗口为基线的相对门槛，同时保留 Private Working Set/Private Bytes 绝对门槛。
 
 ### 7.2 统一测量方法（PowerShell 示例）
 
@@ -189,12 +192,30 @@ Stop-Process -Id $p.Id -Force
 
 基线仅用于对比数量级；P1 必须用同一测量口径重新记录 Rust 样机数据。
 
+### 7.4 P1 spike 实测（2026-12-30，Rust 1.101.0 + MSVC 14.44 + windows 0.101）
+
+| 项 | 裸窗口对照 | P1 spike | 门槛判定 |
+|---|---:|---:|---|
+| release 单 exe | 105,472 B（103.0 KiB） | 130,560 B（127.5 KiB） | 通过（≤3 MB） |
+| 首次出现窗口（3 次） | 35 ms | 54 / 43 / 46 ms，中位 46 ms | 通过（≤150 ms） |
+| 空闲 Private Working Set | 6.32 MB | 6.32 MB | 通过（≤8 MB） |
+| 空闲 Private Bytes | 8.07 MB | 8.05 MB | 通过（≤10 MB） |
+| 空闲 Working Set | 23.72 MB | 23.33 MB | 通过（≤裸窗口基线+2 MB） |
+| Peak Working Set | — | 23.34 MB | 观测 |
+| 空闲 CPU（10 s 增量） | 0 | 0 | 通过 |
+| 常驻线程 / 句柄 | 16 / 302 | 16 / 298 | 通过（+0 线程） |
+| 常驻子进程 | 0 | 0 | 通过 |
+| 托盘加入 / 关闭主窗退出 | — | true / true | 通过 |
+| 配置读取 | — | 33 B 样例，识别 `version` | 通过 |
+| CCD 只读查询 | — | `err=0, paths=64, modes=2`（QDC_ALL_PATHS） | 通过 |
+| DDC 只读枚举/读取 | 本机 Python `--diag` 同样不可读 | 枚举 1 个物理屏，`GetMonitorBrightness rc=0`，min/cur/max=0 | 环境限制：当前仅 `Generic Non-PnP Monitor`，无 DDC 回读；真实物理屏验证顺延到 P3 |
+
 ## 8. 阶段门槛与 Go/No-Go
 
 1. **P0（本文件）**：行为合同、功能清单、预算门槛、基线记录完成；不改变现有程序。
-2. **P1 spike**：安装 Rust+MSVC 工具链；最小原生 Win32 窗口/托盘 + DDC 只读 + CCD 只读 + 配置读取；满足第 7 节全部硬门槛才可继续。未达标或 DDC/CCD 行为不可稳定复现 → 停止并重新评估，禁止用 Tauri/egui/Slint 绕过门槛。
+2. **P1 spike**：安装 Rust+MSVC 工具链；最小原生 Win32 窗口/托盘 + DDC 只读 + CCD 只读 + 配置读取；满足第 7 节（含 7.4 实测校准）全部硬门槛才可继续。当前本机无 DDC 可读物理屏，DDC 真实回读在 P3 补测；未达标或 CCD/拓扑行为不可复现 → 停止并重新评估，禁止用 Tauri/egui/Slint 绕过门槛。
 3. **P2 核心**：workspace 分层成立；纯逻辑/配置/CLI/调度测试全绿；配置 v12 与旧格式兼容；业务 crate `forbid(unsafe_code)`。
-4. **P3 平台**：唯一 `unsafe` 边界在平台层；DDC/CCD/任务计划 COM 护栏与回滚实机/沙箱验收通过。
+4. **P3 平台**：唯一 `unsafe` 边界在平台层；DDC/CCD/任务计划 COM 护栏与回滚实机/沙箱验收通过；在真实物理 DDC 显示器上补测亮度读写。
 5. **P4 UI**：原生控件完成功能清单；复测第 7 节资源门槛；无 WebView/GPU 框架/内嵌大字体。
 6. **P5 发布切换**：更新握手/回滚、单 exe 构建、旧配置/任务迁移与 Python 回退演练完成；验收后方可切换默认分发。
 
