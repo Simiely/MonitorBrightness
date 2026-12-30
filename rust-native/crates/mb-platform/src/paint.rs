@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Gdi::{
     RoundRect, SaveDC, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
     CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DRAW_TEXT_FORMAT, DT_CENTER,
     DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_TOP, DT_VCENTER,
-    DT_WORDBREAK, FF_DONTCARE, FW_BOLD, FW_NORMAL, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN,
+    DT_WORDBREAK, FF_DONTCARE, FW_NORMAL, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN,
     NULL_BRUSH, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -86,9 +86,12 @@ fn ui_text_px(px: i32) -> i32 {
     }
 }
 
-fn font(dpi: u32, px: i32, bold: bool, face: u8) -> HFONT {
+fn font(dpi: u32, px: i32, _bold: bool, face: u8) -> HFONT {
     // 文字走统一字阶（图标字体保持原尺寸）
     let px = if face == FACE_ICON { px } else { ui_text_px(px) };
+    // 中文小字加粗在 GDI ClearType 下笔画粘连发虚，系统又无中文 Semibold 可用；
+    // 全部文字统一走常规字重，层级只靠字号与字色区分
+    let bold = false;
     let key = (dpi, px, bold, face);
     if let Some(f) = FONTS.with(|m| m.borrow().get(&key).copied()) {
         return f;
@@ -105,11 +108,7 @@ fn font(dpi: u32, px: i32, bold: bool, face: u8) -> HFONT {
     let mut name_z = name_w;
     name_z.push(0);
     let height = -((px as f64) * (dpi as f64) / 96.0).round() as i32;
-    let weight: i32 = if bold {
-        FW_BOLD.0 as i32
-    } else {
-        FW_NORMAL.0 as i32
-    };
+    let weight: i32 = FW_NORMAL.0 as i32;
     let f = unsafe {
         CreateFontW(
             height,
