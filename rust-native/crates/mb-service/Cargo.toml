@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 mb-domain = { path = "../mb-domain" }
 mb-config = { path = "../mb-config" }
+mb-platform = { path = "../mb-platform" }

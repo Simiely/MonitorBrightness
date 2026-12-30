@@ -5,11 +5,22 @@ use mb_domain::slots::active_slot_dict;
 use mb_domain::timeutil::slots_for_weekday;
 use mb_domain::{OpResult, ScreenAction};
 
+pub mod win32;
+pub use win32::Win32Hardware;
+
 pub trait Hardware {
     fn set_brightness_many(&mut self, indices: &[u32], level: u8) -> OpResult;
-    fn screen_off(&mut self, cfg: &Config, targets: &[u32]) -> OpResult;
+    fn screen_off(&mut self, cfg: &mut Config, targets: &[u32]) -> OpResult;
     fn screen_on(&mut self, cfg: &Config, targets: &[u32]) -> OpResult;
     fn set_refresh(&mut self, indices: &[u32], hz: u32) -> OpResult;
+    /// 把配置里的选择解析成当前显示器下标；默认退化为 `monitors`，硬件适配器可覆盖。
+    fn resolve_targets(&mut self, cfg: &Config) -> Vec<u32> {
+        resolve_targets(cfg)
+    }
+    /// 当前亮灭结论；默认返回 None（未接入硬件）。
+    fn screen_status(&mut self, _cfg: &Config) -> Option<(String, String)> {
+        None
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -31,7 +42,7 @@ impl Hardware for UnsupportedHardware {
         }
     }
 
-    fn screen_off(&mut self, _cfg: &Config, _targets: &[u32]) -> OpResult {
+    fn screen_off(&mut self, _cfg: &mut Config, _targets: &[u32]) -> OpResult {
         OpResult {
             ok: Vec::new(),
             errs: vec![(-1, "平台层尚未接入".to_string())],
@@ -75,7 +86,7 @@ pub fn resolve_targets(cfg: &Config) -> Vec<u32> {
 }
 
 pub fn apply_schedule_at(
-    cfg: &Config,
+    cfg: &mut Config,
     now_min: u32,
     weekday: u8,
     hw: &mut dyn Hardware,
@@ -86,7 +97,7 @@ pub fn apply_schedule_at(
         Some(s) => (s.level, s.screen),
         None => (50, ScreenAction::None),
     };
-    let targets = resolve_targets(cfg);
+    let targets = hw.resolve_targets(cfg);
     let mut result = OpResult::default();
 
     if !matches!(screen, ScreenAction::Off | ScreenAction::On) {

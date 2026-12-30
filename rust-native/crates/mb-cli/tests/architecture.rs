@@ -48,6 +48,19 @@ fn business_crates_forbid_unsafe_and_do_not_reverse_dependencies() {
             );
         }
     }
+    // 唯一 unsafe 边界在 mb-platform：业务 crate 不得直接依赖 windows。
+    for name in business {
+        let manifest = fs::read_to_string(root.join(name).join("Cargo.toml")).unwrap();
+        assert!(
+            !manifest.contains("windows = {") && !manifest.contains("windows = \""),
+            "{name} must go through mb-platform instead of depending on windows directly"
+        );
+    }
+    let service = fs::read_to_string(root.join("mb-service").join("Cargo.toml")).unwrap();
+    assert!(
+        service.contains("mb-platform = {"),
+        "mb-service must depend on mb-platform for hardware adapter"
+    );
 }
 
 fn collect_rs_files(dir: &Path) -> Vec<PathBuf> {

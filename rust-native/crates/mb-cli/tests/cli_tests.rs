@@ -53,7 +53,7 @@ impl Hardware for MockHardware {
         self.brightness_calls.push((indices.to_vec(), level));
         self.brightness_result.clone()
     }
-    fn screen_off(&mut self, _cfg: &Config, targets: &[u32]) -> OpResult {
+    fn screen_off(&mut self, _cfg: &mut Config, targets: &[u32]) -> OpResult {
         self.off_calls.push(targets.to_vec());
         self.screen_result.clone()
     }

@@ -249,3 +249,29 @@ Stop-Process -Id $p.Id -Force
 - CLI 其余命令（`--list`/`--probe`/`--diag`/计划任务/更新等）在 P3–P5 逐项补齐；当前未识别命令返回退出码 1 并提示平台层尚未接入。
 - `--selftest --json` 的 `python`、`structs`、`enums` 字段在 P3 按现有 Python 版语义补齐。
 - 任务计划 COM 与更新握手/回滚尚未实现，合同第 4、5 节仍以 Python 版为生产基线。
+
+## 11. P3 平台层落地记录（2026-12-30）
+
+### 11.1 实现模块（唯一 `unsafe` 边界：`mb-platform`）
+
+- `ddc.rs`：dxva2 DDC/CI（枚举物理显示器、句柄 RAII 释放、VCP 0x10 亮度读写、0x60/0xD6 只读、能力串解析、`display_key` 与 SHA-256 短键、`probe_states`、空闲秒数）。保留数值十六进制解析与 0x10 百分比换算语义。
+- `display_mode.rs`：GDI `EnumDisplaySettingsW` / `ChangeDisplaySettingsExW`，分辨率/刷新率枚举、只改刷新率与重试、中文错误码文案。
+- `ccd.rs` / `geometry.rs` / `topology.rs` / `winfollow.rs`：CCD 行查询/折叠、稳定锚点、拓扑计划（主屏拒绝、VDD 排除、活动屏护栏、交接平移、位置记录）、接回声明式计划与有界回读、失败原始字节回滚、窗口跟随。
+- `task_scheduler.rs`：Task Scheduler COM 任务注册/更新/删除/查询、归属判据与本安装接管、档位/登录补跑/快照任务与每日对账、触发器指纹与文本摘要；支持任务名前缀沙箱。
+- `autostart.rs`（HKCU Run）、`single_instance.rs`（命名互斥体 + 托盘最小封装）。
+- `mb-service::Win32Hardware` 已接入 DDC/CCD/显示模式与锚点解析，`mb-cli` 默认使用真实硬件适配器；`--screen status`、`--set`、`--set-refresh`、`--screen off/on`、`--apply-schedule` 走平台层。架构守卫测试新增：业务 crate 禁止直接依赖 `windows`，`mb-service` 必须经 `mb-platform` 访问平台层。
+
+### 11.2 验证结果（本机）
+
+- `cargo test --workspace`：**125 passed / 0 failed**（domain 4、config 9、service 3、schedule 3、cli 7、architecture 1、platform lib 2、ddc 14、display_mode 9、task_scheduler 11、topology 62）。
+- `cargo clippy --workspace --all-targets -- -D warnings`：通过（0 警告）。
+- release `mb-cli.exe`：431,616 B（约 421.5 KiB）。
+- 只读真机对比：Rust `--screen status` 输出与 Python 版逐字一致（`屏幕：显示中（拓扑）` + 依据行），退出码 0。
+- 任务计划沙箱验收：使用唯一 `MBTest_*` 前缀在真实 Task Scheduler 中完成创建、查询、原地更新、删除、快照对账/执行；确认别家归属任务（`notepad.exe`）不被接管/删除；测试结束后 `Get-ScheduledTask` 无 `MBTest_*` 残留，真实业务任务未触碰。
+- 自启/单实例：独立测试值名完成 HKCU Run 读/写/删除并验证真实 `MonitorBrightness` 值未变；命名互斥体二次获取判定 `already_running`、释放后可再获取。
+
+### 11.3 环境限制与后续
+
+- 本机当前仅有 `Generic Non-PnP Monitor`（P1 已记录无可用物理 DDC 回读），且合同禁止未受控真机熄灭测试；因此未在本机执行真实屏幕断开/接回、亮度写入与 DisplayMode 写入，相关行为以 62 条拓扑纯逻辑测试、DDC/模式纯函数测试和只读真机查询验证。真实物理显示器上的 DDC 读写、拓扑熄灭/接回与失败回滚需在具备物理 DDC 面板的真机上补测后再切换默认分发（P5 验收项）。
+- 任务计划 COM 与 `Win32Hardware` 已实现，但 CLI 其余命令（`--list`/`--probe`/`--diag`、计划任务命令行入口、更新）与原生 UI 仍按计划在 P4–P5 接入；`--selftest --json` 的 `python`/`structs`/`enums` 字段仍待补全。
+- 窗口跟随/托盘完整消息循环与 UI 交互在 P4 验证；更新握手/回滚在 P5 完成。

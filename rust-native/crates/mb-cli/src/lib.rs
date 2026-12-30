@@ -267,18 +267,32 @@ pub fn run_with(
             }
             let arg = args[1].trim().to_lowercase();
             if arg == "status" {
-                return CliResult::fail(1, "平台层尚未接入\n".to_string(), String::new());
+                let loaded = store.load();
+                return match hw.screen_status(&loaded.config) {
+                    Some((text, detail)) => {
+                        let mut out = format!("{text}\n");
+                        if !detail.is_empty() {
+                            out.push_str(&format!("  {detail}\n"));
+                        }
+                        CliResult::ok(out)
+                    }
+                    None => CliResult::fail(1, "平台层尚未接入\n".to_string(), String::new()),
+                };
             }
             let Some(action) = parse_screen_action(&arg) else {
                 return CliResult::fail(2, "--screen 参数需为 off 或 on\n".to_string(), String::new());
             };
-            let loaded = store.load();
-            let targets = mb_service::resolve_targets(&loaded.config);
+            let mut loaded = store.load();
+            let targets = hw.resolve_targets(&loaded.config);
+            let before_positions = loaded.config.monitor_positions.clone();
             let res = match action {
-                ScreenAction::Off => hw.screen_off(&loaded.config, &targets),
+                ScreenAction::Off => hw.screen_off(&mut loaded.config, &targets),
                 ScreenAction::On => hw.screen_on(&loaded.config, &targets),
                 ScreenAction::None => unreachable!(),
             };
+            if loaded.config.monitor_positions != before_positions {
+                let _ = store.save(&loaded.config, &loaded.cache);
+            }
             let mut out = String::new();
             let line = match (action, res.success()) {
                 (ScreenAction::Off, true) => "已熄灭显示器",
@@ -294,11 +308,15 @@ pub fn run_with(
             CliResult::fail(if res.success() { 0 } else { 1 }, out, String::new())
         }
         "--apply-schedule" => {
-            let loaded = store.load();
+            let mut loaded = store.load();
             if !loaded.config.enabled {
                 return CliResult::ok("定时已关闭（enabled=false），本次不执行档位\n".to_string());
             }
-            let run = apply_schedule_at(&loaded.config, now_min, weekday, hw);
+            let before_positions = loaded.config.monitor_positions.clone();
+            let run = apply_schedule_at(&mut loaded.config, now_min, weekday, hw);
+            if loaded.config.monitor_positions != before_positions {
+                let _ = store.save(&loaded.config, &loaded.cache);
+            }
             let mut out = String::new();
             let mut err = String::new();
             for (i, e) in &run.result.errs {

@@ -1,4 +1,14 @@
-//! 平台层唯一允许 unsafe 的边界；P2 仅提供本机时间读取。
+//! 平台层唯一允许 unsafe 的边界：本地时间、DDC/CI、显示模式、CCD 拓扑、托盘/单实例/自启动与任务计划 COM。
+
+pub mod autostart;
+pub mod ccd;
+pub mod ddc;
+pub mod display_mode;
+pub mod geometry;
+pub mod single_instance;
+pub mod task_scheduler;
+pub mod topology;
+pub mod winfollow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalTime {

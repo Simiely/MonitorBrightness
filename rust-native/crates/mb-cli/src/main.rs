@@ -3,12 +3,12 @@ use std::process::ExitCode;
 
 use mb_cli::run_with;
 use mb_config::ConfigStore;
-use mb_service::UnsupportedHardware;
+use mb_service::Win32Hardware;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let store = ConfigStore::default_store();
-    let mut hw = UnsupportedHardware;
+    let mut hw = Win32Hardware;
     let now = mb_platform::local_now();
     let res = run_with(&args, &store, &mut hw, now.minute_of_day(), now.weekday);
     if !res.out.is_empty() {

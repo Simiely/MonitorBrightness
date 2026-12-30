@@ -18,7 +18,7 @@ impl Hardware for MockHardware {
         self.brightness_result.clone()
     }
 
-    fn screen_off(&mut self, _cfg: &Config, targets: &[u32]) -> OpResult {
+    fn screen_off(&mut self, _cfg: &mut Config, targets: &[u32]) -> OpResult {
         self.off_calls.push(targets.to_vec());
         self.screen_result.clone()
     }
@@ -52,7 +52,7 @@ fn slot(time: &str, level: u8, screen: ScreenAction, days: Vec<u8>) -> Slot {
 
 #[test]
 fn apply_schedule_sets_brightness_for_normal_slot() {
-    let cfg = cfg_with(vec![
+    let mut cfg = cfg_with(vec![
         slot("08:30", 80, ScreenAction::None, vec![]),
         slot("21:00", 30, ScreenAction::None, vec![]),
     ]);
@@ -64,7 +64,7 @@ fn apply_schedule_sets_brightness_for_normal_slot() {
         },
         ..Default::default()
     };
-    let run = apply_schedule_at(&cfg, 9 * 60, 1, &mut hw);
+    let run = apply_schedule_at(&mut cfg, 9 * 60, 1, &mut hw);
     assert_eq!(run.level, 80);
     assert_eq!(run.screen, ScreenAction::None);
     assert_eq!(hw.brightness_calls, vec![(vec![0, 1], 80)]);
@@ -75,7 +75,7 @@ fn apply_schedule_sets_brightness_for_normal_slot() {
 
 #[test]
 fn apply_schedule_skips_ddc_brightness_when_screen_off_and_wraps_midnight() {
-    let cfg = cfg_with(vec![
+    let mut cfg = cfg_with(vec![
         slot("08:30", 80, ScreenAction::None, vec![]),
         slot("21:00", 0, ScreenAction::Off, vec![]),
     ]);
@@ -87,7 +87,7 @@ fn apply_schedule_skips_ddc_brightness_when_screen_off_and_wraps_midnight() {
         },
         ..Default::default()
     };
-    let run = apply_schedule_at(&cfg, 60, 1, &mut hw);
+    let run = apply_schedule_at(&mut cfg, 60, 1, &mut hw);
     assert_eq!(run.level, 0);
     assert_eq!(run.screen, ScreenAction::Off);
     assert!(hw.brightness_calls.is_empty());
@@ -102,12 +102,12 @@ fn apply_schedule_skips_ddc_brightness_when_screen_off_and_wraps_midnight() {
 
 #[test]
 fn apply_schedule_screen_on_and_weekday_filter() {
-    let cfg = cfg_with(vec![
+    let mut cfg = cfg_with(vec![
         slot("08:00", 90, ScreenAction::None, vec![1]),
         slot("21:00", 10, ScreenAction::On, vec![3]),
     ]);
     let mut hw = MockHardware::default();
-    let run = apply_schedule_at(&cfg, 9 * 60, 3, &mut hw);
+    let run = apply_schedule_at(&mut cfg, 9 * 60, 3, &mut hw);
     assert_eq!(run.level, 10);
     assert_eq!(run.screen, ScreenAction::On);
     assert!(hw.brightness_calls.is_empty());
@@ -115,7 +115,7 @@ fn apply_schedule_screen_on_and_weekday_filter() {
     assert!(hw.off_calls.is_empty());
 
     let mut hw2 = MockHardware::default();
-    let run1 = apply_schedule_at(&cfg, 9 * 60, 1, &mut hw2);
+    let run1 = apply_schedule_at(&mut cfg, 9 * 60, 1, &mut hw2);
     assert_eq!(run1.level, 90);
     assert_eq!(hw2.brightness_calls, vec![(vec![0, 1], 90)]);
 }

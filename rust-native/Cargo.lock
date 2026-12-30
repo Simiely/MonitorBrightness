@@ -39,6 +39,9 @@ dependencies = [
 [[package]]
 name = "mb-platform"
 version = "0.1.0"
+dependencies = [
+ "windows",
+]
 
 [[package]]
 name = "mb-schedule"
@@ -53,6 +56,7 @@ version = "0.1.0"
 dependencies = [
  "mb-config",
  "mb-domain",
+ "mb-platform",
 ]
 
 [[package]]
