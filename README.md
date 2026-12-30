@@ -106,7 +106,7 @@ $env:MB_BUILD_ONEFILE=1; py _build.py     # 单文件便携版（约 15MB，冷�
 - 本地构建：`cd rust-native` → `cargo build --release -p mb-ui` → 产物 `target/release/MonitorBrightness.exe`（单文件）
 - 本地打包：`powershell -ExecutionPolicy Bypass -File .\release.ps1 -Offline` → `dist-rust/MonitorBrightness-rust-<版本>-win-x64.zip`（根目录只有 exe）
 - 正式发布：推 `vX.Y.Z` tag 触发 `.github/workflows/release.yml`，打兼容 zip（根目录 `MonitorBrightness.exe` + `_internal/` 占位目录，供旧 Python onedir 更新器校验/替换）并发布正式 Release（已存在同版本直接失败，不覆盖）；发布后把资产 size/sha256/url 更新到发版仓库 `Simiely/app-releases` 的 `monitor-brightness/latest.json`（过渡期同步 `latest-rust.json`，供已安装的 `rust-v2.17.0` 过渡客户端使用）
-- 最新版下载：[v2.17.1](https://github.com/Simiely/MonitorBrightness/releases/tag/v2.17.1)（资产 `MonitorBrightness-2.17.1-win-x64.zip`，解压得到 `MonitorBrightness.exe` + `_internal/` 占位目录；旧 onedir 更新器可直接识别替换，Rust 运行不需要 `_internal`）
+- 最新版下载：[v2.17.2](https://github.com/Simiely/MonitorBrightness/releases/tag/v2.17.2)（资产 `MonitorBrightness-2.17.2-win-x64.zip`，解压得到 `MonitorBrightness.exe` + `_internal/` 占位目录；旧 onedir 更新器可直接识别替换，Rust 运行不需要 `_internal`）
 - 更新机制：应用内点右上角「更新」→ 后台拉 `latest.json` 比版本 → 确认框 → 下载并校验大小/sha256 → 解压暂存 → 替换器在旧进程退出后换 exe → 新版写就绪握手（`--update-ready`）→ 失败自动回滚；启动 8s 后静默查一次，有新版仅状态栏提示；`--check-update` 可命令行检查（0 最新 / 3 有新版 / 1 失败）
 
 ## 常见问题（高频 4 条）
