@@ -11,7 +11,7 @@ use mb_domain::model::{
 use mb_domain::timeutil::normalize_time_input;
 use serde_json::{Map, Value};
 
-pub const SETTING_KEYS: [&str; 14] = [
+pub const SETTING_KEYS: [&str; 15] = [
     "monitors",
     "monitor_ids",
     "presets",
@@ -26,6 +26,7 @@ pub const SETTING_KEYS: [&str; 14] = [
     "monitor_positions",
     "diag_log",
     "window_follow",
+    "keep_awake",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +45,8 @@ pub struct Config {
     pub monitor_positions: BTreeMap<String, [i64; 4]>,
     pub diag_log: bool,
     pub window_follow: bool,
+    /// 不息屏开关：阻止系统空闲休眠与显示器自动关闭（仅本程序运行期间生效）
+    pub keep_awake: bool,
 }
 
 impl Default for Config {
@@ -63,6 +66,7 @@ impl Default for Config {
             monitor_positions: BTreeMap::new(),
             diag_log: true,
             window_follow: true,
+            keep_awake: false,
         }
     }
 }
@@ -525,6 +529,7 @@ pub fn apply_setting(cfg: &mut Config, key: &str, value: &Value) {
         "monitor_positions" => cfg.monitor_positions = coerce_positions(value),
         "diag_log" => cfg.diag_log = value_truthy(value),
         "window_follow" => cfg.window_follow = value_truthy(value),
+        "keep_awake" => cfg.keep_awake = value_truthy(value),
         _ => {}
     }
 }
@@ -569,5 +574,6 @@ pub fn config_to_value(cfg: &Config) -> Value {
     );
     obj.insert("diag_log".into(), Value::Bool(cfg.diag_log));
     obj.insert("window_follow".into(), Value::Bool(cfg.window_follow));
+    obj.insert("keep_awake".into(), Value::Bool(cfg.keep_awake));
     Value::Object(obj)
 }

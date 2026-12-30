@@ -26,6 +26,7 @@ use crate::theme::{blend, Theme};
 const HIT_SETTINGS: u32 = 10;
 const HIT_HELP: u32 = 11;
 const HIT_UPDATE: u32 = 12;
+const HIT_KEEP_AWAKE: u32 = 13;
 
 const HIT_CAPTURE: u32 = 20;
 const HIT_TPL_MORE: u32 = 21;
@@ -242,7 +243,10 @@ pub fn run(ready_file: &str) -> i32 {
     }
     // 更新握手：界面装配完成 → 写就绪信号；替换器以它（而非固定观察时间）判定换版成功
     let _ = mb_update::ready::signal_update_ready(ready_file, APP_VERSION);
-    ui::run_message_loop()
+    let code = ui::run_message_loop();
+    // 退出前显式恢复系统默认电源策略（正常路径下线程退出也会清除，这里做兜底）
+    mb_platform::power::set_keep_awake(false);
+    code
 }
 
 impl App {
@@ -296,6 +300,9 @@ impl App {
         self.render_templates();
         self.render_plans();
         self.update_tray();
+        if self.cfg.keep_awake {
+            mb_platform::power::set_keep_awake(true);
+        }
         self.set_status("就绪 · 正在读取显示器与计划任务…");
         if self.started_hidden && self.tray.is_none() {
             ui::show_window(self.hwnd);
@@ -1107,6 +1114,25 @@ impl App {
 
     // ---- 设置 / 说明 / 更新 --------------------------------------------------
 
+    /// 顶部「不息屏」开关：切换并立即生效，状态写入配置，下次启动自动恢复。
+    fn toggle_keep_awake(&mut self) {
+        let next = !self.cfg.keep_awake;
+        let accepted = mb_platform::power::set_keep_awake(next);
+        if next && !accepted {
+            self.cfg.keep_awake = false;
+            self.set_status("不息屏开启失败：系统未接受电源请求");
+        } else {
+            self.cfg.keep_awake = next;
+            self.set_status(if next {
+                "不息屏已开启：阻止系统空闲休眠与显示器关闭"
+            } else {
+                "不息屏已关闭：恢复系统默认电源策略"
+            });
+        }
+        self.save_cfg();
+        ui::invalidate(self.hwnd);
+    }
+
     fn open_settings(&mut self) {
         let (auto_now, _) = autostart::get_autostart();
         let result = Rc::new(RefCell::new(None));
@@ -1232,6 +1258,31 @@ impl App {
         let bw = 66;
         let gap = 4;
         let start = WINDOW_W - 16 - (bw * 3 + gap * 2);
+        // 「不息屏」滑块开关：紧挨「设置」左侧（文字 + 32×17 拨动开关）
+        let ka_text = "不息屏";
+        let ka_tw = c.text_width(11, true, ka_text);
+        let ka_switch_x = start - 12 - 32;
+        let ka_text_x = ka_switch_x - 6 - ka_tw;
+        if hover == Some(HIT_KEEP_AWAKE) {
+            c.round_rect(t.hover_on(t.window_bg), ka_text_x - 6, 7, 32 + 6 + ka_tw + 12, 30, 6);
+        }
+        ctx.switch(ka_switch_x, 13, self.cfg.keep_awake);
+        c.text_in(
+            if self.cfg.keep_awake { t.accent } else { t.sub },
+            11,
+            self.cfg.keep_awake,
+            ka_text_x,
+            9,
+            ka_tw + 2,
+            26,
+            ka_text,
+            TextAlign::Left,
+            true,
+        );
+        self.hits.add(
+            Rect::new(ka_text_x - 6, 6, 32 + 6 + ka_tw + 14, 32),
+            HIT_KEEP_AWAKE,
+        );
         for (i, (id, label, icon)) in specs.iter().enumerate() {
             let r = Rect::new(start + i as i32 * (bw + gap), 9, bw, 26);
             ctx.button(
@@ -2649,6 +2700,7 @@ impl App {
             return;
         }
         match id {
+            HIT_KEEP_AWAKE => self.toggle_keep_awake(),
             HIT_SETTINGS => self.open_settings(),
             HIT_HELP => self.show_help(),
             HIT_UPDATE => self.show_update(),

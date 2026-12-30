@@ -7,6 +7,7 @@ pub mod display_mode;
 pub mod filelock;
 pub mod geometry;
 pub mod paint;
+pub mod power;
 pub mod process;
 pub mod single_instance;
 pub mod task_scheduler;

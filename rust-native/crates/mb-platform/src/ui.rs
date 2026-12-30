@@ -38,7 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     SystemParametersInfoW, TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW,
-    CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
+    CS_VREDRAW, HICON, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
     MF_SEPARATOR, MF_STRING, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE,
     SWP_NOZORDER, SW_HIDE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_LEFTALIGN,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CTLCOLORSTATIC,
@@ -194,9 +194,18 @@ pub struct NativeTray {
     inner: TrayIcon,
 }
 
+/// 应用图标：优先加载 exe 内嵌的图标资源（见 `mb-ui/build.rs`，资源 ID=1），失败时退回系统默认图标。
+fn load_app_icon(instance: HINSTANCE) -> Result<HICON, windows::core::Error> {
+    match unsafe { LoadIconW(Some(instance), PCWSTR(1 as _)) } {
+        Ok(icon) => Ok(icon),
+        Err(_) => unsafe { LoadIconW(None, IDI_APPLICATION) },
+    }
+}
+
 impl NativeTray {
     pub fn add(hwnd: Hwnd, tooltip: &str) -> Result<Self, String> {
-        let icon = unsafe { LoadIconW(None, IDI_APPLICATION) }.map_err(|e| e.to_string())?;
+        let module = unsafe { GetModuleHandleW(None) }.map_err(|e| e.to_string())?;
+        let icon = load_app_icon(HINSTANCE(module.0)).map_err(|e| e.to_string())?;
         let inner = TrayIcon::add(hwnd_hwnd(hwnd), 1, icon, tooltip, TRAY_CALLBACK_MESSAGE)
             .map_err(|e| e.to_string())?;
         Ok(Self { inner })
@@ -448,7 +457,7 @@ fn register_classes() -> Result<(), String> {
     unsafe {
         let module = GetModuleHandleW(None).map_err(|e| e.to_string())?;
         let instance = HINSTANCE(module.0);
-        let icon = LoadIconW(None, IDI_APPLICATION).map_err(|e| e.to_string())?;
+        let icon = load_app_icon(instance).map_err(|e| e.to_string())?;
         let cursor = LoadCursorW(None, IDC_ARROW).map_err(|e| e.to_string())?;
         let bg = if DARK.load(Ordering::SeqCst) {
             let brush = DARK_BRUSH.load(Ordering::SeqCst);
