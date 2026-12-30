@@ -13,7 +13,7 @@ fn workspace_root() -> PathBuf {
 #[test]
 fn business_crates_forbid_unsafe_and_do_not_reverse_dependencies() {
     let root = workspace_root().join("crates");
-    let business = ["mb-domain", "mb-config", "mb-service", "mb-schedule", "mb-cli"];
+    let business = ["mb-domain", "mb-config", "mb-service", "mb-schedule", "mb-cli", "mb-ui"];
     for name in business {
         let crate_dir = root.join(name);
         let files = collect_rs_files(&crate_dir.join("src"));

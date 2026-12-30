@@ -8,6 +8,7 @@ pub mod geometry;
 pub mod single_instance;
 pub mod task_scheduler;
 pub mod topology;
+pub mod ui;
 pub mod winfollow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

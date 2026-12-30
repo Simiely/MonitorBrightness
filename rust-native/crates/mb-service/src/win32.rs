@@ -60,6 +60,23 @@ fn vdd_anchors(rows: &[TopologyRow]) -> BTreeSet<String> {
 }
 
 impl Win32Hardware {
+    /// 按指定接班主屏断开；`heir = None` 表示主屏未在目标里（与 trait `screen_off` 一致）。
+    pub fn screen_off_with_heir(
+        &self,
+        cfg: &mut Config,
+        targets: &[u32],
+        heir: Option<&str>,
+    ) -> OpResult {
+        let mut tcfg = topo_config(cfg);
+        let (ok, errs) = topology::topology_off(targets, Some(&mut tcfg), heir, false);
+        write_positions_back(cfg, &tcfg);
+        OpResult {
+            ok,
+            errs,
+            restored: Vec::new(),
+        }
+    }
+
     fn resolve_targets_impl(&self, cfg: &Config) -> Vec<u32> {
         let anchors = &cfg.monitor_anchors;
         let ids = &cfg.monitor_ids;
@@ -115,14 +132,7 @@ impl super::Hardware for Win32Hardware {
     }
 
     fn screen_off(&mut self, cfg: &mut Config, targets: &[u32]) -> OpResult {
-        let mut tcfg = topo_config(cfg);
-        let (ok, errs) = topology::topology_off(targets, Some(&mut tcfg), None, false);
-        write_positions_back(cfg, &tcfg);
-        OpResult {
-            ok,
-            errs,
-            restored: Vec::new(),
-        }
+        self.screen_off_with_heir(cfg, targets, None)
     }
 
     fn screen_on(&mut self, cfg: &Config, targets: &[u32]) -> OpResult {

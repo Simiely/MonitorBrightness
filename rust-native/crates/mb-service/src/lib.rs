@@ -5,6 +5,8 @@ use mb_domain::slots::active_slot_dict;
 use mb_domain::timeutil::slots_for_weekday;
 use mb_domain::{OpResult, ScreenAction};
 
+pub mod monitors;
+pub mod snapshot;
 pub mod win32;
 pub use win32::Win32Hardware;
 

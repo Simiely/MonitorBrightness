@@ -356,6 +356,63 @@ pub fn ccd_fill_missing_source_modes(
 /// ⚠️ **sourceInfo.modeInfoIdx 绝不能置 INVALID**（真机定论）：只把 source 置
 /// INVALID 会让 `SetDisplayConfig` 立刻 rc=87；target 置 INVALID 反而 rc=0。
 /// 因此 `source_mode_idx` 为 None 的项整条跳过，且在置 ACTIVE **之前**判。
+/// 把桌面位置写回当前拓扑（快照模板执行时用）。
+///
+/// 只改活动屏 source mode 的 position；提交失败返回中文错误；回读未确认只记未确认，
+/// 不把已写回判成失败（与 Python `_apply_positions` 一致）。
+pub fn ccd_apply_positions(positions: &BTreeMap<String, Rect>) -> Result<(), String> {
+    if positions.is_empty() {
+        return Ok(());
+    }
+    let Some(mut raw) = crate::ccd::ccd_query_raw() else {
+        return Err("读不到当前拓扑，位置未写入".to_string());
+    };
+    for r in &raw.rows {
+        if !(r.active && r.connected) {
+            continue;
+        }
+        let Some(&(x, y, _, _)) = positions.get(&r.anchor) else {
+            continue;
+        };
+        let Some(p) = raw.paths.get(r.path_index) else {
+            continue;
+        };
+        let idx = source_mode_idx(p);
+        if idx == CCD_MODE_IDX_INVALID {
+            continue;
+        }
+        let src = ((idx >> 16) & 0xFFFF) as usize;
+        if src >= raw.mode_count as usize || src >= raw.modes.len() {
+            continue;
+        }
+        // SAFETY: 上面已校验 src 在有效 mode 计数内；sourceMode 是联合体合法成员。
+        unsafe {
+            let sm = &mut raw.modes[src].Anonymous.sourceMode;
+            sm.position.x = x;
+            sm.position.y = y;
+        }
+    }
+    let pc = raw.path_count as usize;
+    let mc = raw.mode_count as usize;
+    let paths = &raw.paths[..pc.min(raw.paths.len())];
+    let modes = &raw.modes[..mc.min(raw.modes.len())];
+    let rc = crate::ccd::ccd_apply(paths, modes);
+    if rc != 0 {
+        let hint = crate::ccd::ccd_rc_hint(rc);
+        return Err(format!(
+            "位置写回失败：SetDisplayConfig rc={rc}{}",
+            if hint.is_empty() {
+                String::new()
+            } else {
+                format!("：{hint}")
+            }
+        ));
+    }
+    let anchors: Vec<String> = positions.keys().cloned().collect();
+    let _ = crate::ccd::ccd_wait_state(&anchors, true, crate::ccd::TOPO_VERIFY_TIMEOUT, true);
+    Ok(())
+}
+
 pub fn ccd_apply_plan_on(paths: &mut [DISPLAYCONFIG_PATH_INFO], plan: &[OnPlanItem]) -> Vec<String> {
     let mut done = Vec::new();
     for item in plan {
