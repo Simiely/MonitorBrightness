@@ -2305,16 +2305,20 @@ impl App {
         };
         let lay = quick_layout(tpl.screens.len());
         let p = lay.panel;
-        // 轻量投影（几层描边，不引入模糊/位图）
-        for (grow, pct) in [(4, 10u32), (2, 16u32), (1, 22u32)] {
-            c.round_stroke(
+        // 柔和投影：由外向内叠加多层圆角填充，颜色逐渐加深（模拟高斯模糊，不引入位图）
+        // 之前 3 层 1px 描边会在面板四周留下像「双边框/错位阴影」的硬线，已废弃
+        const SPREAD: i32 = 12;
+        const DY: i32 = 6;
+        for i in (0..SPREAD).rev() {
+            let k = (SPREAD - i) as u32; // 1..=SPREAD，越靠内越深
+            let pct = 4 + (k * k * 42) / (SPREAD as u32 * SPREAD as u32);
+            c.round_rect(
                 blend(t.shadow, t.window_bg, pct),
-                p.x - grow,
-                p.y - grow + 2,
-                p.w + grow * 2,
-                p.h + grow * 2,
-                10 + grow,
-                1,
+                p.x - i,
+                p.y - i + DY,
+                p.w + i * 2,
+                p.h + i * 2,
+                10 + i,
             );
         }
         c.round_rect(t.card, p.x, p.y, p.w, p.h, 10);
