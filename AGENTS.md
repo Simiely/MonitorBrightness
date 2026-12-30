@@ -1,6 +1,6 @@
 # AGENTS.md · 项目规则
 
-> 📌 **文档基线**：2026-12-15（v2.16.9，代码 commit `5605c6b`）：倒计时秒数进配置 `restore_seconds`（0~60）+ 保存反馈（固定 60px 反馈位「已保存✓」）+ 标题行重排（下拉 `fill+expand` 吃余量 91→125px，整行 287px 不裁剪）；「检查更新」在主界面右上角（v2.16.5 起）。**更早的逐版基线见 CHANGELOG，不再在此累积**（**438 tests OK**）。
+> 📌 **文档基线**：2026-12-30（v2.16.9，代码 commit `a000014`）：架构治理完成——`core/config.py` 拆为 `config_schema/config_migrate/config_store/autostart/version` 门面、App 由 mixin 改为 9 个 Controller 组合装配、`service` 动作返回值收口为 `domain/result.py::OpResult`、更新器改就绪握手文件。**更早的逐版基线见 CHANGELOG，不再在此累积**（**487 tests OK**）。
 > **更新文档/代码后，请更新此行**（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 > 🗂 阶段总结：`docs/阶段总结-2026-12-03.md`（v2.11.2 阶段；v2.12.x 为失效提示增量）
 > 🧠 经验总结：`docs/经验总结-2026-12-15.md`（onedir 分发 / 启动零写入 / 任务归属 / UI 微调与发版节奏，覆盖 2.15.1→2.16.9）；
