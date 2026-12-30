@@ -1,0 +1,207 @@
+---
+id: docs.rust-native-contract
+title: Rust 原生重构合同
+summary: Rust 原生重写的行为基线、兼容边界、资源硬门槛与 Go/No-Go 阶段门槛。
+type: reference
+kind: standard
+status: active
+owner: "@simiely"
+source_type: code
+source: README.md
+last_reviewed: 2026-12-30
+---
+
+# Rust 原生重构合同
+
+> 回到 [README](../README.md) · [文档索引](index.md) · [架构](架构.md)
+> **基线：** 2026-12-30 · 对应现有 Python 版 `f3f3a6c`（487 条回归测试 / 9 条架构守卫）
+> 本文是 Rust 原生重写的验收依据；在真正切换前，Python 版仍是唯一生产实现。
+
+## 0. 总原则
+
+- 目标形态：**单 exe、原生 Win32 控件、直接 Win32/COM API、无 Python、无 WebView、无 GPU UI 框架、无常驻后台进程**。
+- 不追求像素级复刻 Tk 自绘界面；可以重做 UI，但必须保住本合同的用户可见行为与兼容边界。
+- 只做当前版本的等价迁移与明确批准的简化，不顺带改档位/拓扑/更新语义。
+- 公开仓库禁止写入本机绝对路径、用户名、密钥；合同里的数值以复现命令为准。
+
+## 1. 命令行合同（必须先验收）
+
+### 1.1 参数清单
+
+| 命令 | 作用 | 关键约束 |
+|---|---|---|
+| `--set <all\|0,1> <0-100>` | 设置指定/全部显示器亮度 | 亮度不是 0-100 整数或序号非法 → 退出码 2，不能猜成 0/全部 |
+| `--set-refresh <all\|0,1> <1-1000>` | 只改刷新率，不改分辨率 | 必须命中系统已枚举档位；非法 → 退出码 2 |
+| `--list` | 列出显示器/输入源/刷新率 | 纯查询，不写配置/不改硬件 |
+| `--probe` | 实测亮灭与亮度 | 只读探测 |
+| `--diag` | 枚举与能力诊断 | 只读；可配合 `--diag-log` 排障 |
+| `--diag-log` | 打印最近诊断日志 | 只读 |
+| `--diag-export` | 导出诊断包 | 产出可定位文件，不改设置 |
+| `--selftest` / `--selftest --json` | 档位调度自检表 / 结构化摘要 | 不碰硬件；JSON 顶层字段与现有版本兼容（`app/version/ok/platform/python/config/active_level/timeline/structs/enums`） |
+| `--screen off\|on` | 拓扑熄灭/点亮 | 走拓扑路径，不写面板电源命令；保留全部护栏 |
+| `--screen status` | 当前亮灭结论 | 当场读，不读状态账 |
+| `--apply-schedule` | 按当前时间套用档位 | 计划任务 action 调用；`enabled=false` 时直接不执行 |
+| `--ensure-schedule` | 按当前配置/当前 exe 重建档位任务 | 支持 `--force`；不主动改亮度/熄屏 |
+| `--ensure-snapshot-schedule` | 快照任务每日对账（补齐/回收本安装任务） | 归属校验后才可删 |
+| `--apply-snapshot-schedule [id]` | 执行指定/当前时间匹配的快照计划 | 不碰未选中屏 |
+| `--check-update` | 命令行检查更新 | 网络失败给出可读原因，不崩溃 |
+| `--minimized` | GUI 启动最小化 | 仅影响初始窗口状态 |
+| `--update-ready <握手文件>` | 更新后新版本写就绪握手 | 内部参数；被替换脚本拉起时使用 |
+
+### 1.2 退出码与输出
+
+- `0`：成功（含拓扑 noop 且无错误）。
+- `1`：下发失败、CLI 异常、部分显示器失败。
+- `2`：参数不合法（含亮度/刷新率/序号/`--screen` 参数非法）。
+- 更新替换脚本维持现有语义：成功 exit 0、新版本退出失败 exit 7、握手超时 exit 8 并回滚。
+- stdout/stderr 分离与 UTF-8 行为保持；中文错误文案不因 Rust 默认编码丢字。
+
+### 1.3 验收勾选
+
+- [ ] 参数、错误分支、退出码逐条对照现有实现和测试。
+- [ ] `--selftest --json` 可被机器解析，字段语义不变。
+- [ ] 任何新增/简化 CLI 行为都必须先更新本文件与测试，再改实现。
+
+## 2. 配置与持久化合同
+
+- `config.json`：`version` 当前为 **12**；键来自现有 `SETTINGS` 声明表，至少覆盖：
+  `monitors`、`monitor_ids`、`presets`、`slots`、`snapshot_templates`、`snapshot_schedules`、`restore_seconds`、`enabled`、`catch_up_on_logon`、`tray_enabled`、`monitor_anchors`、`monitor_positions`、`diag_log`、`window_follow`。
+- `cache.json`：运行期可重建缓存（`models` / `caps`）；**不得**再写回 `config.json`。
+- 旧版兼容：
+  - 旧 `config.json` 内嵌的 `models` / `caps` 在加载时兼容读取，下次保存迁出到 `cache.json`。
+  - 旧 `snapshot_tasks` 迁移为 `snapshot_templates` + `snapshot_schedules`；屏幕构成相同的可合并模板。
+  - 已移除的旧键（如 `screen_off_method` / `ddc_allow_undeclared` / `wake_*` / `screen_state*`）加载时丢弃，不报错、不影响行为。
+  - 坏配置：备份/恢复语义与现有实现一致，不能静默丢用户设置。
+- 写入路径：优先程序目录；不可写才回退 `%APPDATA%\MonitorBrightness`；日志文件 `events.log` / `error.log` / `diag.log` / `update\apply.log` 语义保留。
+- 配置必须原子写；损坏配置必须先备份再回落默认值。
+
+## 3. 硬件/拓扑行为合同
+
+> 详细算法与护栏以现有 `service.py`、`hw/topology.py`、`hw/ccd.py`、`tests/cases_topology*.py`、`tests/cases_screen.py` 为准；以下为不可丢失的边界。
+
+- DDC/CI：VCP `0x10` 亮度读写；`0x60` 输入源与 `0xD6` 电源只读探测；v2.04 起**不再写**面板电源、不再发 `SC_MONITORPOWER` 广播。
+- 熄/亮唯一路径：CCD 拓扑断开/接回；点亮时按当前拓扑接回、回读 ACTIVE 后再写亮度。
+- 不持久化“屏幕现在亮/灭”的状态账；需要结论时当场读取，读不到即 `unknown`。
+- 护栏必须保留：主屏保护、活动物理屏护栏、VDD 排除/允许规则、断开前记录位置偏好（不是状态账）、失败回滚与读回验证。
+- 显示模式：模板可分别选分辨率与刷新率；选“不变/旧 `hz=0`”不改该屏模式；`--set-refresh` 只写刷新率；只写系统已枚举档位。
+- 显示器识别用稳定锚点（显卡 LUID + EDID + connector 等），`DISPLAYn` 换号不影响模板匹配；旧设备名可自动更新。
+- 不执行未受控的真机熄灭破坏性测试；验证用只读/沙箱或明确的人工确认场景。
+
+## 4. 任务计划合同
+
+- 任务名：
+  - 档位主任务：`MonitorBrightness_Schedule`
+  - 登录补跑：`MonitorBrightness_CatchUp`（延迟 PT30S）
+  - 快照计划：`MonitorBrightness_Snapshot_<计划id>`
+  - 历史遗留：`MonitorBrightness_Day` / `MonitorBrightness_Night`，仅在归属/接管校验通过时清理。
+- 触发器：按时间与星期生成；选满 7 天按 Daily，否则按 Weekly；`StartWhenAvailable` 必须开启；任务 action 指向当前 exe（源码运行则带脚本路径）。
+- 归属判据：按 action 的 exe/脚本路径判断“本安装”；别家安装的同名任务不接管、不删除。
+- 注册/更新：已存在优先原地更新（`Set-ScheduledTask`），失败才卸载重注册；登录补跑失败不影响主任务。
+- 启动自检：只检查/修正任务配置，**不主动改亮度、不熄屏**；启动不应因为检查失败阻塞界面。
+- 对账：`--ensure-snapshot-schedule` 补齐本配置任务并回收本安装建过的多余任务；删除前必须过归属/接管判据。
+- Rust 目标：优先 Task Scheduler COM 原生 API（`ITaskService`/`ITaskFolder`/`ITaskDefinition`），保留上述语义；若过渡期暂留 PowerShell，必须在证据里记录原因和移除计划。
+
+## 5. 更新合同
+
+- 清单：`https://raw.githubusercontent.com/Simiely/app-releases/main/monitor-brightness/latest.json`
+  - schema ≤2；平台 `windows-x86_64`；版本号纯数字分段；下载地址必须 https；大小 1..200MB；sha256 合法。
+- 校验：下载 zip 后校验大小与 sha256，再解压；失败给用户可读错误与 Releases 手动下载链接。
+- 替换：当前进程退出后替换 `exe + _internal`；新版本以 `--update-ready <握手文件>` 启动并写就绪文件；
+  替换脚本按 **ready / 进程退出 / 超时（30s，100ms 轮询）** 三路判定；失败回滚并保留 `update\apply.log`。
+- 启动 8s 后静默查更新仅打包态且失败只写 dlog；不得阻塞 UI 或引入常驻轮询线程。
+- 若 Rust 版改为单 exe，仍需保留同等失败回滚/就绪握手证据，不允许“直接覆盖运行中 exe”。
+
+## 6. 用户可见功能清单
+
+- [ ] 主界面：显示器枚举/多选、亮度滑块（松手写回）、`0% / 75% / 100%` 预设、刷新、亮灭状态与亮度读数。
+- [ ] 模板：抓取当前布局新建、编辑名称/每屏亮灭/亮度/主屏/左右上下/分辨率+刷新率、删除、执行。
+- [ ] 计划：新建/编辑/删除、模板+时间+星期、状态行（正常运行/上次结果/下次时间）、`--apply-snapshot-schedule` 手动执行。
+- [ ] 倒计时恢复：秒数可配（0–60，默认 3），重启不丢设置；到期恢复原布局/亮度。
+- [ ] 熄/亮：单屏与整组；主屏交接选择框；忙时排队（只留最后一次）与完成回读。
+- [ ] 托盘：最小化到托盘、悬停摘要、菜单熄/亮/切换快照任务/退出；托盘关闭时点 X 直接退出。
+- [ ] 设置：预设值、恢复秒数、托盘开关、开机自启、诊断日志开关、窗口跟随、关于/更新入口。
+- [ ] 诊断：`--diag`、`--diag-log`、`--diag-export`、事件日志/错误日志可读。
+- [ ] 启动行为：单实例互斥；启动自检只修任务配置；不主动调亮度/熄屏。
+- [ ] 关闭行为：托盘常驻或退出按用户设置执行；不残留子进程。
+
+## 7. 资源占用硬门槛（P1 spike 起每个阶段复测）
+
+### 7.1 门槛
+
+| 指标 | 硬门槛 | 理想值 | 测量对象 |
+|---|---:|---:|---|
+| release 单 exe 体积 | ≤3 MB | ≤2 MB | 仓库外/忽略的发布产物，LTO+strip 后 |
+| 空闲 Private Working Set | ≤8 MB | ≤5 MB | 窗口稳定显示后（无操作 4s 后） |
+| 空闲 Working Set | ≤15 MB | ≤10 MB | 同时间点 |
+| 首次出现窗口 | ≤150 ms | ≤100 ms | 从启动到 MainWindowHandle 非 0 |
+| 空闲 CPU | 0.00 s / 10 s | 0.00 s | 无交互、无动画/轮询 |
+| 常驻线程 | ≤3 | 1–2 | 主线程 + 必要工作线程 |
+| 常驻子进程 | 0 | 0 | 任何时刻不常驻 PowerShell/helper |
+| 运行期依赖 | 仅 Windows 系统 DLL | — | 不依赖 Python/WebView/GPU 框架 |
+
+### 7.2 统一测量方法（PowerShell 示例）
+
+```powershell
+# 体积（release 产物路径按实际替换）
+(Get-Item .\target\release\MonitorBrightness.exe).Length
+
+# 启动并测首窗时间（简化示意，按实际进程名替换）
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$p = Start-Process .\target\release\MonitorBrightness.exe -PassThru
+while ($sw.ElapsedMilliseconds -lt 5000) {
+  $q = Get-Process -Id $p.Id -ErrorAction SilentlyContinue
+  if ($q -and $q.MainWindowHandle -ne 0) { break }
+  Start-Sleep -Milliseconds 10
+}
+$firstWindowMs = $sw.ElapsedMilliseconds
+Start-Sleep -Seconds 4
+
+# Working Set / Private Bytes / 线程 / 句柄
+$q = Get-Process -Id $p.Id
+$q.WorkingSet64, $q.PrivateMemorySize64, $q.Threads.Count, $q.HandleCount
+
+# Private Working Set（性能计数器，实例名可能带后缀；取不到时以 Performance Monitor 为准）
+Get-Counter "\Process(MonitorBrightness*)\Working Set - Private"
+
+# 空闲 CPU：10 秒内 CPU 时间增量应接近 0
+$c1 = $q.CPU; Start-Sleep -Seconds 10
+$c2 = (Get-Process -Id $p.Id).CPU
+$c2 - $c1
+
+Stop-Process -Id $p.Id -Force
+```
+
+> 说明：`Working Set` 包含共享系统 DLL 页面；`Private Working Set` 才是“本进程私有驻留”，两者都要记录。  
+> 不要用清空 Working Set 等假优化达标；测量前关闭无关后台任务，每种场景至少重复 3 次记录中位数。
+
+### 7.3 基线参考（2026-12-30 当前 Python onedir 构建）
+
+| 项 | 实测 |
+|---|---:|
+| 产物 | 956 文件 / 30.58 MB（exe 2.84 MB） |
+| GUI 首窗 | 511–685 ms（3 次） |
+| Working Set | 45.8 MB |
+| Private Bytes（私有提交） | 28.5 MB |
+| Peak Working Set | 53.7 MB |
+| 空闲 CPU | 4s 增量 0 s |
+| 线程/句柄 | 5 / 213 |
+| `--selftest` 中位数 | 156 ms |
+
+基线仅用于对比数量级；P1 必须用同一测量口径重新记录 Rust 样机数据。
+
+## 8. 阶段门槛与 Go/No-Go
+
+1. **P0（本文件）**：行为合同、功能清单、预算门槛、基线记录完成；不改变现有程序。
+2. **P1 spike**：安装 Rust+MSVC 工具链；最小原生 Win32 窗口/托盘 + DDC 只读 + CCD 只读 + 配置读取；满足第 7 节全部硬门槛才可继续。未达标或 DDC/CCD 行为不可稳定复现 → 停止并重新评估，禁止用 Tauri/egui/Slint 绕过门槛。
+3. **P2 核心**：workspace 分层成立；纯逻辑/配置/CLI/调度测试全绿；配置 v12 与旧格式兼容；业务 crate `forbid(unsafe_code)`。
+4. **P3 平台**：唯一 `unsafe` 边界在平台层；DDC/CCD/任务计划 COM 护栏与回滚实机/沙箱验收通过。
+5. **P4 UI**：原生控件完成功能清单；复测第 7 节资源门槛；无 WebView/GPU 框架/内嵌大字体。
+6. **P5 发布切换**：更新握手/回滚、单 exe 构建、旧配置/任务迁移与 Python 回退演练完成；验收后方可切换默认分发。
+
+## 9. 明确不做
+
+- 不再引入 Python、PyInstaller、Tk/Pillow/pystray 依赖到 Rust 运行时。
+- 不用 Tauri/WebView2/Electron/egui/iced/Slint 作为最终 UI 或“临时方案”。
+- 不把 PowerShell 脚本生成/文本解析作为长期核心依赖（过渡期需在证据中记录并提供移除计划）。
+- 不为了数字好看使用清空 Working Set、延迟加载假象等非自然优化。
+- 不承诺修改 DDC/CI 硬件/驱动本身行为；只用现有护栏与可复现测试降低风险。
