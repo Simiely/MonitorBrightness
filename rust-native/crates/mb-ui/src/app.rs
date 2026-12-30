@@ -16,7 +16,9 @@ use mb_platform::ui::{self, Hwnd, MenuEntry, NativeTray, WindowHandler};
 use mb_service::monitors::{self, LiveScreen, MonitorRow};
 use mb_service::snapshot;
 
-use crate::dialogs::{parse_range, HeirDialog, ScheduleEditor, SettingsDialog};
+use crate::dialogs::{
+    quick_dialog_h, HeirDialog, QuickDialog, ScheduleEditor, SettingsDialog,
+};
 use crate::kit::{BtnKind, Ctx, HitMap, Rect};
 use crate::menu;
 use crate::msgbox;
@@ -53,12 +55,6 @@ const HIT_PLAN_RUN: u32 = 402;
 const HIT_PLAN_EDIT: u32 = 403;
 const HIT_PLAN_DEL: u32 = 404;
 const HIT_PLAN_BASE: u32 = 410; // 410..474 计划行
-
-const HIT_Q_PANEL: u32 = 499;
-const HIT_Q_CLOSE: u32 = 500;
-const HIT_Q_CANCEL: u32 = 501;
-const HIT_Q_SAVE: u32 = 502;
-const HIT_Q_ACTIVE_BASE: u32 = 520; // 520..584 每屏亮灭
 
 const TIMER_COUNTDOWN: usize = 1;
 const TIMER_UPDATE_CHECK: usize = 2;
@@ -108,7 +104,6 @@ const ICON_MONITOR: char = '\u{E7F4}';
 const ICON_FOLDER: char = '\u{E8B7}';
 const ICON_CHECK: char = '\u{E73E}';
 const ICON_WARN: char = '\u{E7BA}';
-const ICON_CLOSE: char = '\u{E8BB}';
 const ICON_TUNE: char = '\u{E9E9}';
 const ICON_POWER: char = '\u{E7E8}';
 
@@ -131,53 +126,6 @@ enum Tag {
 struct SwitchState {
     left: u8,
     template: SnapshotTemplate,
-}
-
-/// 「调整当前场景」浮层状态（面板内的原生 EDIT 由它持有）。
-struct QuickState {
-    tpl_idx: usize,
-    active: Vec<bool>,
-    name_edit: Hwnd,
-    restore_edit: Hwnd,
-    level_edits: Vec<Hwnd>,
-}
-
-struct QuickLayout {
-    panel: Rect,
-    name_box: Rect,
-    row_y0: i32,
-    restore_box: Rect,
-    btn_cancel: Rect,
-    btn_save: Rect,
-}
-
-fn quick_layout(n: usize) -> QuickLayout {
-    let px = WINDOW_W - 16 - 304;
-    let py = TOPBAR_H + 40;
-    let ix = px + 12;
-    let iw = 280;
-    let name_box = Rect::new(ix, py + 62, iw, 28);
-    let row_y0 = py + 121;
-    let sec3_title_y = row_y0 + n as i32 * 36 + 4;
-    let restore_box = Rect::new(ix, sec3_title_y + 20, 64, 28);
-    let action_y = restore_box.y + 28 + 10;
-    let bw = (iw - 6) / 2;
-    let btn_cancel = Rect::new(ix, action_y, bw, 30);
-    let btn_save = Rect::new(ix + bw + 6, action_y, bw, 30);
-    let h = action_y + 30 + 12 - py;
-    QuickLayout {
-        panel: Rect::new(px, py, 304, h),
-        name_box,
-        row_y0,
-        restore_box,
-        btn_cancel,
-        btn_save,
-    }
-}
-
-fn quick_level_box(lay: &QuickLayout, i: usize) -> Rect {
-    let ix = lay.panel.x + 12;
-    Rect::new(ix + 280 - 68, lay.row_y0 + i as i32 * 36 + 1, 52, 28)
 }
 
 /// 已下载并解压好的暂存目录，等待替换器接管。
@@ -228,7 +176,6 @@ pub struct App {
     drag_level: Option<u8>,
     tpl_scroll: i32,
     plan_scroll: i32,
-    quick: Option<QuickState>,
     // 在线更新
     update_slot: Arc<Mutex<Option<UpdateResult>>>,
     update_busy: bool,
@@ -317,7 +264,6 @@ impl App {
             drag_level: None,
             tpl_scroll: 0,
             plan_scroll: 0,
-            quick: None,
             update_slot: Arc::new(Mutex::new(None)),
             update_busy: false,
         }
@@ -805,99 +751,57 @@ impl App {
         let Some(tpl) = self.cfg.snapshot_templates.get(idx).cloned() else {
             return;
         };
-        self.close_quick();
-        let lay = quick_layout(tpl.screens.len());
-        let mk = |id: u32, text: &str, r: Rect| -> Hwnd {
-            ui::edit_flat(self.hwnd, id, text, r.x + 3, r.y + 2, r.w - 6, r.h - 4).unwrap_or(0)
-        };
-        let name_edit = mk(700, &tpl.name, lay.name_box);
-        ui::edit_limit(name_edit, 40);
-        let restore_edit = mk(701, &self.cfg.restore_seconds.to_string(), lay.restore_box);
-        ui::edit_limit(restore_edit, 2);
-        let mut level_edits = Vec::new();
-        let mut active = Vec::new();
-        for (i, sc) in tpl.screens.iter().enumerate() {
-            let r = quick_level_box(&lay, i);
-            let e = mk(710 + i as u32, &sc.level.to_string(), r);
-            ui::edit_limit(e, 3);
-            level_edits.push(e);
-            active.push(sc.active);
-        }
-        if focus_name {
-            ui::set_focus(name_edit);
-        }
-        self.quick = Some(QuickState {
-            tpl_idx: idx,
-            active,
-            name_edit,
-            restore_edit,
-            level_edits,
-        });
-        self.hover = None;
-        ui::invalidate(self.hwnd);
-    }
-
-    fn close_quick(&mut self) {
-        if let Some(q) = self.quick.take() {
-            for h in std::iter::once(q.name_edit)
-                .chain(std::iter::once(q.restore_edit))
-                .chain(q.level_edits)
-            {
-                if h != 0 {
-                    ui::destroy_window(h);
-                }
-            }
-            ui::invalidate(self.hwnd);
-        }
-    }
-
-    fn save_quick(&mut self) {
-        let parsed = {
-            let Some(q) = self.quick.as_ref() else { return };
-            let name = ui::get_text(q.name_edit).trim().to_string();
-            if name.is_empty() {
-                msgbox::message_box(self.hwnd, "输入不合法", "场景名称不能为空。", true);
-                return;
-            }
-            let name: String = name.chars().take(40).collect();
-            let Some(restore) = parse_range(&ui::get_text(q.restore_edit), 0, 60) else {
-                msgbox::message_box(
-                    self.hwnd,
-                    "输入不合法",
-                    "切换场景倒计时秒数必须是 0-60 的整数。",
-                    true,
-                );
-                return;
-            };
-            let mut levels = Vec::new();
-            for e in &q.level_edits {
-                let Some(lv) = parse_range(&ui::get_text(*e), 0, 100) else {
-                    msgbox::message_box(self.hwnd, "输入不合法", "亮度必须是 0-100 的整数。", true);
-                    return;
+        let labels: Vec<String> = tpl
+            .screens
+            .iter()
+            .map(|sc| {
+                let raw = if sc.label.is_empty() {
+                    &sc.anchor
+                } else {
+                    &sc.label
                 };
-                levels.push(lv as u8);
-            }
-            (q.tpl_idx, name, restore as u8, levels, q.active.clone())
-        };
-        let (idx, name, restore, levels, active) = parsed;
-        if let Some(slot) = self.cfg.snapshot_templates.get_mut(idx) {
-            slot.name = name.clone();
-            for (i, sc) in slot.screens.iter_mut().enumerate() {
-                if let Some(a) = active.get(i) {
-                    sc.active = *a;
-                }
-                if let Some(l) = levels.get(i) {
-                    sc.level = *l;
-                }
-            }
-            mb_config::ensure_one_primary(&mut slot.screens);
+                present::monitor_name(&self.cfg, raw)
+            })
+            .collect();
+        let active: Vec<bool> = tpl.screens.iter().map(|sc| sc.active).collect();
+        let levels: Vec<u8> = tpl.screens.iter().map(|sc| sc.level).collect();
+        let result = Rc::new(RefCell::new(None));
+        let dialog = QuickDialog::new(
+            &tpl.name,
+            labels,
+            active,
+            levels,
+            self.cfg.restore_seconds,
+            focus_name,
+            Rc::clone(&result),
+        );
+        let h = quick_dialog_h(tpl.screens.len());
+        if let Ok(win) =
+            ui::create_dialog_window(self.hwnd, "调整当前场景", 400, h, Box::new(dialog))
+        {
+            ui::run_modal(self.hwnd, win);
         }
-        self.cfg.restore_seconds = restore;
-        self.close_quick();
-        self.save_cfg();
-        self.redraw();
-        self.set_status(&format!("场景「{name}」已保存"));
-        self.sync_tasks(false, None);
+        let taken = result.borrow_mut().take();
+        if let Some(r) = taken {
+            if let Some(slot) = self.cfg.snapshot_templates.get_mut(idx) {
+                slot.name = r.name.clone();
+                for (i, sc) in slot.screens.iter_mut().enumerate() {
+                    if let Some(a) = r.active.get(i) {
+                        sc.active = *a;
+                    }
+                    if let Some(l) = r.levels.get(i) {
+                        sc.level = *l;
+                    }
+                }
+                mb_config::ensure_one_primary(&mut slot.screens);
+            }
+            self.cfg.restore_seconds = r.restore_seconds;
+            self.save_cfg();
+            self.redraw();
+            self.set_status(&format!("场景「{}」已保存", r.name));
+            self.sync_tasks(false, None);
+        }
+        ui::invalidate(self.hwnd);
     }
 
     fn duplicate_template(&mut self) {
@@ -1407,9 +1311,6 @@ impl App {
         self.paint_sidebar(&c, &t, hover);
         self.paint_canvas(&c, &t, hover);
         self.paint_statusbar(&c, &t);
-        if self.quick.is_some() {
-            self.paint_quick(&c, &t, hover);
-        }
         c.end();
     }
 
@@ -2490,176 +2391,6 @@ impl App {
         self.hits.add(del_r, HIT_PLAN_DEL);
     }
 
-    fn paint_quick(&mut self, c: &Canvas, t: &Theme, hover: Option<u32>) {
-        let Some(q) = self.quick.as_ref() else { return };
-        let idx = q.tpl_idx;
-        let active = q.active.clone();
-        let Some(tpl) = self.cfg.snapshot_templates.get(idx).cloned() else {
-            return;
-        };
-        let lay = quick_layout(tpl.screens.len());
-        let p = lay.panel;
-        // 普通无阴影弹窗：只画卡片与 1px 描边，避免多层假投影出现色块/错位
-        c.round_rect(t.card, p.x, p.y, p.w, p.h, 10);
-        c.round_stroke(t.card_border, p.x, p.y, p.w, p.h, 10, 1);
-        self.hits.add(p, HIT_Q_PANEL);
-        let ctx = Ctx::new(c, t, t.card);
-        let ix = p.x + 12;
-
-        c.text_in(
-            t.text,
-            12,
-            true,
-            ix,
-            p.y + 10,
-            240,
-            22,
-            "调整当前场景",
-            TextAlign::Left,
-            true,
-        );
-        let close_r = Rect::new(p.x + p.w - 12 - 28, p.y + 8, 28, 26);
-        if hover == Some(HIT_Q_CLOSE) {
-            c.round_rect(
-                blend(0x7f7f7f, t.card, 16),
-                close_r.x,
-                close_r.y,
-                close_r.w,
-                close_r.h,
-                5,
-            );
-        }
-        c.icon(
-            t.text, 10, close_r.x, close_r.y, close_r.w, close_r.h, ICON_CLOSE,
-        );
-        self.hits.add(close_r, HIT_Q_CLOSE);
-
-        c.text_in(
-            t.sub,
-            11,
-            true,
-            ix,
-            p.y + 42,
-            280,
-            16,
-            "名称",
-            TextAlign::Left,
-            false,
-        );
-        ctx.input_box(lay.name_box);
-
-        c.text_in(
-            t.sub,
-            11,
-            true,
-            ix,
-            p.y + 100,
-            280,
-            16,
-            "此场景里每块屏的状态",
-            TextAlign::Left,
-            false,
-        );
-        for (i, sc) in tpl.screens.iter().enumerate() {
-            let ry = lay.row_y0 + i as i32 * 36;
-            let on = active.get(i).copied().unwrap_or(sc.active);
-            let aid = HIT_Q_ACTIVE_BASE + i as u32;
-            let bx = ix;
-            let by = ry + 8;
-            if on {
-                c.round_rect(t.accent, bx, by, 15, 15, 3);
-                c.icon(t.accent_fg, 10, bx, by, 15, 15, ICON_CHECK);
-            } else {
-                c.round_rect(t.input_bg, bx, by, 15, 15, 3);
-                let bc = if hover == Some(aid) {
-                    t.accent
-                } else {
-                    t.input_border
-                };
-                c.round_stroke(bc, bx, by, 15, 15, 3, 1);
-            }
-            self.hits.add(Rect::new(ix, ry, 26, 30), aid);
-            let raw_label = if sc.label.is_empty() {
-                &sc.anchor
-            } else {
-                &sc.label
-            };
-            let label = present::monitor_name(&self.cfg, raw_label);
-            c.text_in(
-                if on { t.text } else { t.muted },
-                12,
-                false,
-                ix + 22,
-                ry,
-                182,
-                30,
-                &label,
-                TextAlign::Left,
-                true,
-            );
-            let lr = quick_level_box(&lay, i);
-            ctx.input_box(lr);
-            c.text_in(
-                t.sub,
-                12,
-                false,
-                lr.x + 57,
-                lr.y,
-                14,
-                28,
-                "%",
-                TextAlign::Left,
-                false,
-            );
-        }
-        let sec3_y = lay.restore_box.y - 20;
-        c.text_in(
-            t.sub,
-            11,
-            true,
-            ix,
-            sec3_y,
-            280,
-            16,
-            "切换场景倒计时",
-            TextAlign::Left,
-            false,
-        );
-        ctx.input_box(lay.restore_box);
-        c.text_in(
-            t.sub,
-            11,
-            false,
-            lay.restore_box.x + lay.restore_box.w + 7,
-            lay.restore_box.y,
-            p.x + p.w - 12 - (lay.restore_box.x + lay.restore_box.w + 7),
-            28,
-            "秒后执行，可随时取消",
-            TextAlign::Left,
-            true,
-        );
-        ctx.button(
-            lay.btn_cancel,
-            "取消",
-            None,
-            BtnKind::Normal,
-            true,
-            hover == Some(HIT_Q_CANCEL),
-            false,
-        );
-        self.hits.add(lay.btn_cancel, HIT_Q_CANCEL);
-        ctx.button(
-            lay.btn_save,
-            "保存配置",
-            None,
-            BtnKind::Primary,
-            true,
-            hover == Some(HIT_Q_SAVE),
-            false,
-        );
-        self.hits.add(lay.btn_save, HIT_Q_SAVE);
-    }
-
     fn paint_statusbar(&self, c: &Canvas, t: &Theme) {
         c.rect(t.divider, 0, STATUS_Y, WINDOW_W, 1);
         c.text_in(
@@ -2702,9 +2433,6 @@ impl App {
     }
 
     fn on_mouse_down(&mut self, hwnd: Hwnd, lparam: isize) {
-        if self.quick.is_some() {
-            return;
-        }
         let (x, y) = self.logical_xy(hwnd, lparam);
         if self.hits.hit(x, y) == Some(HIT_SLIDER) {
             if self.selected_level().is_some() {
@@ -2732,8 +2460,8 @@ impl App {
             self.hover = h;
             ui::invalidate(hwnd);
         }
-        let clickable = matches!(h, Some(id) if id != HIT_Q_PANEL)
-            && !(h == Some(HIT_SLIDER) && self.selected_level().is_none());
+        let clickable =
+            h.is_some() && !(h == Some(HIT_SLIDER) && self.selected_level().is_none());
         ui::set_cursor_hand(clickable);
     }
 
@@ -2746,32 +2474,11 @@ impl App {
             return;
         }
         let hit = self.hits.hit(x, y);
-        if self.quick.is_some() {
-            match hit {
-                Some(HIT_Q_CLOSE) | Some(HIT_Q_CANCEL) => self.close_quick(),
-                Some(HIT_Q_SAVE) => self.save_quick(),
-                Some(HIT_Q_PANEL) => {}
-                Some(id) if (HIT_Q_ACTIVE_BASE..HIT_Q_ACTIVE_BASE + 64).contains(&id) => {
-                    let i = (id - HIT_Q_ACTIVE_BASE) as usize;
-                    if let Some(q) = self.quick.as_mut() {
-                        if let Some(a) = q.active.get_mut(i) {
-                            *a = !*a;
-                            ui::invalidate(hwnd);
-                        }
-                    }
-                }
-                _ => self.close_quick(),
-            }
-            return;
-        }
         let Some(id) = hit else { return };
         self.on_action(id, wparam);
     }
 
     fn on_dblclk(&mut self, hwnd: Hwnd, lparam: isize) {
-        if self.quick.is_some() {
-            return;
-        }
         let (x, y) = self.logical_xy(hwnd, lparam);
         if let Some(id) = self.hits.hit(x, y) {
             if (HIT_TPL_BASE..HIT_TPL_BASE + 64).contains(&id) {
@@ -2809,9 +2516,6 @@ impl App {
     }
 
     fn on_wheel(&mut self, hwnd: Hwnd, wparam: usize, lparam: isize) {
-        if self.quick.is_some() {
-            return;
-        }
         let (sx, sy) = ui::mouse_xy(lparam);
         let (cx, cy) = ui::screen_to_client(hwnd, sx, sy);
         let dpi = ui::dpi_of(hwnd).max(96);
@@ -2946,7 +2650,6 @@ impl App {
     }
 
     fn on_destroy(&mut self) {
-        self.close_quick();
         ui::kill_timer(self.hwnd, TIMER_COUNTDOWN);
         ui::kill_timer(self.hwnd, TIMER_UPDATE_CHECK);
         if let Some(mut t) = self.tray.take() {
@@ -2993,14 +2696,7 @@ impl WindowHandler for App {
                 self.on_wheel(hwnd, wparam, lparam);
                 Some(0)
             }
-            ui::WM_KEYDOWN_MSG => {
-                if wparam == ui::VK_ESCAPE && self.quick.is_some() {
-                    self.close_quick();
-                    Some(0)
-                } else {
-                    None
-                }
-            }
+            ui::WM_KEYDOWN_MSG => None,
             ui::WM_COMMAND => Some(0),
             ui::WM_TIMER => {
                 if wparam == TIMER_COUNTDOWN {
@@ -3036,7 +2732,6 @@ impl WindowHandler for App {
                 Some(0)
             }
             ui::WM_DPICHANGED_MSG => {
-                self.close_quick();
                 ui::invalidate(self.hwnd);
                 None
             }
@@ -3088,39 +2783,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quick_layout_keeps_controls_inside_panel() {
-        for n in 0..=4usize {
-            let lay = quick_layout(n);
-            let p = lay.panel;
-            for r in [lay.name_box, lay.restore_box, lay.btn_cancel, lay.btn_save] {
-                assert!(r.x >= p.x && r.y >= p.y, "n={n} control escapes top/left");
-                assert!(r.x + r.w <= p.x + p.w, "n={n} control escapes right");
-                assert!(r.y + r.h <= p.y + p.h, "n={n} control escapes bottom");
-            }
-            if n > 0 {
-                let last = quick_level_box(&lay, n - 1);
-                assert!(
-                    last.y + last.h < lay.restore_box.y - 20,
-                    "n={n} rows overlap restore title"
-                );
-            }
-            assert!(lay.btn_cancel.x + lay.btn_cancel.w < lay.btn_save.x);
-        }
-    }
-
-    #[test]
     fn slider_maps_track_endpoints_to_0_and_100() {
         let hit = slider_rect();
         assert!(hit.contains(TRACK_X, hit.y + 1));
         assert!(hit.contains(TRACK_X + TRACK_W, hit.y + 1));
         assert!(TRACK_X > hit.x && TRACK_X + TRACK_W < hit.x + hit.w);
-    }
-
-    #[test]
-    fn quick_level_unit_stays_inside_panel() {
-        let lay = quick_layout(2);
-        let bx = quick_level_box(&lay, 0);
-        assert!(bx.x + 57 + 8 <= lay.panel.x + lay.panel.w - 12);
-        assert!(bx.x > lay.panel.x + 12 + 150);
     }
 }

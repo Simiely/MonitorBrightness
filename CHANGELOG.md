@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### 2026-12-30 · v2.17.3：调整当前场景改为系统独立弹窗（自带原生阴影）
+
+- 「调整当前场景」从主窗口内浮层改为独立模态弹窗（`QuickDialog`，复用 `create_dialog_window`/`run_modal`），获得 Windows 原生窗口阴影；不再自绘任何假投影。名称、每屏亮灭/亮度、切换场景倒计时与保存配置/取消交互保持不变。
+- 清理主窗口内浮层的 `QuickState`/`paint_quick`/命中与控件管理代码。
+- 验证：`cargo test --workspace --locked` 全绿、`clippy -D warnings` 0 警告；发 `v2.17.3` 并同步 `latest.json` / `latest-rust.json`。
+
 ### 2026-12-30 · v2.17.2：调整场景浮层去掉假投影，改为普通无阴影弹窗
 
 - 移除「调整当前场景」浮层的 12 层渐隐假投影（多层圆角填充在深色底上出现色块/错位），只保留卡片与 1px 描边。
