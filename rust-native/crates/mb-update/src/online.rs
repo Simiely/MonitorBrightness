@@ -11,9 +11,10 @@ use crate::apply::EXE_NAME;
 use crate::manifest::{parse_manifest, Manifest, PLATFORM};
 use crate::sha256::Sha256;
 
-/// Rust 预览版专用清单：与 Python onedir 的 `latest.json` 分开，切换默认分发前互不影响。
+/// 标准更新清单（v2.17.0 起默认分发切为 Rust 单 exe，统一走 app-releases 的 latest.json）。
+/// 旧的 `latest-rust.json` 仅在过渡期同步更新，供已安装的 rust-v2.17.0 客户端使用。
 pub const DEFAULT_MANIFEST_URL: &str =
-    "https://raw.githubusercontent.com/Simiely/app-releases/main/monitor-brightness/latest-rust.json";
+    "https://raw.githubusercontent.com/Simiely/app-releases/main/monitor-brightness/latest.json";
 pub const RELEASES_URL: &str = "https://github.com/Simiely/MonitorBrightness/releases";
 pub const MANIFEST_TIMEOUT_MS: u32 = 15_000;
 pub const DOWNLOAD_TIMEOUT_MS: u32 = 30_000;

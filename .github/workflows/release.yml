@@ -1,4 +1,8 @@
-# v2.16.0：打 tag v* 即出 onedir 安装包（exe + _internal）并发 Release。
+# v2.17.0 起默认分发切为 Rust 原生单 exe：打 v* tag 即出兼容 zip 并发布正式 Release。
+# 兼容 zip 根目录 = MonitorBrightness.exe + _internal/（占位目录）：
+#   - Rust 单 exe 运行不需要 _internal；
+#   - 但旧 Python onedir 2.16.x 的在线更新器（core/updater.py）强制校验 _internal 目录并整目录替换，
+#     带上占位目录后旧客户端可正常在线升级到 Rust 版。
 # 客户端在线更新读的是 app-releases 仓库的 latest.json，资产指向这里的 Release。
 name: release
 
@@ -14,78 +18,78 @@ permissions:
 jobs:
   package:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@v4
 
       - name: 校验 tag 与 APP_VERSION 一致
-        shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $version = $tag -replace '^v', ''
-          if ($version -notmatch '^\d+(\.\d+)+$') { throw "非法 tag：$tag" }
-          $line = Select-String -Path core/config.py -Pattern 'APP_VERSION = "([^"]+)"' |
-                  Select-Object -First 1
-          if (-not $line) { throw "core/config.py 里找不到 APP_VERSION" }
+          if ($tag -notmatch '^v(\d+(\.\d+)+)$') { throw "非法 tag：$tag" }
+          $version = $Matches[1]
+          $line = Select-String -Path rust-native/crates/mb-domain/src/model.rs `
+                  -Pattern 'APP_VERSION: &str = "([^"]+)"' | Select-Object -First 1
+          if (-not $line) { throw "rust-native/crates/mb-domain/src/model.rs 里找不到 APP_VERSION" }
           $app = $line.Matches[0].Groups[1].Value
           if ($app -ne $version) { throw "tag=$version 与 APP_VERSION=$app 不一致" }
           "VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
 
-      - uses: actions/setup-python@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: '3.12'
+          components: clippy
 
-      - name: 安装打包依赖
-        # 与本地实测一致的 PyInstaller；Pillow 是运行期必需（圆角贴图/托盘图标）
-        run: python -m pip install --upgrade pip pyinstaller==6.22.3 pillow
+      - name: 回归测试
+        working-directory: rust-native
+        run: cargo test --workspace --locked
 
-      - name: 打包 onedir
-        run: python _build.py
+      - name: Clippy
+        working-directory: rust-native
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      - name: 冒烟（--selftest 退出码 0）
-        shell: pwsh
+      - name: 构建 release 单 exe 并校验体积门槛
+        working-directory: rust-native
         run: |
-          $exe = "dist/MonitorBrightness/MonitorBrightness.exe"
+          cargo build --release -p mb-ui --locked
+          $exe = "target/release/MonitorBrightness.exe"
           if (-not (Test-Path $exe)) { throw "缺少 $exe" }
-          $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "--selftest 退出码 $($p.ExitCode)" }
+          $size = (Get-Item $exe).Length
+          if ($size -gt 3MB) { throw "单 exe 体积 $size 超过 3MB 硬门槛" }
+          "SIZE=$size" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8
 
-      - name: 清理运行期文件
-        # --selftest 会把 app.start 写进 exe 同目录的 diag.log（v2.16.0 首版踩到，
-        # 资产里带上了 CI runner 的日志）。清掉并断言根目录只剩 exe 与 _internal。
-        shell: pwsh
+      - name: 组装兼容包（根目录 = exe + _internal 占位）
         run: |
-          $dir = "dist/MonitorBrightness"
-          Remove-Item "$dir/*.log", "$dir/*.log.1", "$dir/config.json",
-                      "$dir/default_layout.json" -Force -ErrorAction SilentlyContinue
-          $extra = Get-ChildItem $dir |
-                   Where-Object { $_.Name -notin @('MonitorBrightness.exe', '_internal') }
-          if ($extra) {
-            throw ("安装包根目录只应有 exe 与 _internal，多出：" + ($extra.Name -join ', '))
-          }
+          $dir = "dist-win"
+          New-Item -ItemType Directory -Path "$dir/_internal" -Force | Out-Null
+          Copy-Item "rust-native/target/release/MonitorBrightness.exe" "$dir/MonitorBrightness.exe"
+          Set-Content -Path "$dir/_internal/placeholder.txt" -Encoding UTF8 -Value @"
+          MonitorBrightness v$env:VERSION 起为 Rust 原生单 exe，运行不需要本目录。
+          保留 _internal 仅用于兼容旧 Python onedir 2.16.x 在线更新器的目录校验与整目录替换。
+          "@
+          $extra = Get-ChildItem $dir | Where-Object { $_.Name -notin @('MonitorBrightness.exe', '_internal') }
+          if ($extra) { throw ("根目录只应有 exe 与 _internal，多出：" + ($extra.Name -join ', ')) }
 
-      - name: 压缩（根目录 = exe + _internal）
-        # 客户端解压后直接找 MonitorBrightness.exe 与 _internal，别再套一层目录
-        shell: pwsh
+      - name: 压缩兼容包并计算 SHA256
         run: |
           $zip = "MonitorBrightness-$env:VERSION-win-x64.zip"
-          Compress-Archive -Path dist/MonitorBrightness/* -DestinationPath $zip `
-                           -CompressionLevel Optimal
+          Compress-Archive -Path dist-win/* -DestinationPath $zip -CompressionLevel Optimal
           $h = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
           "ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "SHA=$h" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Get-Item $zip | Select-Object Name,Length
 
-      - name: 发布 Release
-        shell: pwsh
+      - name: 发布正式 Release（不可变：已存在同版本直接失败，不覆盖）
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "v$env:VERSION" 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload "v$env:VERSION" $env:ZIP --clobber
-          } else {
-            gh release create "v$env:VERSION" $env:ZIP `
-              --title "MonitorBrightness v$env:VERSION" `
-              --notes "onedir 安装包（exe + _internal 必须一起替换）；版本变更见 CHANGELOG.md。"
-          }
-          Write-Output "SHA256=$env:SHA"
+          $tag = "v$env:VERSION"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { throw "Release $tag 已存在：不可变发布物，禁止覆盖同版本产物" }
+          $notes = @"
+          MonitorBrightness v$env:VERSION —— Rust 原生单 exe（默认分发）。
+          - 资产根目录：MonitorBrightness.exe + _internal/（占位目录，Rust 运行不需要，仅兼容旧 Python onedir 更新器）
+          - exe 体积：$env:SIZE 字节；zip SHA256($env:ZIP)=$env:SHA
+          - 旧版 Python onedir 2.16.x 已可通过应用内「更新」在线升级到本版本
+          "@
+          gh release create $tag $env:ZIP --title "MonitorBrightness v$env:VERSION" --notes $notes

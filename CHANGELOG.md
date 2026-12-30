@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+### 2026-12-30 · v2.17.0：Rust 原生单 exe 切为默认分发 + 应用内在线更新
+
+- **默认分发切换**：v2.17.0 起 Release 资产改为 Rust 原生单 exe 兼容包（根目录
+  `MonitorBrightness.exe` + `_internal/` 占位目录）。旧 Python onedir 2.16.x 的在线更新器
+  强制校验 `_internal` 并整目录替换，带占位目录后旧客户端可在应用内直接升级；Rust 运行不需要
+  `_internal`。`.github/workflows/release.yml` 改为构建 Rust 版并发布正式 Release；原
+  `rust-v*` 预览通道保留。
+- **在线更新**：新增 WinHTTP HTTPS 清单拉取（`app-releases` 的 `latest.json`）、版本比较、
+  下载边算纯 Rust SHA-256 校验大小/摘要、zip 安全解压到暂存（防 zip-slip）、GUI「更新」流程
+  （检查 → 确认框 → 下载校验 → 调替换器 → 重启，失败回滚）、启动 8s 静默检查、命令行
+  `--check-update`（退出码 0 已最新 / 3 有新版 / 1 失败）。
+- **UI/字体**：取消自绘小字加粗统一常规字重，解决 12–15px 中文发虚；修正舞台选中显示器
+  顶部蓝色描边被裁剪的问题；新增显示器双击重命名、顶部「不息屏」开关、应用图标、深色弹窗
+  与菜单等。
+- **验证**：`cargo test --workspace --locked` 全绿、`clippy -D warnings` 0 警告；真实外网
+  下载校验与旧版→2.17.0 端到端自动升级通过；发布 `v2.17.0` 并更新 `latest.json`。
+
 ### 2026-12-15 · v2.16.9：标题行左侧余量交给模板下拉（走查修正）
 
 - **走查实测**（真实配置复现，窗口 821×742）：模板卡内宽 321px，而标题行内容
