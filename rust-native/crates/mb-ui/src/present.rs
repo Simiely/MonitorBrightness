@@ -267,8 +267,10 @@ mod tests {
 
     #[test]
     fn next_plan_line_covers_disabled_empty_and_next() {
-        let mut cfg = Config::default();
-        cfg.enabled = true;
+        let mut cfg = Config {
+            enabled: true,
+            ..Config::default()
+        };
         assert!(next_plan_line(&cfg, 9 * 60 + 41).contains("没有可用的定时计划"));
         cfg.snapshot_templates.push(tpl(vec![screen("A", true, 72, false)]));
         cfg.snapshot_schedules.push(SnapshotSchedule {

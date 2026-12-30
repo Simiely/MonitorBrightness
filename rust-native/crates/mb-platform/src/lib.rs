@@ -5,6 +5,7 @@ pub mod ccd;
 pub mod ddc;
 pub mod display_mode;
 pub mod geometry;
+pub mod paint;
 pub mod single_instance;
 pub mod task_scheduler;
 pub mod topology;

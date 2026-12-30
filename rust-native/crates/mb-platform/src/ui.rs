@@ -14,32 +14,35 @@ use windows::core::{w, BOOL, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, CreateSolidBrush, GetSysColorBrush, InvalidateRect, SetBkColor,
-    SetBkMode, SetTextColor, UpdateWindow, COLOR_WINDOW, HBRUSH, HDC, HFONT, OPAQUE, TRANSPARENT,
+    CreateFontIndirectW, CreateSolidBrush, GetSysColorBrush, InvalidateRect, SetBkColor, SetBkMode,
+    SetTextColor, UpdateWindow, COLOR_WINDOW, HBRUSH, HDC, HFONT, OPAQUE, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows::Win32::System::Registry::{RegOpenKeyExW, RegQueryValueExW, HKEY_CURRENT_USER, KEY_READ};
+use windows::Win32::System::Registry::{
+    RegOpenKeyExW, RegQueryValueExW, HKEY_CURRENT_USER, KEY_READ,
+};
 use windows::Win32::UI::Controls::{
-    InitCommonControlsEx, SetWindowTheme, ICC_BAR_CLASSES, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX,
+    InitCommonControlsEx, SetWindowTheme, ICC_BAR_CLASSES, ICC_STANDARD_CLASSES,
+    INITCOMMONCONTROLSEX,
 };
 use windows::Win32::UI::HiDpi::{
-    GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-    IsDialogMessageW, IsWindow, IsWindowVisible, LoadCursorW, LoadIconW, MessageBoxW, MoveWindow,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, SystemParametersInfoW,
-    TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW,
-    GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
-    MF_SEPARATOR, MF_STRING, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOW,
-    TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CTLCOLORSTATIC, WM_DESTROY,
-    WM_DPICHANGED, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_SETFONT, WNDCLASSEXW, WINDOW_EX_STYLE,
-    WINDOW_STYLE,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsDialogMessageW, IsWindow, IsWindowVisible, LoadCursorW, LoadIconW,
+    MessageBoxW, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    SystemParametersInfoW, TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW,
+    CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
+    MF_SEPARATOR, MF_STRING, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE,
+    SWP_NOZORDER, SW_HIDE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_LEFTALIGN,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CTLCOLORSTATIC,
+    WM_DESTROY, WM_DPICHANGED, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_SETFONT, WNDCLASSEXW,
 };
 
 // 原始样式位（避免与 windows crate 的 newtype 混算）
@@ -53,6 +56,7 @@ const S_MINIMIZEBOX: u32 = 0x0002_0000;
 const S_BORDER: u32 = 0x0080_0000;
 const S_VSCROLL: u32 = 0x0020_0000;
 const S_EX_CLIENTEDGE: u32 = 0x0000_0200;
+const S_CLIPCHILDREN: u32 = 0x0200_0000;
 
 use crate::single_instance::{TrayIcon, TRAY_CALLBACK_MESSAGE};
 
@@ -85,6 +89,92 @@ pub const TB_ENDTRACK: u16 = 8;
 pub const WM_LBUTTONDBLCLK_EVT: usize = 0x0203;
 pub const WM_RBUTTONUP_EVT: usize = 0x0205;
 pub const WM_CONTEXTMENU_EVT: usize = 0x007B;
+
+// 自绘窗口需要直接处理的消息（业务层自行匹配这些原始消息号）。
+pub const WM_PAINT_MSG: u32 = 0x000F;
+pub const WM_ERASEBKGND_MSG: u32 = 0x0014;
+pub const WM_SETCURSOR_MSG: u32 = 0x0020;
+pub const WM_KEYDOWN_MSG: u32 = 0x0100;
+pub const WM_MOUSEMOVE_MSG: u32 = 0x0200;
+pub const WM_LBUTTONDOWN_MSG: u32 = 0x0201;
+pub const WM_LBUTTONUP_MSG: u32 = 0x0202;
+pub const WM_MOUSEWHEEL_MSG: u32 = 0x020A;
+pub const VK_RETURN: usize = 0x0D;
+pub const VK_ESCAPE: usize = 0x1B;
+pub const MK_LBUTTON: usize = 0x0001;
+pub const MK_SHIFT: usize = 0x0004;
+pub const MK_CONTROL: usize = 0x0008;
+
+/// 从鼠标消息的 `lparam` 解出客户区像素坐标。
+pub fn mouse_xy(lparam: isize) -> (i32, i32) {
+    let x = (lparam & 0xFFFF) as u16 as i16 as i32;
+    let y = ((lparam >> 16) & 0xFFFF) as u16 as i16 as i32;
+    (x, y)
+}
+
+/// 滚轮增量（正数向上）。
+pub fn wheel_delta(wparam: usize) -> i32 {
+    (((wparam >> 16) & 0xFFFF) as u16 as i16) as i32
+}
+
+/// 客户区像素坐标 → 逻辑坐标（@96DPI）。
+pub fn to_logical(dpi: u32, px: i32) -> i32 {
+    if dpi == 0 {
+        px
+    } else {
+        ((px as f64) * 96.0 / dpi as f64).round() as i32
+    }
+}
+
+/// 屏幕坐标 → 客户区像素坐标。
+pub fn screen_to_client(hwnd: Hwnd, x: i32, y: i32) -> (i32, i32) {
+    let mut pt = windows::Win32::Foundation::POINT { x, y };
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd_hwnd(hwnd), &mut pt);
+    }
+    (pt.x, pt.y)
+}
+
+/// 开始/结束鼠标捕获（拖动滑块时保持事件）。
+pub fn set_capture(hwnd: Hwnd, on: bool) {
+    unsafe {
+        if on {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd_hwnd(hwnd));
+        } else {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+        }
+    }
+}
+
+/// 鼠标悬停在可点击区域时显示手型光标。
+pub fn set_cursor_hand(hand: bool) {
+    unsafe {
+        let cur = LoadCursorW(
+            None,
+            if hand {
+                windows::Win32::UI::WindowsAndMessaging::IDC_HAND
+            } else {
+                IDC_ARROW
+            },
+        );
+        if let Ok(c) = cur {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetCursor(Some(c));
+        }
+    }
+}
+
+/// 限制 EDIT 控件可输入字符数。
+pub fn edit_limit(hwnd: Hwnd, max_chars: usize) {
+    const EM_SETLIMITTEXT: u32 = 0x00C5;
+    unsafe {
+        SendMessageW(
+            hwnd_hwnd(hwnd),
+            EM_SETLIMITTEXT,
+            Some(WPARAM(max_chars)),
+            Some(LPARAM(0)),
+        );
+    }
+}
 
 // ---- 消息回调 trait ---------------------------------------------------------
 
@@ -220,8 +310,10 @@ fn font_for_dpi(dpi: u32) -> HFONT {
     if let Some(f) = FONTS.with(|m| m.borrow().get(&dpi).copied()) {
         return f;
     }
-    let mut ncm = NONCLIENTMETRICSW::default();
-    ncm.cbSize = size_of::<NONCLIENTMETRICSW>() as u32;
+    let mut ncm = NONCLIENTMETRICSW {
+        cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
+        ..Default::default()
+    };
     let ok = unsafe {
         SystemParametersInfoW(
             SPI_GETNONCLIENTMETRICS,
@@ -342,7 +434,10 @@ unsafe extern "system" fn wnd_proc(
             );
         }
         let state = &mut *ptr;
-        if let Some(r) = state.handler.on_message(hwnd.0 as isize, msg, wparam.0, lparam.0) {
+        if let Some(r) = state
+            .handler
+            .on_message(hwnd.0 as isize, msg, wparam.0, lparam.0)
+        {
             return LRESULT(r);
         }
     }
@@ -387,6 +482,7 @@ fn register_classes() -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn create_window_internal(
     class_name: PCWSTR,
     title: &str,
@@ -446,7 +542,7 @@ pub fn create_main_window(
     let dpi = unsafe { GetDpiForSystem() }.max(96);
     let cw = scale(dpi, logical_w);
     let ch = scale(dpi, logical_h);
-    let style = S_OVERLAPPED | S_CAPTION | S_SYSMENU | S_MINIMIZEBOX;
+    let style = S_OVERLAPPED | S_CAPTION | S_SYSMENU | S_MINIMIZEBOX | S_CLIPCHILDREN;
     let mut rect = RECT {
         left: 0,
         top: 0,
@@ -469,18 +565,7 @@ pub fn create_main_window(
     }
     let x = work.left + ((work.right - work.left - ww) / 2).max(0);
     let y = work.top + ((work.bottom - work.top - wh) / 2).max(0);
-    create_window_internal(
-        CLASS_MAIN,
-        title,
-        style,
-        0,
-        None,
-        x,
-        y,
-        ww,
-        wh,
-        handler,
-    )
+    create_window_internal(CLASS_MAIN, title, style, 0, None, x, y, ww, wh, handler)
 }
 
 /// 创建隐藏的模态对话框窗口（客户区逻辑尺寸，按属主窗口 DPI 缩放并居中）。
@@ -495,7 +580,7 @@ pub fn create_dialog_window(
     let dpi = dpi_of(owner).max(96);
     let cw = scale(dpi, logical_w);
     let ch = scale(dpi, logical_h);
-    let style = S_POPUP | S_CAPTION | S_SYSMENU;
+    let style = S_POPUP | S_CAPTION | S_SYSMENU | S_CLIPCHILDREN;
     let mut rect = RECT {
         left: 0,
         top: 0,
@@ -551,7 +636,7 @@ pub fn run_modal(owner: Hwnd, dialog: Hwnd) {
             if r.0 <= 0 {
                 break;
             }
-            if IsDialogMessageW(hwnd_hwnd(dialog), &mut msg).as_bool() {
+            if IsDialogMessageW(hwnd_hwnd(dialog), &msg).as_bool() {
                 continue;
             }
             let _ = TranslateMessage(&msg);
@@ -722,7 +807,12 @@ pub fn message_box(owner: Hwnd, title: &str, text: &str, error: bool) {
             Some(hwnd_hwnd(owner)),
             PCWSTR(text_w.as_ptr()),
             PCWSTR(title_w.as_ptr()),
-            MB_OK | if error { MB_ICONERROR } else { MB_ICONINFORMATION },
+            MB_OK
+                | if error {
+                    MB_ICONERROR
+                } else {
+                    MB_ICONINFORMATION
+                },
         );
     }
 }
@@ -764,6 +854,7 @@ pub fn popup_menu(hwnd: Hwnd, items: &[MenuEntry]) -> u32 {
 
 // ---- 标准控件创建 -----------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 fn create_control_raw(
     parent: Hwnd,
     class: &str,
@@ -797,7 +888,9 @@ fn create_control_raw(
             sw,
             sh,
             Some(parent_hwnd),
-            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(id as isize as *mut c_void)),
+            Some(windows::Win32::UI::WindowsAndMessaging::HMENU(
+                id as isize as *mut c_void,
+            )),
             Some(instance),
             None,
         )
@@ -810,17 +903,52 @@ fn create_control_raw(
 }
 
 /// 标签（static）。
-pub fn label(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Result<Hwnd, String> {
+pub fn label(
+    parent: Hwnd,
+    id: u32,
+    text: &str,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Result<Hwnd, String> {
     create_control_raw(parent, "STATIC", text, S_CHILD_VISIBLE, 0, id, x, y, w, h)
 }
 
 /// 普通按钮（BS_PUSHBUTTON）。
-pub fn button(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Result<Hwnd, String> {
-    create_control_raw(parent, "BUTTON", text, S_CHILD_VISIBLE | S_TABSTOP, 0, id, x, y, w, h)
+pub fn button(
+    parent: Hwnd,
+    id: u32,
+    text: &str,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Result<Hwnd, String> {
+    create_control_raw(
+        parent,
+        "BUTTON",
+        text,
+        S_CHILD_VISIBLE | S_TABSTOP,
+        0,
+        id,
+        x,
+        y,
+        w,
+        h,
+    )
 }
 
 /// 复选框（BS_AUTOCHECKBOX）。
-pub fn checkbox(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Result<Hwnd, String> {
+pub fn checkbox(
+    parent: Hwnd,
+    id: u32,
+    text: &str,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Result<Hwnd, String> {
     create_control_raw(
         parent,
         "BUTTON",
@@ -836,12 +964,39 @@ pub fn checkbox(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i3
 }
 
 /// 分组框（BS_GROUPBOX）。
-pub fn groupbox(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Result<Hwnd, String> {
-    create_control_raw(parent, "BUTTON", text, S_CHILD_VISIBLE | 0x0000_0007, 0, id, x, y, w, h)
+pub fn groupbox(
+    parent: Hwnd,
+    id: u32,
+    text: &str,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Result<Hwnd, String> {
+    create_control_raw(
+        parent,
+        "BUTTON",
+        text,
+        S_CHILD_VISIBLE | 0x0000_0007,
+        0,
+        id,
+        x,
+        y,
+        w,
+        h,
+    )
 }
 
 /// 单行编辑框（ES_AUTOHSCROLL）。
-pub fn edit(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Result<Hwnd, String> {
+pub fn edit(
+    parent: Hwnd,
+    id: u32,
+    text: &str,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Result<Hwnd, String> {
     create_control_raw(
         parent,
         "EDIT",
@@ -856,15 +1011,70 @@ pub fn edit(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -
     )
 }
 
+/// 无系统边框的单行编辑框（配合自绘圆角输入框使用）。
+pub fn edit_flat(
+    parent: Hwnd,
+    id: u32,
+    text: &str,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Result<Hwnd, String> {
+    let ctrl = create_control_raw(
+        parent,
+        "EDIT",
+        text,
+        S_CHILD_VISIBLE | S_TABSTOP | 0x0000_0080,
+        0,
+        id,
+        x,
+        y,
+        w,
+        h,
+    )?;
+    const EM_SETMARGINS: u32 = 0x00D3;
+    let dpi = dpi_of(parent).max(96);
+    let m = scale(dpi, 4) as isize;
+    unsafe {
+        SendMessageW(
+            hwnd_hwnd(ctrl),
+            EM_SETMARGINS,
+            Some(WPARAM(0x3)),
+            Some(LPARAM((m << 16) | m)),
+        );
+    }
+    Ok(ctrl)
+}
+
 /// 列表框；`multi=true` 支持扩展多选。
-pub fn listbox(parent: Hwnd, id: u32, x: i32, y: i32, w: i32, h: i32, multi: bool) -> Result<Hwnd, String> {
+pub fn listbox(
+    parent: Hwnd,
+    id: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    multi: bool,
+) -> Result<Hwnd, String> {
     let style = S_CHILD_VISIBLE
         | S_TABSTOP
         | S_BORDER
         | S_VSCROLL
         | 0x0000_0001 // LBS_NOTIFY
         | if multi { 0x0000_0800 } else { 0 }; // LBS_EXTENDEDSEL
-    create_control_raw(parent, "LISTBOX", "", style, S_EX_CLIENTEDGE, id, x, y, w, h)
+    create_control_raw(
+        parent,
+        "LISTBOX",
+        "",
+        style,
+        S_EX_CLIENTEDGE,
+        id,
+        x,
+        y,
+        w,
+        h,
+    )
 }
 
 /// 下拉框（CBS_DROPDOWNLIST）。
@@ -884,7 +1094,17 @@ pub fn combobox(parent: Hwnd, id: u32, x: i32, y: i32, w: i32, h: i32) -> Result
 }
 
 /// 水平滑块（TBS_HORZ | TBS_NOTICKS）。
-pub fn trackbar(parent: Hwnd, id: u32, x: i32, y: i32, w: i32, h: i32, min: i32, max: i32) -> Result<Hwnd, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn trackbar(
+    parent: Hwnd,
+    id: u32,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    min: i32,
+    max: i32,
+) -> Result<Hwnd, String> {
     let h_ctl = create_control_raw(
         parent,
         "msctls_trackbar32",
@@ -899,8 +1119,18 @@ pub fn trackbar(parent: Hwnd, id: u32, x: i32, y: i32, w: i32, h: i32, min: i32,
     )?;
     // TBM_SETRANGEMIN=0x0401, TBM_SETRANGEMAX=0x0402（wparam=0 表示按原值）
     unsafe {
-        SendMessageW(hwnd_hwnd(h_ctl), 0x0401, Some(WPARAM(0)), Some(LPARAM(min as isize)));
-        SendMessageW(hwnd_hwnd(h_ctl), 0x0402, Some(WPARAM(0)), Some(LPARAM(max as isize)));
+        SendMessageW(
+            hwnd_hwnd(h_ctl),
+            0x0401,
+            Some(WPARAM(0)),
+            Some(LPARAM(min as isize)),
+        );
+        SendMessageW(
+            hwnd_hwnd(h_ctl),
+            0x0402,
+            Some(WPARAM(0)),
+            Some(LPARAM(max as isize)),
+        );
     }
     Ok(h_ctl)
 }
@@ -971,7 +1201,15 @@ pub fn class_name_of(hwnd: Hwnd) -> String {
 }
 
 pub fn send_message(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize {
-    unsafe { SendMessageW(hwnd_hwnd(hwnd), msg, Some(WPARAM(wparam)), Some(LPARAM(lparam))).0 }
+    unsafe {
+        SendMessageW(
+            hwnd_hwnd(hwnd),
+            msg,
+            Some(WPARAM(wparam)),
+            Some(LPARAM(lparam)),
+        )
+        .0
+    }
 }
 
 // ---- 列表框 ----------------------------------------------------------------
@@ -1119,5 +1357,3 @@ pub fn trackbar_pos(hwnd: Hwnd) -> i32 {
 pub fn trackbar_set_pos(hwnd: Hwnd, pos: i32) {
     send_message(hwnd, 0x0405, 1, pos as isize); // TBM_SETPOS(redraw=true)
 }
-
-

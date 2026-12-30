@@ -1,42 +1,23 @@
-//! 模态对话框：设置、模板编辑、计划编辑、主屏交接选择。
+//! 自绘模态对话框：设置、定时计划编辑、主屏交接。
+//!
+//! 窗口本体全部 GDI 自绘；只有文本输入保留原生 EDIT 子控件（中文输入法需要）。
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use mb_config::Config;
-use mb_domain::model::{Align, Side, SnapshotSchedule, SnapshotTemplate};
+use mb_domain::model::SnapshotSchedule;
 use mb_domain::timeutil::{days_label, normalize_days, normalize_time_input};
+use mb_platform::paint::{Canvas, TextAlign};
 use mb_platform::ui::{self, Hwnd, WindowHandler};
 
-// ---- 通用小控件包装 ---------------------------------------------------------
+use crate::kit::{BtnKind, Ctx, HitMap, Rect};
+use crate::theme::Theme;
 
-pub fn lbl(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Hwnd {
-    ui::label(parent, id, text, x, y, w, h).unwrap_or(0)
-}
+// ---- 公共命中 id ------------------------------------------------------------
 
-pub fn btn(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Hwnd {
-    ui::button(parent, id, text, x, y, w, h).unwrap_or(0)
-}
-
-pub fn chk(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Hwnd {
-    ui::checkbox(parent, id, text, x, y, w, h).unwrap_or(0)
-}
-
-pub fn edt(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Hwnd {
-    ui::edit(parent, id, text, x, y, w, h).unwrap_or(0)
-}
-
-pub fn grp(parent: Hwnd, id: u32, text: &str, x: i32, y: i32, w: i32, h: i32) -> Hwnd {
-    ui::groupbox(parent, id, text, x, y, w, h).unwrap_or(0)
-}
-
-pub fn lst(parent: Hwnd, id: u32, x: i32, y: i32, w: i32, h: i32, multi: bool) -> Hwnd {
-    ui::listbox(parent, id, x, y, w, h, multi).unwrap_or(0)
-}
-
-pub fn cmb(parent: Hwnd, id: u32, x: i32, y: i32, w: i32, h: i32) -> Hwnd {
-    ui::combobox(parent, id, x, y, w, h).unwrap_or(0)
-}
+const HIT_CANCEL: u32 = 901;
+const HIT_OK: u32 = 902;
 
 pub fn parse_range(text: &str, lo: i64, hi: i64) -> Option<i64> {
     let v: i64 = text.trim().parse().ok()?;
@@ -47,7 +28,7 @@ pub fn parse_range(text: &str, lo: i64, hi: i64) -> Option<i64> {
     }
 }
 
-/// 逻辑像素矩形表，用于 DPI 变化后重排控件。
+/// 逻辑像素矩形表，用于 DPI 变化后重排 EDIT 子控件。
 #[derive(Default)]
 pub struct Sheet {
     rects: Vec<(Hwnd, i32, i32, i32, i32)>,
@@ -80,6 +61,94 @@ impl Sheet {
     }
 }
 
+/// 在圆角输入框内放一个原生 EDIT（仅文本输入用）。
+fn field_edit(parent: Hwnd, sheet: &mut Sheet, id: u32, text: &str, r: Rect) -> Hwnd {
+    let e = ui::edit_flat(parent, id, text, r.x + 3, r.y + 2, r.w - 6, r.h - 4).unwrap_or(0);
+    sheet.add(e, r.x + 3, r.y + 2, r.w - 6, r.h - 4);
+    e
+}
+
+fn cursor_logical(hwnd: Hwnd, lparam: isize) -> (i32, i32) {
+    let (px, py) = ui::mouse_xy(lparam);
+    let dpi = ui::dpi_of(hwnd).max(96);
+    (ui::to_logical(dpi, px), ui::to_logical(dpi, py))
+}
+
+/// 对话框顶部标题（关闭沿用系统标题栏按钮）。
+fn paint_head(c: &Canvas, t: &Theme, w: i32, title: &str) {
+    c.text_in(
+        t.text,
+        13,
+        true,
+        16,
+        0,
+        w - 32,
+        38,
+        title,
+        TextAlign::Left,
+        true,
+    );
+}
+
+/// 对话框底部：分隔线 + 右对齐按钮（取消在左、主按钮在右）。
+#[allow(clippy::too_many_arguments)]
+fn paint_foot(
+    c: &Canvas,
+    t: &Theme,
+    w: i32,
+    h: i32,
+    ok_label: &str,
+    cancel_label: Option<&str>,
+    hover: Option<u32>,
+    hits: &mut HitMap,
+) {
+    let div_y = h - 60;
+    c.rect(t.divider, 0, div_y, w, 1);
+    let ctx = Ctx::new(c, t, t.dialog_bg);
+    let ok_r = Rect::new(w - 16 - 82, div_y + 15, 82, 30);
+    ctx.button(
+        ok_r,
+        ok_label,
+        None,
+        BtnKind::Primary,
+        true,
+        hover == Some(HIT_OK),
+        false,
+    );
+    hits.add(ok_r, HIT_OK);
+    if let Some(label) = cancel_label {
+        let cancel_r = Rect::new(ok_r.x - 8 - 82, div_y + 15, 82, 30);
+        ctx.button(
+            cancel_r,
+            label,
+            None,
+            BtnKind::Normal,
+            true,
+            hover == Some(HIT_CANCEL),
+            false,
+        );
+        hits.add(cancel_r, HIT_CANCEL);
+    }
+}
+
+fn paint_group(c: &Canvas, t: &Theme, r: Rect, title: &str) {
+    let bg = t.group_bg();
+    c.round_rect(bg, r.x, r.y, r.w, r.h, 8);
+    c.round_stroke(t.card_border, r.x, r.y, r.w, r.h, 8, 1);
+    c.text_in(
+        t.sub,
+        12,
+        true,
+        r.x + 12,
+        r.y + 8,
+        r.w - 24,
+        18,
+        title,
+        TextAlign::Left,
+        false,
+    );
+}
+
 // ============================================================
 // 设置对话框
 // ============================================================
@@ -93,35 +162,31 @@ pub struct SettingsResult {
     pub window_follow: bool,
 }
 
-const S_GROUP_UI: u32 = 0;
-const S_CHK_TRAY: u32 = 1;
-const S_CHK_DIAG: u32 = 2;
-const S_CHK_FOLLOW: u32 = 3;
 const S_ED_PRESET0: u32 = 10;
 const S_ED_PRESET1: u32 = 11;
 const S_ED_PRESET2: u32 = 12;
 const S_ED_RESTORE: u32 = 13;
-const S_CHK_AUTOSTART: u32 = 20;
-const S_BTN_UPDATE: u32 = 30;
-const S_BTN_OK: u32 = 40;
-const S_BTN_CANCEL: u32 = 41;
+const S_HIT_TRAY: u32 = 100;
+const S_HIT_FOLLOW: u32 = 101;
+const S_HIT_DIAG: u32 = 102;
+const S_HIT_AUTO: u32 = 103;
+const S_HIT_UPDATE: u32 = 104;
 
-struct SettingsControls {
-    presets: [Hwnd; 3],
-    restore: Hwnd,
-    tray: Hwnd,
-    diag: Hwnd,
-    follow: Hwnd,
-    autostart: Hwnd,
-}
+const SETTINGS_W: i32 = 500;
+const SETTINGS_H: i32 = 584;
 
 pub struct SettingsDialog {
     cfg: Config,
     dir: String,
-    autostart_initial: bool,
     result: Rc<RefCell<Option<SettingsResult>>>,
     sheet: Sheet,
-    ctl: Option<SettingsControls>,
+    edits: [Hwnd; 4],
+    tray: bool,
+    diag: bool,
+    follow: bool,
+    auto: bool,
+    hover: Option<u32>,
+    hits: HitMap,
 }
 
 impl SettingsDialog {
@@ -131,117 +196,275 @@ impl SettingsDialog {
         autostart_initial: bool,
         result: Rc<RefCell<Option<SettingsResult>>>,
     ) -> Self {
+        let tray = cfg.tray_enabled;
+        let diag = cfg.diag_log;
+        let follow = cfg.window_follow;
         Self {
             cfg,
             dir,
-            autostart_initial,
             result,
             sheet: Sheet::new(),
-            ctl: None,
+            edits: [0; 4],
+            tray,
+            diag,
+            follow,
+            auto: autostart_initial,
+            hover: None,
+            hits: HitMap::new(),
         }
     }
 
     fn build(&mut self, hwnd: Hwnd) {
-        let s = &mut self.sheet;
-        let mut add = |h: Hwnd, x: i32, y: i32, w: i32, hh: i32| -> Hwnd { s.add(h, x, y, w, hh) };
-        grp(hwnd, S_GROUP_UI, "界面", 16, 14, 448, 96);
-        let tray = add(chk(hwnd, S_CHK_TRAY, "关闭窗口时最小化到托盘", 30, 42, 320, 24), 30, 42, 320, 24);
-        ui::checkbox_set_checked(tray, self.cfg.tray_enabled);
-        let diag = add(chk(hwnd, S_CHK_DIAG, "写入诊断日志", 30, 72, 190, 24), 30, 72, 190, 24);
-        ui::checkbox_set_checked(diag, self.cfg.diag_log);
-        let follow = add(chk(hwnd, S_CHK_FOLLOW, "接手主屏时跟随窗口", 240, 72, 210, 24), 240, 72, 210, 24);
-        ui::checkbox_set_checked(follow, self.cfg.window_follow);
-
-        grp(hwnd, 4, "亮度与恢复", 16, 122, 448, 122);
-        add(lbl(hwnd, 5, "预设值 1 / 2 / 3（0-100）", 30, 148, 250, 20), 30, 148, 250, 20);
-        let p0 = ui::edit(hwnd, S_ED_PRESET0, &self.cfg.presets[0].to_string(), 30, 174, 60, 24).unwrap_or(0);
-        let p1 = ui::edit(hwnd, S_ED_PRESET1, &self.cfg.presets[1].to_string(), 108, 174, 60, 24).unwrap_or(0);
-        let p2 = ui::edit(hwnd, S_ED_PRESET2, &self.cfg.presets[2].to_string(), 186, 174, 60, 24).unwrap_or(0);
-        add(p0, 30, 174, 60, 24);
-        add(p1, 108, 174, 60, 24);
-        add(p2, 186, 174, 60, 24);
-        add(lbl(hwnd, 6, "倒计时恢复秒数（0-60）", 270, 148, 190, 20), 270, 148, 190, 20);
-        let restore = ui::edit(hwnd, S_ED_RESTORE, &self.cfg.restore_seconds.to_string(), 270, 174, 60, 24).unwrap_or(0);
-        add(restore, 270, 174, 60, 24);
-
-        grp(hwnd, 7, "启动", 16, 256, 448, 78);
-        let auto = add(chk(hwnd, S_CHK_AUTOSTART, "开机自启动", 30, 284, 160, 24), 30, 284, 160, 24);
-        ui::checkbox_set_checked(auto, self.autostart_initial);
-        add(
-            lbl(hwnd, 8, &format!("配置目录：{}", self.dir), 196, 286, 260, 20),
-            196,
-            286,
-            260,
-            20,
+        // 输入框外框位置（EDIT 子控件放在框内）
+        let p0 = field_edit(
+            hwnd,
+            &mut self.sheet,
+            S_ED_PRESET0,
+            &self.cfg.presets[0].to_string(),
+            Rect::new(28, 197, 112, 28),
         );
-
-        grp(hwnd, 9, "关于", 16, 346, 448, 104);
-        add(
-            lbl(
-                hwnd,
-                10,
-                &format!("版本 {} · 原生 Win32 界面（无 Python/WebView）", mb_domain::APP_VERSION),
-                30,
-                372,
-                420,
-                20,
-            ),
-            30,
-            372,
-            420,
-            20,
+        let p1 = field_edit(
+            hwnd,
+            &mut self.sheet,
+            S_ED_PRESET1,
+            &self.cfg.presets[1].to_string(),
+            Rect::new(170, 197, 112, 28),
         );
-        add(
-            lbl(hwnd, 11, "更新入口：发布切换阶段（P5）接入自动下载与替换。", 30, 392, 420, 20),
-            30,
-            392,
-            420,
-            20,
+        let p2 = field_edit(
+            hwnd,
+            &mut self.sheet,
+            S_ED_PRESET2,
+            &self.cfg.presets[2].to_string(),
+            Rect::new(312, 197, 112, 28),
         );
-        add(btn(hwnd, S_BTN_UPDATE, "检查更新", 30, 414, 96, 26), 30, 414, 96, 26);
-
-        add(btn(hwnd, S_BTN_OK, "确定", 288, 466, 82, 30), 288, 466, 82, 30);
-        add(btn(hwnd, S_BTN_CANCEL, "取消", 382, 466, 82, 30), 382, 466, 82, 30);
-
-        self.ctl = Some(SettingsControls {
-            presets: [p0, p1, p2],
-            restore,
-            tray,
-            diag,
-            follow,
-            autostart: auto,
-        });
+        let rs = field_edit(
+            hwnd,
+            &mut self.sheet,
+            S_ED_RESTORE,
+            &self.cfg.restore_seconds.to_string(),
+            Rect::new(28, 263, 112, 28),
+        );
+        self.edits = [p0, p1, p2, rs];
     }
 
     fn confirm(&mut self, hwnd: Hwnd) {
-        let Some(c) = self.ctl.as_ref() else {
-            return;
-        };
-        let Some(p0) = parse_range(&ui::get_text(c.presets[0]), 0, 100) else {
+        let Some(p0) = parse_range(&ui::get_text(self.edits[0]), 0, 100) else {
             ui::message_box(hwnd, "输入不合法", "预设值必须是 0-100 的整数。", true);
             return;
         };
-        let Some(p1) = parse_range(&ui::get_text(c.presets[1]), 0, 100) else {
+        let Some(p1) = parse_range(&ui::get_text(self.edits[1]), 0, 100) else {
             ui::message_box(hwnd, "输入不合法", "预设值必须是 0-100 的整数。", true);
             return;
         };
-        let Some(p2) = parse_range(&ui::get_text(c.presets[2]), 0, 100) else {
+        let Some(p2) = parse_range(&ui::get_text(self.edits[2]), 0, 100) else {
             ui::message_box(hwnd, "输入不合法", "预设值必须是 0-100 的整数。", true);
             return;
         };
-        let Some(sec) = parse_range(&ui::get_text(c.restore), 0, 60) else {
-            ui::message_box(hwnd, "输入不合法", "倒计时恢复秒数必须是 0-60 的整数。", true);
+        let Some(sec) = parse_range(&ui::get_text(self.edits[3]), 0, 60) else {
+            ui::message_box(
+                hwnd,
+                "输入不合法",
+                "倒计时恢复秒数必须是 0-60 的整数。",
+                true,
+            );
             return;
         };
         *self.result.borrow_mut() = Some(SettingsResult {
             presets: [p0 as u8, p1 as u8, p2 as u8],
             restore_seconds: sec as u8,
-            tray_enabled: ui::checkbox_checked(c.tray),
-            autostart: ui::checkbox_checked(c.autostart),
-            diag_log: ui::checkbox_checked(c.diag),
-            window_follow: ui::checkbox_checked(c.follow),
+            tray_enabled: self.tray,
+            autostart: self.auto,
+            diag_log: self.diag,
+            window_follow: self.follow,
         });
         ui::destroy_window(hwnd);
+    }
+
+    fn paint(&mut self, hwnd: Hwnd) {
+        let Some(c) = crate::begin_paint(hwnd) else {
+            return;
+        };
+        let t = Theme::current();
+        let base = t.dialog_bg;
+        c.fill(base);
+        self.hits.clear();
+        let hover = self.hover;
+        paint_head(&c, &t, SETTINGS_W, "设置");
+        let ctx = Ctx::new(&c, &t, base);
+
+        // 界面与托盘
+        paint_group(&c, &t, Rect::new(16, 42, 468, 92), "界面与托盘");
+        let label1 = "关闭窗口时最小化到托盘";
+        ctx.checkbox(
+            28,
+            72,
+            24,
+            label1,
+            self.tray,
+            hover == Some(S_HIT_TRAY),
+            true,
+        );
+        let w1 = 28 + 22 + c.text_width(12, false, label1) + 6;
+        self.hits.add(Rect::new(28, 72, w1, 24), S_HIT_TRAY);
+        let label2 = "主屏交接时跟随窗口";
+        ctx.checkbox(
+            28,
+            100,
+            24,
+            label2,
+            self.follow,
+            hover == Some(S_HIT_FOLLOW),
+            true,
+        );
+        let w2 = 28 + 22 + c.text_width(12, false, label2) + 6;
+        self.hits.add(Rect::new(28, 100, w2, 24), S_HIT_FOLLOW);
+        let label3 = "写入诊断日志";
+        ctx.checkbox(
+            250,
+            100,
+            24,
+            label3,
+            self.diag,
+            hover == Some(S_HIT_DIAG),
+            true,
+        );
+        let w3 = 250 + 22 + c.text_width(12, false, label3) + 6;
+        self.hits.add(Rect::new(250, 100, w3, 24), S_HIT_DIAG);
+
+        // 亮度与恢复
+        paint_group(&c, &t, Rect::new(16, 142, 468, 162), "亮度与恢复");
+        let labels = ["预设值 1", "预设值 2", "预设值 3"];
+        let xs = [28, 170, 312];
+        for i in 0..3 {
+            c.text_in(
+                t.sub,
+                12,
+                false,
+                xs[i],
+                176,
+                112,
+                18,
+                labels[i],
+                TextAlign::Left,
+                false,
+            );
+            ctx.input_box(Rect::new(xs[i], 196, 112, 28));
+            c.text_in(
+                t.sub,
+                12,
+                false,
+                xs[i] + 118,
+                196,
+                14,
+                28,
+                "%",
+                TextAlign::Left,
+                false,
+            );
+        }
+        c.text_in(
+            t.sub,
+            12,
+            false,
+            28,
+            242,
+            420,
+            18,
+            "倒计时恢复秒数（0–60，默认 3）",
+            TextAlign::Left,
+            false,
+        );
+        ctx.input_box(Rect::new(28, 262, 112, 28));
+        c.text_in(
+            t.sub,
+            12,
+            false,
+            146,
+            262,
+            14,
+            28,
+            "秒",
+            TextAlign::Left,
+            false,
+        );
+
+        // 启动
+        paint_group(&c, &t, Rect::new(16, 312, 468, 104), "启动");
+        let label4 = "开机自启动（登录后最小化到托盘，仅修正任务配置，不改亮度/熄屏）";
+        ctx.checkbox(
+            28,
+            338,
+            24,
+            label4,
+            self.auto,
+            hover == Some(S_HIT_AUTO),
+            true,
+        );
+        let w4 = (28 + 22 + c.text_width(12, false, label4) + 6).min(456);
+        self.hits.add(Rect::new(28, 338, w4, 24), S_HIT_AUTO);
+        c.text_wrap(
+            t.muted,
+            11,
+            false,
+            28,
+            368,
+            440,
+            36,
+            &format!("配置目录：{}", self.dir),
+        );
+
+        // 关于
+        paint_group(&c, &t, Rect::new(16, 424, 468, 98), "关于");
+        c.text_in(
+            t.sub,
+            12,
+            false,
+            28,
+            450,
+            440,
+            18,
+            &format!(
+                "版本 {} · 原生 Win32 界面（无 Python/WebView）",
+                mb_domain::APP_VERSION
+            ),
+            TextAlign::Left,
+            true,
+        );
+        c.text_in(
+            t.sub,
+            11,
+            false,
+            28,
+            468,
+            440,
+            18,
+            "更新入口：发布切换阶段（P5）接入自动下载与替换。",
+            TextAlign::Left,
+            true,
+        );
+        let upd_r = Rect::new(28, 486, 92, 26);
+        ctx.button(
+            upd_r,
+            "检查更新",
+            None,
+            BtnKind::Normal,
+            true,
+            hover == Some(S_HIT_UPDATE),
+            false,
+        );
+        self.hits.add(upd_r, S_HIT_UPDATE);
+
+        paint_foot(
+            &c,
+            &t,
+            SETTINGS_W,
+            SETTINGS_H,
+            "确定",
+            Some("取消"),
+            hover,
+            &mut self.hits,
+        );
+        c.end();
     }
 }
 
@@ -253,12 +476,44 @@ impl WindowHandler for SettingsDialog {
                 self.build(hwnd);
                 Some(0)
             }
-            ui::WM_COMMAND => {
-                if ui::ctrl_code(wparam) == ui::BN_CLICKED {
-                    match ui::ctrl_id(wparam) {
-                        S_BTN_OK => self.confirm(hwnd),
-                        S_BTN_CANCEL => ui::destroy_window(hwnd),
-                        S_BTN_UPDATE => ui::message_box(
+            ui::WM_ERASEBKGND_MSG => Some(1),
+            ui::WM_PAINT_MSG => {
+                self.paint(hwnd);
+                Some(0)
+            }
+            ui::WM_MOUSEMOVE_MSG => {
+                let (x, y) = cursor_logical(hwnd, lparam);
+                let h = self.hits.hit(x, y);
+                if h != self.hover {
+                    self.hover = h;
+                    ui::invalidate(hwnd);
+                }
+                ui::set_cursor_hand(h.is_some());
+                Some(0)
+            }
+            ui::WM_LBUTTONUP_MSG => {
+                let (x, y) = cursor_logical(hwnd, lparam);
+                match self.hits.hit(x, y) {
+                    Some(HIT_CANCEL) => ui::destroy_window(hwnd),
+                    Some(HIT_OK) => self.confirm(hwnd),
+                    Some(S_HIT_TRAY) => {
+                        self.tray = !self.tray;
+                        ui::invalidate(hwnd);
+                    }
+                    Some(S_HIT_FOLLOW) => {
+                        self.follow = !self.follow;
+                        ui::invalidate(hwnd);
+                    }
+                    Some(S_HIT_DIAG) => {
+                        self.diag = !self.diag;
+                        ui::invalidate(hwnd);
+                    }
+                    Some(S_HIT_AUTO) => {
+                        self.auto = !self.auto;
+                        ui::invalidate(hwnd);
+                    }
+                    Some(S_HIT_UPDATE) => {
+                        ui::message_box(
                             hwnd,
                             "检查更新",
                             &format!(
@@ -266,294 +521,17 @@ impl WindowHandler for SettingsDialog {
                                 mb_domain::APP_VERSION
                             ),
                             false,
-                        ),
-                        _ => {}
+                        );
                     }
+                    _ => {}
                 }
                 Some(0)
             }
-            ui::WM_CLOSE => {
-                ui::destroy_window(hwnd);
-                Some(0)
-            }
-            ui::WM_DPICHANGED_MSG => {
-                self.sheet.relayout(hwnd);
-                let _ = lparam;
-                None
-            }
-            _ => None,
-        }
-    }
-}
-
-// ============================================================
-// 模板编辑对话框
-// ============================================================
-
-const TE_NAME: u32 = 1;
-const TE_LIST: u32 = 2;
-const TE_ACTIVE: u32 = 10;
-const TE_PRIMARY: u32 = 11;
-const TE_LEVEL: u32 = 12;
-const TE_SIDE: u32 = 13;
-const TE_ALIGN: u32 = 14;
-const TE_W: u32 = 15;
-const TE_H: u32 = 16;
-const TE_HZ: u32 = 17;
-const TE_OK: u32 = 20;
-const TE_CANCEL: u32 = 21;
-
-struct TemplateControls {
-    name: Hwnd,
-    list: Hwnd,
-    active: Hwnd,
-    primary: Hwnd,
-    level: Hwnd,
-    side: Hwnd,
-    align: Hwnd,
-    w: Hwnd,
-    h: Hwnd,
-    hz: Hwnd,
-}
-
-pub struct TemplateEditor {
-    tpl: SnapshotTemplate,
-    selected: Option<usize>,
-    result: Rc<RefCell<Option<SnapshotTemplate>>>,
-    sheet: Sheet,
-    ctl: Option<TemplateControls>,
-}
-
-fn screen_item_text(s: &mb_domain::SnapshotScreen) -> String {
-    let label = if s.label.is_empty() { &s.anchor } else { &s.label };
-    let state = if s.active { "点亮" } else { "熄灭" };
-    let mode = if s.w == 0 || s.h == 0 {
-        "尺寸未记录".to_string()
-    } else {
-        format!("{}×{}", s.w, s.h)
-    };
-    let hz = if s.hz == 0 {
-        "刷新率不变".to_string()
-    } else {
-        format!("{}Hz", s.hz)
-    };
-    let primary = if s.primary { " · 主屏" } else { "" };
-    format!(
-        "{label} · {state} · 亮度 {}% · {mode} · {hz}{primary} · {}",
-        s.level,
-        if s.vdd { "虚拟屏" } else { "物理屏" }
-    )
-}
-
-impl TemplateEditor {
-    pub fn new(tpl: SnapshotTemplate, result: Rc<RefCell<Option<SnapshotTemplate>>>) -> Self {
-        Self {
-            tpl,
-            selected: None,
-            result,
-            sheet: Sheet::new(),
-            ctl: None,
-        }
-    }
-
-    fn build(&mut self, hwnd: Hwnd) {
-        let s = &mut self.sheet;
-        let mut add = |h: Hwnd, x: i32, y: i32, w: i32, hh: i32| -> Hwnd { s.add(h, x, y, w, hh) };
-        add(lbl(hwnd, 30, "名称", 20, 20, 44, 20), 20, 20, 44, 20);
-        let name = ui::edit(hwnd, TE_NAME, &self.tpl.name, 68, 16, 320, 26).unwrap_or(0);
-        add(name, 68, 16, 320, 26);
-        add(lbl(hwnd, 31, "显示器（选中后在右侧调整）", 20, 54, 300, 20), 20, 54, 300, 20);
-        let list = ui::listbox(hwnd, TE_LIST, 20, 78, 224, 330, false).unwrap_or(0);
-        for sc in &self.tpl.screens {
-            ui::listbox_add(list, &screen_item_text(sc));
-        }
-        add(list, 20, 78, 224, 330);
-
-        grp(hwnd, 32, "选中屏设置", 256, 54, 344, 354);
-        let active = chk(hwnd, TE_ACTIVE, "点亮", 270, 88, 110, 24);
-        add(active, 270, 88, 110, 24);
-        let primary = chk(hwnd, TE_PRIMARY, "主屏", 390, 88, 110, 24);
-        add(primary, 390, 88, 110, 24);
-        add(lbl(hwnd, 33, "亮度", 270, 126, 52, 20), 270, 126, 52, 20);
-        let level = ui::edit(hwnd, TE_LEVEL, "", 330, 122, 60, 24).unwrap_or(0);
-        add(level, 330, 122, 60, 24);
-        add(lbl(hwnd, 34, "位置", 410, 126, 40, 20), 410, 126, 40, 20);
-        let side = ui::combobox(hwnd, TE_SIDE, 454, 122, 90, 120).unwrap_or(0);
-        ui::combobox_add(side, "右");
-        ui::combobox_add(side, "左");
-        add(side, 454, 122, 90, 120);
-        add(lbl(hwnd, 35, "对齐", 270, 162, 52, 20), 270, 162, 52, 20);
-        let align = ui::combobox(hwnd, TE_ALIGN, 330, 158, 90, 120).unwrap_or(0);
-        ui::combobox_add(align, "顶");
-        ui::combobox_add(align, "底");
-        add(align, 330, 158, 90, 120);
-        add(lbl(hwnd, 36, "宽", 270, 198, 52, 20), 270, 198, 52, 20);
-        let w = ui::edit(hwnd, TE_W, "", 330, 194, 70, 24).unwrap_or(0);
-        add(w, 330, 194, 70, 24);
-        add(lbl(hwnd, 37, "高", 410, 198, 40, 20), 410, 198, 40, 20);
-        let h = ui::edit(hwnd, TE_H, "", 460, 194, 70, 24).unwrap_or(0);
-        add(h, 460, 194, 70, 24);
-        add(lbl(hwnd, 38, "刷新率 Hz（0=不变）", 270, 234, 190, 20), 270, 234, 190, 20);
-        let hz = ui::edit(hwnd, TE_HZ, "", 460, 230, 70, 24).unwrap_or(0);
-        add(hz, 460, 230, 70, 24);
-        add(
-            lbl(
-                hwnd,
-                39,
-                "物理屏：hz>0 且宽高>0 才写模式；虚拟屏按宽高+刷新率写。",
-                270,
-                272,
-                316,
-                20,
-            ),
-            270,
-            272,
-            316,
-            20,
-        );
-        add(
-            lbl(hwnd, 40, "亮灭/主屏/左右/上下/分辨率+刷新率均按本机当前拓扑执行。", 270, 300, 316, 20),
-            270,
-            300,
-            316,
-            20,
-        );
-
-        add(btn(hwnd, TE_OK, "确定", 420, 426, 82, 30), 420, 426, 82, 30);
-        add(btn(hwnd, TE_CANCEL, "取消", 514, 426, 82, 30), 514, 426, 82, 30);
-
-        self.ctl = Some(TemplateControls {
-            name,
-            list,
-            active,
-            primary,
-            level,
-            side,
-            align,
-            w,
-            h,
-            hz,
-        });
-        if !self.tpl.screens.is_empty() {
-            self.selected = Some(0);
-            ui::listbox_set_selected(list, 0);
-            self.load_fields(0);
-        }
-    }
-
-    fn load_fields(&self, idx: usize) {
-        let Some(c) = self.ctl.as_ref() else { return };
-        let Some(sc) = self.tpl.screens.get(idx) else { return };
-        ui::checkbox_set_checked(c.active, sc.active);
-        ui::checkbox_set_checked(c.primary, sc.primary);
-        ui::set_text(c.level, &sc.level.to_string());
-        ui::combobox_set_selected(c.side, if sc.side == Side::Left { 1 } else { 0 });
-        ui::combobox_set_selected(c.align, if sc.align == Align::Bottom { 1 } else { 0 });
-        ui::set_text(c.w, &sc.w.to_string());
-        ui::set_text(c.h, &sc.h.to_string());
-        ui::set_text(c.hz, &sc.hz.to_string());
-    }
-
-    fn apply_fields(&mut self, idx: usize) -> Result<(), String> {
-        let Some(c) = self.ctl.as_ref() else {
-            return Ok(());
-        };
-        let Some(sc) = self.tpl.screens.get_mut(idx) else {
-            return Ok(());
-        };
-        let Some(level) = parse_range(&ui::get_text(c.level), 0, 100) else {
-            return Err("亮度必须是 0-100 的整数".to_string());
-        };
-        let Some(w) = parse_range(&ui::get_text(c.w), 0, 10000) else {
-            return Err("宽度必须是 0-10000 的整数".to_string());
-        };
-        let Some(h) = parse_range(&ui::get_text(c.h), 0, 10000) else {
-            return Err("高度必须是 0-10000 的整数".to_string());
-        };
-        let Some(hz) = parse_range(&ui::get_text(c.hz), 0, 1000) else {
-            return Err("刷新率必须是 0-1000 的整数（0 表示不变）".to_string());
-        };
-        sc.active = ui::checkbox_checked(c.active);
-        sc.primary = ui::checkbox_checked(c.primary) && sc.active;
-        sc.level = level as u8;
-        sc.side = if ui::combobox_selected(c.side) == Some(1) {
-            Side::Left
-        } else {
-            Side::Right
-        };
-        sc.align = if ui::combobox_selected(c.align) == Some(1) {
-            Align::Bottom
-        } else {
-            Align::Top
-        };
-        sc.w = w as u32;
-        sc.h = h as u32;
-        sc.hz = hz as u32;
-        Ok(())
-    }
-
-    fn on_select(&mut self, hwnd: Hwnd) {
-        let Some(list) = self.ctl.as_ref().map(|c| c.list) else {
-            return;
-        };
-        let Some(new_idx) = ui::listbox_selected(list) else {
-            return;
-        };
-        if new_idx == self.selected.unwrap_or(usize::MAX) {
-            return;
-        }
-        if let Some(old) = self.selected {
-            if let Err(e) = self.apply_fields(old) {
-                ui::message_box(hwnd, "输入不合法", &e, true);
-                ui::listbox_set_selected(list, old);
-                return;
-            }
-        }
-        self.selected = Some(new_idx);
-        self.load_fields(new_idx);
-    }
-
-    fn confirm(&mut self, hwnd: Hwnd) {
-        if let Some(old) = self.selected {
-            if let Err(e) = self.apply_fields(old) {
-                ui::message_box(hwnd, "输入不合法", &e, true);
-                return;
-            }
-        }
-        let Some(c) = self.ctl.as_ref() else { return };
-        let name = ui::get_text(c.name).trim().to_string();
-        self.tpl.name = if name.is_empty() {
-            "布局模板".to_string()
-        } else {
-            name.chars().take(40).collect()
-        };
-        if self.tpl.screens.is_empty() {
-            ui::message_box(hwnd, "保存失败", "模板里没有显示器记录。", true);
-            return;
-        }
-        mb_config::ensure_one_primary(&mut self.tpl.screens);
-        *self.result.borrow_mut() = Some(self.tpl.clone());
-        ui::destroy_window(hwnd);
-    }
-}
-
-impl WindowHandler for TemplateEditor {
-    fn on_message(&mut self, hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> Option<isize> {
-        const WM_CREATE_MSG: u32 = 0x0001;
-        match msg {
-            WM_CREATE_MSG => {
-                self.build(hwnd);
-                Some(0)
-            }
-            ui::WM_COMMAND => {
-                let id = ui::ctrl_id(wparam);
-                let code = ui::ctrl_code(wparam);
-                if code == ui::BN_CLICKED && id == TE_OK {
+            ui::WM_KEYDOWN_MSG => {
+                if wparam == ui::VK_RETURN {
                     self.confirm(hwnd);
-                } else if code == ui::BN_CLICKED && id == TE_CANCEL {
+                } else if wparam == ui::VK_ESCAPE {
                     ui::destroy_window(hwnd);
-                } else if code == ui::LBN_SELCHANGE && id == TE_LIST {
-                    self.on_select(hwnd);
                 }
                 Some(0)
             }
@@ -563,7 +541,6 @@ impl WindowHandler for TemplateEditor {
             }
             ui::WM_DPICHANGED_MSG => {
                 self.sheet.relayout(hwnd);
-                let _ = lparam;
                 None
             }
             _ => None,
@@ -575,103 +552,276 @@ impl WindowHandler for TemplateEditor {
 // 定时计划编辑对话框
 // ============================================================
 
-const SE_TPL: u32 = 1;
-const SE_TIME: u32 = 2;
-const SE_DAY_BASE: u32 = 10; // 10..16 → 周一..周日
-const SE_OK: u32 = 20;
-const SE_CANCEL: u32 = 21;
+const SE_ED_TIME: u32 = 2;
+const SE_HIT_PREV: u32 = 100;
+const SE_HIT_NEXT: u32 = 101;
+const SE_HIT_DAY_BASE: u32 = 200; // 200..206 周一..周日
 
-struct ScheduleControls {
-    tpl: Hwnd,
-    time: Hwnd,
-    days: [Hwnd; 7],
-}
+const SCHEDULE_W: i32 = 460;
+const SCHEDULE_H: i32 = 320;
 
 pub struct ScheduleEditor {
     schedule: SnapshotSchedule,
-    templates: Vec<SnapshotTemplate>,
+    templates: Vec<mb_domain::SnapshotTemplate>,
+    tpl_idx: usize,
+    days: [bool; 7],
     result: Rc<RefCell<Option<SnapshotSchedule>>>,
     sheet: Sheet,
-    ctl: Option<ScheduleControls>,
+    time_edit: Hwnd,
+    hover: Option<u32>,
+    hits: HitMap,
 }
 
 impl ScheduleEditor {
     pub fn new(
         schedule: SnapshotSchedule,
-        templates: Vec<SnapshotTemplate>,
+        templates: Vec<mb_domain::SnapshotTemplate>,
         result: Rc<RefCell<Option<SnapshotSchedule>>>,
     ) -> Self {
+        let mut tpl_idx = 0usize;
+        for (i, t) in templates.iter().enumerate() {
+            if t.id == schedule.template {
+                tpl_idx = i;
+            }
+        }
+        let mut days = [false; 7];
+        for d in &schedule.days {
+            if (1..=7).contains(d) {
+                days[(*d - 1) as usize] = true;
+            }
+        }
         Self {
             schedule,
             templates,
+            tpl_idx,
+            days,
             result,
             sheet: Sheet::new(),
-            ctl: None,
+            time_edit: 0,
+            hover: None,
+            hits: HitMap::new(),
         }
     }
 
     fn build(&mut self, hwnd: Hwnd) {
-        let s = &mut self.sheet;
-        let mut add = |h: Hwnd, x: i32, y: i32, w: i32, hh: i32| -> Hwnd { s.add(h, x, y, w, hh) };
-        grp(hwnd, 3, "定时恢复内容", 16, 14, 428, 196);
-        add(lbl(hwnd, 4, "布局模板", 30, 46, 70, 20), 30, 46, 70, 20);
-        let tpl = ui::combobox(hwnd, SE_TPL, 104, 42, 300, 200).unwrap_or(0);
-        let mut selected = 0usize;
-        for (i, t) in self.templates.iter().enumerate() {
-            ui::combobox_add(tpl, &t.name);
-            if t.id == self.schedule.template {
-                selected = i;
+        let e = field_edit(
+            hwnd,
+            &mut self.sheet,
+            SE_ED_TIME,
+            &self.schedule.time,
+            Rect::new(16, 128, 96, 30),
+        );
+        self.time_edit = e;
+        ui::set_focus(e);
+    }
+
+    fn selected_days(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (i, on) in self.days.iter().enumerate() {
+            if *on {
+                out.push((i + 1) as u8);
             }
         }
-        if !self.templates.is_empty() {
-            ui::combobox_set_selected(tpl, selected);
-        }
-        add(tpl, 104, 42, 300, 200);
-        add(lbl(hwnd, 5, "时间（HH:MM）", 30, 92, 110, 20), 30, 92, 110, 20);
-        let time = ui::edit(hwnd, SE_TIME, &self.schedule.time, 150, 88, 80, 26).unwrap_or(0);
-        add(time, 150, 88, 80, 26);
-        let days_note = format!("星期（不选=每天，当前：{}）", days_label(&self.schedule.days));
-        add(lbl(hwnd, 6, &days_note, 30, 136, 380, 20), 30, 136, 380, 20);
-        let labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-        let mut days = [0 as Hwnd; 7];
-        for (i, label) in labels.iter().enumerate() {
-            let x = 30 + (i as i32) * 56;
-            let h = chk(hwnd, SE_DAY_BASE + i as u32, label, x, 164, 52, 24);
-            ui::checkbox_set_checked(h, self.schedule.days.contains(&((i + 1) as u8)));
-            add(h, x, 164, 52, 24);
-            days[i] = h;
-        }
-        add(btn(hwnd, SE_OK, "确定", 264, 234, 82, 30), 264, 234, 82, 30);
-        add(btn(hwnd, SE_CANCEL, "取消", 358, 234, 82, 30), 358, 234, 82, 30);
-        self.ctl = Some(ScheduleControls { tpl, time, days });
+        out
     }
 
     fn confirm(&mut self, hwnd: Hwnd) {
-        let Some(c) = self.ctl.as_ref() else { return };
-        let Some(idx) = ui::combobox_selected(c.tpl) else {
+        let Some(tpl) = self.templates.get(self.tpl_idx) else {
             ui::message_box(hwnd, "保存失败", "请先选择布局模板。", true);
             return;
         };
-        let Some(tpl) = self.templates.get(idx) else {
-            ui::message_box(hwnd, "保存失败", "布局模板已失效。", true);
+        let Some(time) = normalize_time_input(&ui::get_text(self.time_edit)) else {
+            ui::message_box(
+                hwnd,
+                "输入不合法",
+                "时间格式应为 HH:MM（例如 08:30）。",
+                true,
+            );
             return;
         };
-        let Some(time) = normalize_time_input(&ui::get_text(c.time)) else {
-            ui::message_box(hwnd, "输入不合法", "时间格式应为 HH:MM（例如 08:30）。", true);
-            return;
-        };
-        let mut raw_days: Vec<i64> = Vec::new();
-        for (i, h) in c.days.iter().enumerate() {
-            if ui::checkbox_checked(*h) {
-                raw_days.push((i + 1) as i64);
-            }
-        }
-        let days = normalize_days(raw_days);
+        let raw: Vec<i64> = self.selected_days().into_iter().map(|d| d as i64).collect();
+        let days = normalize_days(raw);
         self.schedule.template = tpl.id.clone();
         self.schedule.time = time;
         self.schedule.days = days;
         *self.result.borrow_mut() = Some(self.schedule.clone());
         ui::destroy_window(hwnd);
+    }
+
+    fn cycle_tpl(&mut self, delta: i32) {
+        if self.templates.is_empty() {
+            return;
+        }
+        let n = self.templates.len() as i32;
+        self.tpl_idx = (((self.tpl_idx as i32 + delta) % n + n) % n) as usize;
+    }
+
+    fn paint(&mut self, hwnd: Hwnd) {
+        let Some(c) = crate::begin_paint(hwnd) else {
+            return;
+        };
+        let t = Theme::current();
+        let base = t.dialog_bg;
+        c.fill(base);
+        self.hits.clear();
+        let hover = self.hover;
+        let title = if self.schedule.id.is_empty() {
+            "新建定时恢复"
+        } else {
+            "编辑定时恢复"
+        };
+        paint_head(&c, &t, SCHEDULE_W, title);
+        let ctx = Ctx::new(&c, &t, base);
+
+        // 布局模板（点击左右箭头或框体循环切换）
+        c.text_in(
+            t.sub,
+            12,
+            false,
+            16,
+            44,
+            200,
+            18,
+            "布局模板",
+            TextAlign::Left,
+            false,
+        );
+        let sel_r = Rect::new(16, 64, 428, 30);
+        ctx.button(
+            sel_r,
+            "",
+            None,
+            BtnKind::Normal,
+            true,
+            hover == Some(SE_HIT_NEXT) || hover == Some(SE_HIT_PREV),
+            false,
+        );
+        c.icon(t.sub, 11, 22, 64, 20, 30, '\u{E76B}');
+        c.icon(t.sub, 11, 418, 64, 20, 30, '\u{E76C}');
+        let name = self
+            .templates
+            .get(self.tpl_idx)
+            .map(|x| x.name.as_str())
+            .unwrap_or("（没有可用场景）");
+        c.text_in(
+            t.text,
+            12,
+            false,
+            46,
+            64,
+            368,
+            30,
+            name,
+            TextAlign::Center,
+            true,
+        );
+        self.hits.add(Rect::new(16, 64, 28, 30), SE_HIT_PREV);
+        self.hits.add(Rect::new(416, 64, 28, 30), SE_HIT_NEXT);
+        self.hits.add(Rect::new(44, 64, 372, 30), SE_HIT_NEXT);
+
+        // 时间
+        c.text_in(
+            t.sub,
+            12,
+            false,
+            16,
+            106,
+            200,
+            18,
+            "时间（HH:MM）",
+            TextAlign::Left,
+            false,
+        );
+        ctx.input_box(Rect::new(16, 128, 96, 30));
+        c.text_in(
+            t.muted,
+            11,
+            false,
+            126,
+            128,
+            180,
+            30,
+            "例：08:30（24 小时制）",
+            TextAlign::Left,
+            false,
+        );
+
+        // 星期
+        let day_list = self.selected_days();
+        let day_note = days_label(&day_list);
+        c.text_in(
+            t.sub,
+            12,
+            false,
+            16,
+            168,
+            428,
+            18,
+            &format!("星期（不选 = 每天；当前：{day_note}）"),
+            TextAlign::Left,
+            true,
+        );
+        let labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+        for (i, label) in labels.iter().enumerate() {
+            let r = Rect::new(16 + (i as i32) * 58, 196, 53, 30);
+            let on = self.days[i];
+            let hot = hover == Some(SE_HIT_DAY_BASE + i as u32);
+            if on {
+                c.round_rect(t.accent_soft, r.x, r.y, r.w, r.h, 6);
+                c.round_stroke(t.accent, r.x, r.y, r.w, r.h, 6, 1);
+                c.text_in(
+                    t.accent,
+                    12,
+                    true,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    label,
+                    TextAlign::Center,
+                    false,
+                );
+            } else {
+                let bg = if hot { t.btn_hover } else { t.btn_bg };
+                c.round_rect(bg, r.x, r.y, r.w, r.h, 6);
+                c.round_stroke(t.btn_border, r.x, r.y, r.w, r.h, 6, 1);
+                c.text_in(
+                    t.text,
+                    12,
+                    false,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    label,
+                    TextAlign::Center,
+                    false,
+                );
+            }
+            self.hits.add(r, SE_HIT_DAY_BASE + i as u32);
+        }
+        c.text_wrap(
+            t.muted,
+            11,
+            false,
+            16,
+            240,
+            428,
+            18,
+            "计划由系统任务计划程序执行；启用定时恢复主开关后才会创建任务。",
+        );
+
+        paint_foot(
+            &c,
+            &t,
+            SCHEDULE_W,
+            SCHEDULE_H,
+            "确定",
+            Some("取消"),
+            hover,
+            &mut self.hits,
+        );
+        c.end();
     }
 }
 
@@ -683,11 +833,47 @@ impl WindowHandler for ScheduleEditor {
                 self.build(hwnd);
                 Some(0)
             }
-            ui::WM_COMMAND => {
-                let id = ui::ctrl_id(wparam);
-                if ui::ctrl_code(wparam) == ui::BN_CLICKED && id == SE_OK {
+            ui::WM_ERASEBKGND_MSG => Some(1),
+            ui::WM_PAINT_MSG => {
+                self.paint(hwnd);
+                Some(0)
+            }
+            ui::WM_MOUSEMOVE_MSG => {
+                let (x, y) = cursor_logical(hwnd, lparam);
+                let h = self.hits.hit(x, y);
+                if h != self.hover {
+                    self.hover = h;
+                    ui::invalidate(hwnd);
+                }
+                ui::set_cursor_hand(h.is_some());
+                Some(0)
+            }
+            ui::WM_LBUTTONUP_MSG => {
+                let (x, y) = cursor_logical(hwnd, lparam);
+                match self.hits.hit(x, y) {
+                    Some(HIT_CANCEL) => ui::destroy_window(hwnd),
+                    Some(HIT_OK) => self.confirm(hwnd),
+                    Some(SE_HIT_PREV) => {
+                        self.cycle_tpl(-1);
+                        ui::invalidate(hwnd);
+                    }
+                    Some(SE_HIT_NEXT) => {
+                        self.cycle_tpl(1);
+                        ui::invalidate(hwnd);
+                    }
+                    Some(id) if (SE_HIT_DAY_BASE..SE_HIT_DAY_BASE + 7).contains(&id) => {
+                        let i = (id - SE_HIT_DAY_BASE) as usize;
+                        self.days[i] = !self.days[i];
+                        ui::invalidate(hwnd);
+                    }
+                    _ => {}
+                }
+                Some(0)
+            }
+            ui::WM_KEYDOWN_MSG => {
+                if wparam == ui::VK_RETURN {
                     self.confirm(hwnd);
-                } else if ui::ctrl_code(wparam) == ui::BN_CLICKED && id == SE_CANCEL {
+                } else if wparam == ui::VK_ESCAPE {
                     ui::destroy_window(hwnd);
                 }
                 Some(0)
@@ -698,7 +884,6 @@ impl WindowHandler for ScheduleEditor {
             }
             ui::WM_DPICHANGED_MSG => {
                 self.sheet.relayout(hwnd);
-                let _ = lparam;
                 None
             }
             _ => None,
@@ -710,168 +895,179 @@ impl WindowHandler for ScheduleEditor {
 // 主屏交接选择框
 // ============================================================
 
-const HD_LIST: u32 = 1;
-const HD_OK: u32 = 2;
-const HD_CANCEL: u32 = 3;
+const HD_HIT_ROW_BASE: u32 = 300;
+
+const HD_W: i32 = 400;
 
 pub struct HeirDialog {
     candidates: Vec<mb_service::monitors::HeirCandidate>,
+    selected: usize,
     result: Rc<RefCell<Option<String>>>,
-    sheet: Sheet,
-    list: Hwnd,
+    hover: Option<u32>,
+    hits: HitMap,
 }
 
 impl HeirDialog {
+    pub fn dialog_height(candidates: &[mb_service::monitors::HeirCandidate]) -> i32 {
+        174 + 62 * candidates.len().max(1) as i32
+    }
+
     pub fn new(
         candidates: Vec<mb_service::monitors::HeirCandidate>,
         result: Rc<RefCell<Option<String>>>,
     ) -> Self {
         Self {
             candidates,
+            selected: 0,
             result,
-            sheet: Sheet::new(),
-            list: 0,
+            hover: None,
+            hits: HitMap::new(),
         }
     }
 
-    fn build(&mut self, hwnd: Hwnd) {
-        let s = &mut self.sheet;
-        let mut add = |h: Hwnd, x: i32, y: i32, w: i32, hh: i32| -> Hwnd { s.add(h, x, y, w, hh) };
-        add(
-            lbl(hwnd, 10, "断开主显示器前，请选择接任主屏的显示器：", 20, 18, 350, 22),
-            20,
-            18,
-            350,
-            22,
+    fn confirm(&self, hwnd: Hwnd) {
+        if let Some(c) = self.candidates.get(self.selected) {
+            *self.result.borrow_mut() = Some(c.anchor.clone());
+        }
+        ui::destroy_window(hwnd);
+    }
+
+    fn paint(&mut self, hwnd: Hwnd, h: i32) {
+        let Some(c) = crate::begin_paint(hwnd) else {
+            return;
+        };
+        let t = Theme::current();
+        let base = t.dialog_bg;
+        c.fill(base);
+        self.hits.clear();
+        let hover = self.hover;
+        paint_head(&c, &t, HD_W, "选择接任主屏");
+
+        // 警示条
+        let warn_bg = crate::theme::blend(t.warn, t.dialog_bg, 12);
+        c.round_rect(warn_bg, 16, 44, 368, 54, 6);
+        c.icon(t.warn, 14, 24, 52, 16, 16, '\u{E7BA}');
+        c.text_wrap(
+            t.text,
+            12,
+            false,
+            46,
+            50,
+            330,
+            44,
+            "即将熄灭当前主显示器。请选择接管主屏的显示器，桌面与窗口会转移到所选屏幕。",
         );
-        let list = ui::listbox(hwnd, HD_LIST, 20, 52, 360, 150, false).unwrap_or(0);
-        for c in &self.candidates {
-            let mut text = c.label.clone();
-            if c.vdd {
-                text.push_str("（虚拟屏）");
+
+        // 候选列表
+        let mut y = 106;
+        for (i, cand) in self.candidates.iter().enumerate() {
+            let r = Rect::new(16, y, 368, 56);
+            let sel = i == self.selected;
+            let hot = hover == Some(HD_HIT_ROW_BASE + i as u32);
+            if sel {
+                c.round_rect(t.accent_soft, r.x, r.y, r.w, r.h, 6);
+                c.round_stroke(t.accent, r.x, r.y, r.w, r.h, 6, 1);
+            } else {
+                let bg = if hot { t.btn_hover } else { t.card };
+                c.round_rect(bg, r.x, r.y, r.w, r.h, 6);
+                c.round_stroke(t.card_border, r.x, r.y, r.w, r.h, 6, 1);
             }
-            if !c.active {
-                text.push_str("（未点亮）");
+            let cx = 28;
+            let cy = y + 20;
+            c.ring(t.accent, cx, cy, 16, 16, 1);
+            if sel {
+                c.ellipse(t.accent, cx + 4, cy + 4, 8, 8);
             }
-            ui::listbox_add(list, &text);
+            c.text_in(
+                t.text,
+                13,
+                true,
+                52,
+                y + 9,
+                320,
+                20,
+                &crate::present::monitor_short_name(&cand.label),
+                TextAlign::Left,
+                true,
+            );
+            let sub = format!(
+                "{} · 当前{}",
+                if cand.vdd { "虚拟屏" } else { "物理屏" },
+                if cand.active {
+                    "已点亮"
+                } else {
+                    "已熄灭 · 接任后将点亮"
+                }
+            );
+            c.text_in(
+                t.sub,
+                12,
+                false,
+                52,
+                y + 30,
+                320,
+                18,
+                &sub,
+                TextAlign::Left,
+                true,
+            );
+            self.hits.add(r, HD_HIT_ROW_BASE + i as u32);
+            y += 62;
         }
-        if !self.candidates.is_empty() {
-            ui::listbox_set_selected(list, 0);
-        }
-        add(list, 20, 52, 360, 150);
-        add(btn(hwnd, HD_OK, "确定", 200, 222, 82, 30), 200, 222, 82, 30);
-        add(btn(hwnd, HD_CANCEL, "取消", 294, 222, 82, 30), 294, 222, 82, 30);
-        self.list = list;
+
+        paint_foot(
+            &c,
+            &t,
+            HD_W,
+            h,
+            "熄灭并继续",
+            Some("取消"),
+            hover,
+            &mut self.hits,
+        );
+        c.end();
     }
 }
 
 impl WindowHandler for HeirDialog {
     fn on_message(&mut self, hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> Option<isize> {
-        const WM_CREATE_MSG: u32 = 0x0001;
         match msg {
-            WM_CREATE_MSG => {
-                self.build(hwnd);
+            ui::WM_ERASEBKGND_MSG => Some(1),
+            ui::WM_PAINT_MSG => {
+                let h = Self::dialog_height(&self.candidates);
+                self.paint(hwnd, h);
                 Some(0)
             }
-            ui::WM_COMMAND => {
-                let id = ui::ctrl_id(wparam);
-                if ui::ctrl_code(wparam) == ui::BN_CLICKED && id == HD_OK {
-                    if let Some(idx) = ui::listbox_selected(self.list) {
-                        if let Some(c) = self.candidates.get(idx) {
-                            *self.result.borrow_mut() = Some(c.anchor.clone());
+            ui::WM_MOUSEMOVE_MSG => {
+                let (x, y) = cursor_logical(hwnd, lparam);
+                let h = self.hits.hit(x, y);
+                if h != self.hover {
+                    self.hover = h;
+                    ui::invalidate(hwnd);
+                }
+                ui::set_cursor_hand(h.is_some());
+                Some(0)
+            }
+            ui::WM_LBUTTONUP_MSG => {
+                let (x, y) = cursor_logical(hwnd, lparam);
+                match self.hits.hit(x, y) {
+                    Some(HIT_CANCEL) => ui::destroy_window(hwnd),
+                    Some(HIT_OK) => self.confirm(hwnd),
+                    Some(id) if (HD_HIT_ROW_BASE..HD_HIT_ROW_BASE + 64).contains(&id) => {
+                        let i = (id - HD_HIT_ROW_BASE) as usize;
+                        if i < self.candidates.len() {
+                            self.selected = i;
+                            ui::invalidate(hwnd);
                         }
                     }
-                    ui::destroy_window(hwnd);
-                } else if ui::ctrl_code(wparam) == ui::BN_CLICKED && id == HD_CANCEL {
-                    ui::destroy_window(hwnd);
+                    _ => {}
                 }
                 Some(0)
             }
-            ui::WM_CLOSE => {
-                ui::destroy_window(hwnd);
-                Some(0)
-            }
-            ui::WM_DPICHANGED_MSG => {
-                self.sheet.relayout(hwnd);
-                let _ = lparam;
-                None
-            }
-            _ => None,
-        }
-    }
-}
-
-// ============================================================
-// 单行输入对话框（场景重命名）
-// ============================================================
-
-const IN_EDIT: u32 = 1;
-const IN_OK: u32 = 2;
-const IN_CANCEL: u32 = 3;
-
-pub struct InputDialog {
-    heading: String,
-    initial: String,
-    max_len: usize,
-    result: Rc<RefCell<Option<String>>>,
-    sheet: Sheet,
-    edit: Hwnd,
-}
-
-impl InputDialog {
-    pub fn new(
-        heading: &str,
-        initial: &str,
-        max_len: usize,
-        result: Rc<RefCell<Option<String>>>,
-    ) -> Self {
-        Self {
-            heading: heading.to_string(),
-            initial: initial.to_string(),
-            max_len,
-            result,
-            sheet: Sheet::new(),
-            edit: 0,
-        }
-    }
-
-    fn build(&mut self, hwnd: Hwnd) {
-        let s = &mut self.sheet;
-        let mut add = |h: Hwnd, x: i32, y: i32, w: i32, hh: i32| -> Hwnd { s.add(h, x, y, w, hh) };
-        add(lbl(hwnd, 10, &self.heading, 20, 18, 320, 20), 20, 18, 320, 20);
-        let edit = ui::edit(hwnd, IN_EDIT, &self.initial, 20, 44, 320, 26).unwrap_or(0);
-        ui::set_focus(edit);
-        add(edit, 20, 44, 320, 26);
-        add(btn(hwnd, IN_OK, "确定", 166, 90, 82, 30), 166, 90, 82, 30);
-        add(btn(hwnd, IN_CANCEL, "取消", 258, 90, 82, 30), 258, 90, 82, 30);
-        self.edit = edit;
-    }
-
-    fn confirm(&mut self, hwnd: Hwnd) {
-        let text = ui::get_text(self.edit).trim().to_string();
-        if text.is_empty() {
-            ui::message_box(hwnd, "输入不合法", "名称不能为空。", true);
-            return;
-        }
-        let limited: String = text.chars().take(self.max_len).collect();
-        *self.result.borrow_mut() = Some(limited);
-        ui::destroy_window(hwnd);
-    }
-}
-
-impl WindowHandler for InputDialog {
-    fn on_message(&mut self, hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> Option<isize> {
-        const WM_CREATE_MSG: u32 = 0x0001;
-        match msg {
-            WM_CREATE_MSG => {
-                self.build(hwnd);
-                Some(0)
-            }
-            ui::WM_COMMAND => {
-                let id = ui::ctrl_id(wparam);
-                if ui::ctrl_code(wparam) == ui::BN_CLICKED && id == IN_OK {
+            ui::WM_KEYDOWN_MSG => {
+                if wparam == ui::VK_RETURN {
                     self.confirm(hwnd);
-                } else if ui::ctrl_code(wparam) == ui::BN_CLICKED && id == IN_CANCEL {
+                } else if wparam == ui::VK_ESCAPE {
                     ui::destroy_window(hwnd);
                 }
                 Some(0)
@@ -880,14 +1076,7 @@ impl WindowHandler for InputDialog {
                 ui::destroy_window(hwnd);
                 Some(0)
             }
-            ui::WM_DPICHANGED_MSG => {
-                self.sheet.relayout(hwnd);
-                let _ = lparam;
-                None
-            }
             _ => None,
         }
     }
 }
-
-
