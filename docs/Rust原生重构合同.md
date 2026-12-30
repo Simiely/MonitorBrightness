@@ -359,7 +359,7 @@ Stop-Process -Id $p.Id -Force
 ### 13.2 单 exe 发布流程与资源门槛复测
 
 - 发布流程：`.github/workflows/release-rust.yml` 监听 `rust-v*` tag（正则 `rust-vX.Y.Z`，并校验与 `crates/mb-domain/src/model.rs` 的 `APP_VERSION` 一致）→ `cargo test --workspace --locked` / `clippy -D warnings` / `cargo build --release -p mb-ui --locked` → 断言单 exe ≤ 3 MB → 压出 `MonitorBrightness-rust-<版本>-win-x64.zip`（根目录只有 `MonitorBrightness.exe`）→ 用 `gh release view` 检查同 tag，已存在则直接失败（不可变发布物，不覆盖同版本产物）→ 以 **prerelease** 发布。本地打包脚本 `rust-native/release.ps1`（`-Offline` 可离线）实测产出 `dist-rust/MonitorBrightness-rust-2.16.9-win-x64.zip` 与 SHA256。**注：本机无法执行 GitHub Actions，workflow 尚未在 CI 实跑，仅本地等价命令全部实测通过。**
-- 更新源与签名策略（沿用现有合同第 5 节）：下载地址必须 https、大小 1..200MB、sha256 必填并在下载后校验；替换前不信任任何未校验文件。**代码签名本阶段未引入**（与 Python 版现状一致，SmartScreen 走「更多信息 → 仍要运行」）；Rust 预览版以 `rust-v*` prerelease 独立发布，**在真机验收通过前不写入 Python 的 `latest.json`，默认分发仍是 Python onedir**；Rust 预览期的在线更新清单单独放在 `app-releases` 的 `monitor-brightness/latest-rust.json`（见 13.4）。
+- 更新源与签名策略（沿用现有合同第 5 节）：下载地址必须 https、大小 1..200MB、sha256 必填并在下载后校验；替换前不信任任何未校验文件。**代码签名本阶段未引入**（与 Python 版现状一致，SmartScreen 走「更多信息 → 仍要运行」）。**2026-12-30 用户决策：v2.17.0 起默认分发切为 Rust 单 exe 并写入 `latest.json`**；兼容包根目录 = `MonitorBrightness.exe` + `_internal/` 占位目录（旧 Python onedir 2.16.x 更新器强制校验 `_internal` 并整目录替换，占位目录让旧客户端可在线直达 Rust 2.17.0，Rust 运行不需要它）。`rust-v*` 预览通道保留；`latest-rust.json` 过渡期同步，供已安装的 `rust-v2.17.0` 客户端使用。
 - 资源门槛复测（release 最终构建，`MB_CONFIG_DIR` 沙箱种子配置，四轮测量：首窗 2 轮 × 5 次、空闲资源 3 轮 × 3 次；裸窗口基线 `mb-spike-win32` 同机同步重测 3 轮）：
 
 | 指标 | 实测（中位） | 硬门槛 | 判定 |
@@ -393,7 +393,7 @@ Stop-Process -Id $p.Id -Force
   3. `rust-native/release.ps1 -Offline` 产出单 exe zip 与 SHA256；
   4. 沙箱假 exe 三路径 `cargo test -p mb-update` 通过；真实 exe `--stage-update` 端到端沙箱通过；
   5. 旧格式配置在 `MB_CONFIG_DIR` 沙箱启动就绪、不产生 bad 备份；真实配置/任务只读核查未被触碰；
-  6. 回退：保留 Python onedir 与当前 `latest.json` 不动，Python 回归 487 条通过即可随时回退；真机 DDC/多屏/DPI/浅色主题验收通过前不切换默认分发。
+  6. 回退：Python 2.16.9 的 Release `v2.16.9` 与 onedir 包仍在；如需回退到 Python，把 `latest.json` 指回 v2.16.9 或手动用 v2.16.9 onedir 覆盖安装目录（删除占位 `_internal` 后放回完整 `_internal`），Python 回归 487 条通过。（2026-12-30 已按用户决策将默认分发切到 Rust 2.17.0。）
 
 ### 13.4 在线更新接入（v2.17.0，2026-12-30）
 
@@ -402,7 +402,12 @@ Stop-Process -Id $p.Id -Force
 - 依赖：新增 `zip 0.6`（仅 deflate，纯 Rust），release 单 exe **884,736 B（约 864 KiB）**，仍远低于 3 MB 门槛；内存/线程预算未重测（更新逻辑仅点击或 8s 定时检查时临时起线程，完成后退出；WinHTTP 会话随请求关闭）。
 - GUI 流程：点右上角「更新」→ 后台线程检查（不阻塞 UI，期间再点提示稍候）→ 失败弹深色错误框并附 Releases 链接 / 已最新弹提示 / 有新版弹深色确认框（`当前 vX → 最新 vY（更新包大小）`+ 更新说明≤300 字 + 自动重启说明）→ 确认后后台下载校验解压到 `<exe目录>\update\staging` → 拉起 `update\apply.exe`（复用 13.1 替换器与三路回滚）→ 留 600ms 画「正在更新…」后销毁窗口强制退出（不走托盘隐藏）→ 替换器启动新版写 `--update-ready` 握手。启动 8s 后单次定时器静默检查：有新版本只在状态栏提示「发现新版本 vX，点右上角「更新」即可升级」，失败静默忽略。
 - CLI：`--check-update` 只读检查清单，退出码 **0=已是最新、3=有新版、1=检查失败**（输出在重定向到文件/管道时可见）。
-- 清单发布：`Simiely/app-releases` 仓库 `monitor-brightness/latest-rust.json`（与 Python onedir 的 `latest.json` 分开；现阶段不覆盖 `latest.json`，真机验收切换默认分发时再决定迁移）。发布流程：推 `rust-vX.Y.Z` tag → CI 发布单 exe zip → 用该资产的 size/sha256/url 更新 `latest-rust.json`。本地/沙箱可用环境变量 `MB_UPDATE_MANIFEST_URL` 覆盖清单地址。
+- 清单发布（2026-12-30 用户决策切默认分发后更新）：统一走 `Simiely/app-releases` 的 `monitor-brightness/latest.json`（Rust 客户端默认读它；`latest-rust.json` 过渡期同步供 rust-v2.17.0 客户端）。发布流程：推 `vX.Y.Z` tag → `release.yml` 构建 Rust 单 exe、组装 `exe + _internal/placeholder.txt` 兼容包、发布正式 Release → 用该资产 size/sha256/url 更新 `latest.json`（并同步 `latest-rust.json`）。本地/沙箱可用环境变量 `MB_UPDATE_MANIFEST_URL` 覆盖清单地址。
+- v2.17.0 标准补发证据（2026-12-30）：
+  - tag `v2.17.0`（commit `e1c9305`）→ 新 `release.yml` run `52715024242` success，正式 Release `https://github.com/Simiely/MonitorBrightness/releases/tag/v2.17.0`；资产 `MonitorBrightness-2.17.0-win-x64.zip` 492,049 B、SHA256 `7c5306532fb9afa18162305bc083cce081eae191fbae49d0d623604903da5da1`，zip 条目 `MonitorBrightness.exe`（884,736 B）+ `_internal/placeholder.txt`（193 B）。
+  - `latest.json` 更新到 2.17.0（commit `9969ac2`），`latest-rust.json` 同步（commit `f26ef6d`）。
+  - 旧客户端路径实测：直接调用 Python 版 `core/updater.py` 对沙箱旧安装目录（假 exe + `_internal`）执行 `fetch_manifest`（2.17.0/492049/7c5306…）→ `download` 校验 → `prepare_staging`（`_internal` 校验通过）→ `ensure_update_dir` → `apply`（PowerShell 替换脚本）→ 旧文件退出后替换并拉起 Rust 2.17.0 写 `--update-ready` 握手 → `apply.log`「更新完成：2.17.0」，exe 884,736 B、`_internal` 仅剩 `placeholder.txt`、`.old`/staging/zip 全清。
+  - 桌面已安装标准 `v2.17.0` 产物（sha256 `03eff89a628e276a1ee587910647178cdad4e64c6a66f43cc36234a0bf499f44`），`--check-update` 以默认 `latest.json` 返回 exit 0「已是最新版本 v2.17.0」。
 - 验证证据：
   - `cargo test --workspace --locked --offline`：**162 passed / 0 failed / 1 ignored**（新增 manifest 4、sha256 2、online 5、http 1 等）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 0 警告。
   - 真实外网 ignored 测试通过：WinHTTP 跟随 GitHub Release 302 重定向下载 `rust-v2.16.9` zip，大小 418,229 B、sha256 与清单一致，解压得到 `MonitorBrightness.exe`；`--check-update` 对 `latest-rust.json`（2.17.0）exit 0，对 Python `latest.json`（2.16.9 vs 本地 2.17.0）exit 0，旧版 exe（2.16.9+更新代码）exit 3。
