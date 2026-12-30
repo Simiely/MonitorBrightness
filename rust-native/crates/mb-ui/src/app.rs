@@ -1622,7 +1622,8 @@ impl App {
             x = area.x;
         }
         let save = c.save_dc();
-        c.clip_rect(area.x, area.y, area.w, area.h);
+        // 选中描边比屏幕外框再外扩 1px，裁剪区域需向上留出余量，否则顶边会被裁掉
+        c.clip_rect(area.x, area.y - 4, area.w, area.h + 4);
         for i in 0..n {
             let (w, h) = sizes[i];
             let m = &self.monitors[i];
