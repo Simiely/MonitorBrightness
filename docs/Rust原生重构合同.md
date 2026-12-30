@@ -226,3 +226,26 @@ Stop-Process -Id $p.Id -Force
 - 不把 PowerShell 脚本生成/文本解析作为长期核心依赖（过渡期需在证据中记录并提供移除计划）。
 - 不为了数字好看使用清空 Working Set、延迟加载假象等非自然优化。
 - 不承诺修改 DDC/CI 硬件/驱动本身行为；只用现有护栏与可复现测试降低风险。
+
+## 10. P2 核心层落地记录（2026-12-30）
+
+### 10.1 分层与边界
+
+- workspace 成员：`mb-platform`（唯一 `unsafe` 边界，目前仅 `GetLocalTime` 本地时间读取）、`mb-domain`（纯模型/结果/时间/档位/快照匹配）、`mb-config`（v12 声明表、规整、旧配置迁移、原子存取与 `cache.json` 分离）、`mb-service`（`Hardware` trait + 档位执行编排）、`mb-schedule`（任务名/下次运行/裁剪解析）、`mb-cli`（参数解析与 CLI 分发）。`spike-win32` 保留为 P1 样机。
+- 业务 crate 全部 `#![forbid(unsafe_code)]`；架构守卫测试校验业务 crate 禁止 unsafe，并禁止 `mb-domain`/`mb-config`/`mb-service` 反向依赖上层 crate。
+- 依赖策略：仅 `serde`/`serde_json` 与 `mb-platform` 零依赖 Win32 声明；未引入 chrono/tokio/PowerShell 运行时。
+
+### 10.2 验证结果（本机）
+
+- `cargo test --workspace`：**27 passed / 0 failed**（domain 4、config 9、service 3、schedule 3、cli 7、architecture 1）。
+- `cargo clippy --workspace --all-targets -- -D warnings`：通过（0 警告）。
+- release `mb-cli.exe`：279,552 B（273 KiB），P2 仅验证核心层，不替代 P4/P5 的单 exe GUI 体积验收。
+- `--selftest --json` 与 Python 版逐字段比对：`app/version/platform/config/active_level/timeline` 完全一致；`python` 为 `null`、`structs`/`enums` 为空对象，属 P3 待补字段，字段名与类型保持兼容。
+- 退出码冒烟：`--selftest` = 0；`--set 0 abc` = 2（文案与 Python 一致）；`--apply-schedule`（默认关闭定时）= 0 且输出 `定时已关闭（enabled=false），本次不执行档位`。
+
+### 10.3 已知缺口（按计划进入 P3–P5）
+
+- `main.rs` 当前使用 `UnsupportedHardware`；`--set`/`--set-refresh`/`--screen`/`--apply-schedule` 的真实 Win32/DDC/CCD 下发在 P3 接入并做真机/沙箱验收。
+- CLI 其余命令（`--list`/`--probe`/`--diag`/计划任务/更新等）在 P3–P5 逐项补齐；当前未识别命令返回退出码 1 并提示平台层尚未接入。
+- `--selftest --json` 的 `python`、`structs`、`enums` 字段在 P3 按现有 Python 版语义补齐。
+- 任务计划 COM 与更新握手/回滚尚未实现，合同第 4、5 节仍以 Python 版为生产基线。

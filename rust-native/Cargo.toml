@@ -1,5 +1,13 @@
 [workspace]
-members = ["crates/spike-win32"]
+members = [
+    "crates/spike-win32",
+    "crates/mb-platform",
+    "crates/mb-domain",
+    "crates/mb-config",
+    "crates/mb-service",
+    "crates/mb-schedule",
+    "crates/mb-cli",
+]
 resolver = "2"
 
 [profile.release]

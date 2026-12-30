@@ -1,0 +1,8 @@
+[package]
+name = "mb-service"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mb-domain = { path = "../mb-domain" }
+mb-config = { path = "../mb-config" }

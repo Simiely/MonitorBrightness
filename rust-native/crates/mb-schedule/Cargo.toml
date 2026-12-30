@@ -1,0 +1,7 @@
+[package]
+name = "mb-schedule"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mb-domain = { path = "../mb-domain" }
