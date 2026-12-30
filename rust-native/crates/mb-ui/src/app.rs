@@ -1916,9 +1916,8 @@ impl App {
                 c.round_rect(t.accent, TRACK_X, cy - 2, fill_w.max(4), 4, 2);
             }
             let cx = TRACK_X + fill_w;
-            c.ellipse(t.card, cx - 9, cy - 9, 18, 18);
-            c.ring(t.accent, cx - 9, cy - 9, 18, 18, 1);
-            c.ellipse(t.accent, cx - 3, cy - 3, 6, 6);
+            // 滑块圆点：4px 轨道上只用 8px 实心点，去掉原先 18px 的粗外环
+            c.ellipse(t.accent, cx - 4, cy - 4, 8, 8);
         }
         self.hits.add(slider_rect(), HIT_SLIDER);
         c.text_in(
