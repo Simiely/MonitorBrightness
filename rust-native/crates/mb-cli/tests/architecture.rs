@@ -13,7 +13,15 @@ fn workspace_root() -> PathBuf {
 #[test]
 fn business_crates_forbid_unsafe_and_do_not_reverse_dependencies() {
     let root = workspace_root().join("crates");
-    let business = ["mb-domain", "mb-config", "mb-service", "mb-schedule", "mb-cli", "mb-ui"];
+    let business = [
+        "mb-domain",
+        "mb-config",
+        "mb-service",
+        "mb-schedule",
+        "mb-update",
+        "mb-cli",
+        "mb-ui",
+    ];
     for name in business {
         let crate_dir = root.join(name);
         let files = collect_rs_files(&crate_dir.join("src"));
@@ -34,10 +42,11 @@ fn business_crates_forbid_unsafe_and_do_not_reverse_dependencies() {
             }
         }
     }
-    let forbidden_deps: [(&str, &[&str]); 3] = [
+    let forbidden_deps: [(&str, &[&str]); 4] = [
         ("mb-domain", &["mb-config", "mb-service", "mb-schedule", "mb-cli"]),
         ("mb-config", &["mb-service", "mb-schedule", "mb-cli"]),
         ("mb-service", &["mb-cli"]),
+        ("mb-update", &["mb-config", "mb-service", "mb-schedule", "mb-cli", "mb-ui"]),
     ];
     for (name, forbidden) in forbidden_deps {
         let manifest = fs::read_to_string(root.join(name).join("Cargo.toml")).unwrap();

@@ -1,0 +1,12 @@
+[package]
+name = "mb-update"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mb-platform = { path = "../mb-platform" }
+serde_json = "1"
+
+[[bin]]
+name = "mb-apply"
+path = "src/bin/mb_apply.rs"

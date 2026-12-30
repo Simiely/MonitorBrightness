@@ -14,7 +14,37 @@ pub fn run(args: &[String]) -> Option<i32> {
             Some(apply_snapshot_schedule(id))
         }
         "--ensure-snapshot-schedule" => Some(ensure_snapshot_schedule()),
+        "--apply-update" => Some(mb_update::apply::cli_entry(&args[1..])),
+        "--stage-update" => Some(stage_update(args)),
         _ => None,
+    }
+}
+
+/// 内部参数：把暂存目录里的新 exe 交给替换器（自复制为 `update\apply.exe`）接管；
+/// `app_dir = 当前 exe 所在目录`。调用后本进程应立即退出。
+fn stage_update(args: &[String]) -> i32 {
+    if args.len() < 3 {
+        return 1;
+    }
+    let mut staging = std::path::PathBuf::from(&args[1]);
+    if !staging.is_absolute() {
+        if let Ok(cwd) = std::env::current_dir() {
+            staging = cwd.join(staging);
+        }
+    }
+    if !staging.join(mb_update::apply::EXE_NAME).is_file() {
+        return 1;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(_) => return 1,
+    };
+    let Some(app_dir) = exe.parent().map(|p| p.to_path_buf()) else {
+        return 1;
+    };
+    match mb_update::apply::launch(&app_dir, &staging, std::process::id(), &args[2], &exe) {
+        Ok(_) => 0,
+        Err(_) => 1,
     }
 }
 

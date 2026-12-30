@@ -206,7 +206,7 @@ pub struct App {
     quick: Option<QuickState>,
 }
 
-pub fn run() -> i32 {
+pub fn run(ready_file: &str) -> i32 {
     let instance = match SingleInstance::acquire_default() {
         Ok(i) => i,
         Err(e) => {
@@ -240,6 +240,8 @@ pub fn run() -> i32 {
     if !hidden {
         ui::show_window(hwnd);
     }
+    // 更新握手：界面装配完成 → 写就绪信号；替换器以它（而非固定观察时间）判定换版成功
+    let _ = mb_update::ready::signal_update_ready(ready_file, APP_VERSION);
     ui::run_message_loop()
 }
 

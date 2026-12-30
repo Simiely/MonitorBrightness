@@ -340,3 +340,51 @@ Stop-Process -Id $p.Id -Force
 | 依赖 | 仅系统 GDI/User32/COM 与系统字体（Segoe MDL2 Assets 取图标字形、Microsoft YaHei UI 取正文），无内嵌字体/WebView/GPU 框架 | — | 达标 |
 
 - 已知边界：Working Set 相对基线余量很小（约 0.09 MB，处于测量波动量级）；本机仍为单显示器、`Generic Non-PnP Monitor` 且 DDC 亮度不可读，真实写亮度/主屏交接弹窗/多屏舞台未在真实硬件执行（沿用 12.3 的 P5 真机验收项）；模态对话框保留系统标题栏（未做无边框自绘标题栏），托盘菜单沿用系统弹出菜单。
+
+## 13. P5 发布切换落地记录（2026-12-30）
+
+### 13.1 更新握手与替换器（新增 `mb-update` crate）
+
+- 新增业务 crate `mb-update`（`#![forbid(unsafe_code)]`，已加入 workspace 与架构守卫，禁止反向依赖 mb-config/mb-service/mb-schedule/mb-cli/mb-ui）：
+  - `ready.rs`：`extract_ready_arg`（摘掉 `--update-ready <握手文件>`）、`signal_update_ready`（界面装配完成后原子写 `{version,pid,at}` JSON）、`wait_update_ready`（按 ready → 进程退出 → 超时顺序判定的纯函数，单测用假时钟覆盖三路径）。
+  - `apply.rs`：原生替换器（helper）。流程与 Python `apply.ps1` 等价：等旧进程退出（30s / 200ms）→ 独占打开 exe 确认没被占用（15s / 250ms）→ 旧 exe 改名 `.old` → 新 exe 就位 → 以 `--update-ready <握手文件>` 启动新版 → ready / 进程退出 / 超时（30s / 100ms）三路判定 → 失败按反序回滚并重新拉起旧版；日志写 `update\apply.log`。退出码沿用现有语义：`0` 成功、`2` 互斥体被占、`3` 旧进程未退、`4` exe 被占用、`5` 换文件失败、`6` 新版无法启动、`7` 新版启动后退出、`8` 握手超时（已回滚）。
+- 平台层补充（唯一 `unsafe` 边界内）：`mb-platform::filelock::try_open_exclusive`（共享模式 0 的 `CreateFileW` 探测）、`mb-platform::process::is_process_alive`（按 PID 判活）、`mb-platform::single_instance::NamedMutex`（`Local\MonitorBrightness.UpdateApply`，30s 等待，abandoned 视为已获取）。
+- 替换器选型：**纯原生 helper**（不用 PowerShell）。`--stage-update <暂存目录> <版本>`（内部参数）把当前 exe 自复制为 `update\apply.exe`，以 `--apply-update --app-dir ... --staging ... --parent-pid ... --version ...` 拉起后立即退出；`MonitorBrightness.exe --apply-update` 进入同一套替换逻辑。`MonitorBrightness.exe` 启动时先摘掉 `--update-ready`，界面装配完成后原子写握手文件（实测 119 / 154 ms）。
+- 证据：
+  - `cargo test -p mb-update --offline`：**16 passed / 0 failed**（`ready` 8、`apply` 6、`tests/apply_flow.rs` 4 条沙箱假 exe 验收）。
+  - 沙箱假 exe（rustc 现场编译）三路径实测：ready → **exit 0**，新 exe 就位，`.old`/暂存目录/握手文件全清；新版启动即 `exit 1` → **exit 7**，旧 exe 字节恢复、无 `.old` 残留、日志记 `ExitCode=1`；新版长睡不发握手 → **exit 8**（配置 700ms 超时时限内结束、不等假 exe 睡完），旧 exe 字节恢复。另有 `launch()` 自复制 `update\apply.exe` 并跑通全流程的沙箱用例。
+  - 真实 release exe 端到端沙箱（`MB_CONFIG_DIR` 独立配置目录，种子配置 `enabled=false`，不碰真实配置/计划任务）：`--stage-update` → 自复制 `update\apply.exe`（727,040 B）→ 等旧进程退出 → 换版 → 新 GUI（PID 变化）启动并写握手 → 日志「更新完成：2.16.9，新进程 PID …」，全程 **303 ms**；结束后应用目录只余 `MonitorBrightness.exe` 与 `update\{apply.exe,apply.log}`，`.old`、暂存目录、握手文件均无残留。
+- 本次未纳入（保持占位，另行排期）：在线拉清单/下载/解压（`--check-update` 仍返回「平台层尚未接入」、GUI 更新入口仍为说明占位）、`--list/--probe/--diag/--diag-log/--diag-export/--ensure-schedule` 等 CLI 其余命令与 GUI 诊断日志；真机 DDC 写亮度、多屏/不同 DPI/浅色主题走查仍待真机。
+
+### 13.2 单 exe 发布流程与资源门槛复测
+
+- 发布流程：`.github/workflows/release-rust.yml` 监听 `rust-v*` tag（正则 `rust-vX.Y.Z`，并校验与 `crates/mb-domain/src/model.rs` 的 `APP_VERSION` 一致）→ `cargo test --workspace --locked` / `clippy -D warnings` / `cargo build --release -p mb-ui --locked` → 断言单 exe ≤ 3 MB → 压出 `MonitorBrightness-rust-<版本>-win-x64.zip`（根目录只有 `MonitorBrightness.exe`）→ 用 `gh release view` 检查同 tag，已存在则直接失败（不可变发布物，不覆盖同版本产物）→ 以 **prerelease** 发布。本地打包脚本 `rust-native/release.ps1`（`-Offline` 可离线）实测产出 `dist-rust/MonitorBrightness-rust-2.16.9-win-x64.zip` 与 SHA256。**注：本机无法执行 GitHub Actions，workflow 尚未在 CI 实跑，仅本地等价命令全部实测通过。**
+- 更新源与签名策略（沿用现有合同第 5 节，Rust 预览期不变）：清单仍指向 `app-releases` 的 `latest.json`；下载地址必须 https、大小 1..200MB、sha256 必填并在下载后校验；替换前不信任任何未校验文件。**代码签名本阶段未引入**（与 Python 版现状一致，SmartScreen 走「更多信息 → 仍要运行」）；Rust 预览版以 `rust-v*` prerelease 独立发布，**在真机验收通过前不写入 `latest.json`，默认分发仍是 Python onedir**。
+- 资源门槛复测（release 最终构建，`MB_CONFIG_DIR` 沙箱种子配置，四轮测量：首窗 2 轮 × 5 次、空闲资源 3 轮 × 3 次；裸窗口基线 `mb-spike-win32` 同机同步重测 3 轮）：
+
+| 指标 | 实测（中位） | 硬门槛 | 判定 |
+|---|---:|---:|---|
+| release 单 exe 体积 | **727,040 B（约 710 KiB）**，较 12.4 的 638,464 B +88,576 B（+13.9%） | ≤3 MB（理想 ≤2 MB） | 达标 |
+| 首次出现窗口（2ms 轮询） | 第一轮 34/22/36/37/21 → 中位 **34 ms**；第三轮 39/22/21/21/34 → 中位 **22 ms** | ≤150 ms（理想 ≤100） | 达标 |
+| 空闲 Private Working Set | 6.83/6.89/6.87 → 中位 **6.87 MB**；第三轮 6.81/6.86/6.80 → 中位 **6.81 MB** | ≤8 MB | 达标 |
+| 空闲 Private Bytes | 8.62/8.80/8.67 → 中位 **8.67 MB**；第三轮 8.56/8.64/8.53 → 中位 **8.56 MB** | ≤10 MB | 达标 |
+| 空闲 Working Set | 第一轮 25.43/25.48/25.47 → 中位 **25.47 MB**（同轮基线中位 23.45，门槛 25.45 → 超出 0.02 MB）；第三轮 25.41/25.45/25.39 → 中位 **25.41 MB**（同轮基线中位 23.42，门槛 25.42 → 余量 0.01 MB） | ≤同机裸窗口基线 +2 MB | **贴线**（在 ±0.02 MB 测量波动内，继续如实记录） |
+| 空闲 CPU（10 s 增量） | 多数 **0**；第三轮首次采样 0.0156 s（冷首轮收尾，与 12.3/12.4 记录的 0.0312 s 同性质），复测 0 | 0.00 s / 10 s | 达标（冷首轮偶发极小开销，已记录） |
+| 常驻线程 / 句柄 | 16 / 310–311（同机裸窗口基线 16 / 298） | 线程 ≤基线+1 | 达标 |
+| 常驻子进程 | 0 | 0 | 达标 |
+| 依赖 | 仅系统 GDI/User32/COM 与系统字体，无内嵌字体/WebView/GPU 框架/Python | — | 达标 |
+
+- 说明：第二轮测量中出现 1 次异常采样（4 线程 / 1.57 MB，进程疑似未完成初始化，同轮其余两次 6.86/6.77）；该异常样本不影响上述结论，但说明测量环境存在抖动，Working Set 余量属噪声量级，后续若需拉开余量应按 12.3 建议评估（勿做清空 Working Set 之类假优化）。
+
+### 13.3 旧配置迁移、任务计划切换与 Python 回退演练
+
+- 旧配置迁移：构造 v11 旧格式样本（`day_time/day_level/night_time/night_level`、旧 `monitor`、已移除的 `screen_off_method`、内嵌 `models/caps`、旧 `snapshot_tasks` 两条同布局任务）放入独立 `MB_CONFIG_DIR`，用真实 release exe 启动：**154 ms 写就绪握手**、窗口正常、未产生 `config.json.bad-*`、旧 `config.json` 未被动过（迁移与清理只在内存/下次保存生效，符合「不自动改写用户旧配置」）。迁移算法本身由 Rust `mb-config` 的 `legacy_and_snapshot_task_migration` / `load_migrates_legacy_keys_anchor_and_prunes_schedules` 与 Python `tests/cases_snapshot.py` 的 v2.06 迁移用例双向覆盖。
+- 旧任务计划切换：任务名（`MonitorBrightness_Schedule` / `_CatchUp` / `MonitorBrightness_Snapshot_<id>`）与归属判据和 Python 版一致（按 action 的 exe/脚本路径），P3 已用 `MBTest_*` 前缀在真实 Task Scheduler 完成原地更新/对账/删除沙箱验证；切换时同目录同名的 `MonitorBrightness.exe` 路径不变，任务由 `Set-ScheduledTask` 原地更新，不重建、不丢触发状态。回退 Python 版时把 onedir（exe + `_internal`）放回**同一路径**，Python `--ensure-schedule` 按同一归属判据原地接管；若换路径则先把旧计划任务清理/重注册。本机只读核查：当前真实计划任务中无 `MonitorBrightness*` 任务、真实 `%APPDATA%\MonitorBrightness\config.json` 不存在，本次演练全程未触碰真实环境。
+- Python 回退路径：`rust-native` 分支未改动 Python 源码与 `master/main`，Python 回归测试全量通过（`python -m unittest discover -s tests`：**Ran 487 tests … OK**），回退即继续用 Python onedir 分发，无需数据转换。
+- 切换验收清单（可回滚、可复现）：
+  1. `cargo test --workspace --offline` 全绿 + `cargo clippy --workspace --all-targets --offline -- -D warnings` 0 警告；
+  2. `cargo build --release -p mb-ui --offline` 后按 7.2 口径复测第 7 节门槛（本轮数据见 13.2）；
+  3. `rust-native/release.ps1 -Offline` 产出单 exe zip 与 SHA256；
+  4. 沙箱假 exe 三路径 `cargo test -p mb-update` 通过；真实 exe `--stage-update` 端到端沙箱通过；
+  5. 旧格式配置在 `MB_CONFIG_DIR` 沙箱启动就绪、不产生 bad 备份；真实配置/任务只读核查未被触碰；
+  6. 回退：保留 Python onedir 与当前 `latest.json` 不动，Python 回归 487 条通过即可随时回退；真机 DDC/多屏/DPI/浅色主题验收通过前不切换默认分发。

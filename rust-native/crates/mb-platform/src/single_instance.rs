@@ -34,6 +34,8 @@ extern "system" {
         initial_owner: i32,
         lp_name: *const u16,
     ) -> HANDLE;
+    fn WaitForSingleObject(handle: HANDLE, milliseconds: u32) -> u32;
+    fn ReleaseMutex(handle: HANDLE) -> i32;
 }
 
 // ============================================================
@@ -119,6 +121,68 @@ impl SingleInstance {
 impl Drop for SingleInstance {
     fn drop(&mut self) {
         unsafe {
+            let _ = CloseHandle(self.handle);
+        }
+    }
+}
+
+// ============================================================
+// 可等待的命名互斥体（更新替换器同一时间只许跑一个）
+// ============================================================
+
+const WAIT_OBJECT_0: u32 = 0;
+const WAIT_ABANDONED: u32 = 0x80;
+const WAIT_TIMEOUT: u32 = 0x102;
+
+/// 已持有所有权的命名互斥体（RAII：`Drop` 时 `ReleaseMutex` + `CloseHandle`）。
+#[derive(Debug)]
+pub struct NamedMutex {
+    handle: HANDLE,
+}
+
+impl NamedMutex {
+    /// 在 `timeout_ms` 内等待获取命名互斥体。
+    ///
+    /// - `Ok(Some)`：已获取所有权；
+    /// - `Ok(None)`：超时，另一持有者还没释放；
+    /// - `Err`：Win32 调用失败。
+    ///
+    /// 前一持有者异常退出留下的 abandoned 状态按已获取处理（与 .NET `WaitOne` 行为一致）。
+    pub fn acquire_wait(name: &str, timeout_ms: u32) -> Result<Option<Self>, SingleInstanceError> {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: wide 以 NUL 结尾且只在调用期间借用；句柄在下面的每个分支里都会被关闭或交给 Self。
+        unsafe {
+            let handle = CreateMutexW(core::ptr::null(), 0, wide.as_ptr());
+            if handle.0.is_null() {
+                return Err(SingleInstanceError {
+                    operation: "创建更新互斥体",
+                    code: GetLastError().0,
+                });
+            }
+            let wait = WaitForSingleObject(handle, timeout_ms);
+            match wait {
+                WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(Some(Self { handle })),
+                WAIT_TIMEOUT => {
+                    let _ = CloseHandle(handle);
+                    Ok(None)
+                }
+                _ => {
+                    let code = GetLastError().0;
+                    let _ = CloseHandle(handle);
+                    Err(SingleInstanceError {
+                        operation: "等待更新互斥体",
+                        code,
+                    })
+                }
+            }
+        }
+    }
+}
+
+impl Drop for NamedMutex {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ReleaseMutex(self.handle);
             let _ = CloseHandle(self.handle);
         }
     }

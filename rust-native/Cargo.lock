@@ -74,6 +74,15 @@ dependencies = [
  "mb-domain",
  "mb-platform",
  "mb-service",
+ "mb-update",
+]
+
+[[package]]
+name = "mb-update"
+version = "0.1.0"
+dependencies = [
+ "mb-platform",
+ "serde_json",
 ]
 
 [[package]]

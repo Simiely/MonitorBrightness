@@ -97,6 +97,16 @@ $env:MB_BUILD_ONEFILE=1; py _build.py     # 单文件便携版（约 15MB，冷�
 > 旧定时逻辑），**不随新版分发**；它只读写 `config_qt_legacy.json`，不会覆盖新版
 > `config.json`。仅作历史参考，不建议继续使用。
 
+### 方式 C：Rust 原生预览版（单 exe，实验）
+
+`rust-native/` 是原生 Win32 重写的单 exe 预览版（无 Python / WebView / GPU 框架），**尚未替换默认分发**，
+行为基线与验收记录见 [`docs/Rust原生重构合同.md`](docs/Rust原生重构合同.md)。
+
+- 本地构建：`cd rust-native` → `cargo build --release -p mb-ui` → 产物 `target/release/MonitorBrightness.exe`（单文件）
+- 本地打包：`powershell -ExecutionPolicy Bypass -File .\release.ps1 -Offline` → `dist-rust/MonitorBrightness-rust-<版本>-win-x64.zip`（根目录只有 exe）
+- 正式发布：推 `rust-vX.Y.Z` tag 触发 `.github/workflows/release-rust.yml`，以 **prerelease** 发布同名单 exe zip（已存在同版本 Release 直接失败，不覆盖）
+- 更新机制：新版本由替换器在旧进程退出后换 exe → 新版写就绪握手（`--update-ready`）→ 失败自动回滚；回退 Python 版只需继续用默认 onedir 分发，二者互不覆盖
+
 ## 常见问题（高频 4 条）
 
 **调不动 / 提示「未检测到 DDC/CI 显示器」？** ① OSD 里 DDC/CI 是否已开；② 是否 HDMI / DP / DVI
