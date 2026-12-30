@@ -354,12 +354,12 @@ Stop-Process -Id $p.Id -Force
   - `cargo test -p mb-update --offline`：**16 passed / 0 failed**（`ready` 8、`apply` 6、`tests/apply_flow.rs` 4 条沙箱假 exe 验收）。
   - 沙箱假 exe（rustc 现场编译）三路径实测：ready → **exit 0**，新 exe 就位，`.old`/暂存目录/握手文件全清；新版启动即 `exit 1` → **exit 7**，旧 exe 字节恢复、无 `.old` 残留、日志记 `ExitCode=1`；新版长睡不发握手 → **exit 8**（配置 700ms 超时时限内结束、不等假 exe 睡完），旧 exe 字节恢复。另有 `launch()` 自复制 `update\apply.exe` 并跑通全流程的沙箱用例。
   - 真实 release exe 端到端沙箱（`MB_CONFIG_DIR` 独立配置目录，种子配置 `enabled=false`，不碰真实配置/计划任务）：`--stage-update` → 自复制 `update\apply.exe`（727,040 B）→ 等旧进程退出 → 换版 → 新 GUI（PID 变化）启动并写握手 → 日志「更新完成：2.16.9，新进程 PID …」，全程 **303 ms**；结束后应用目录只余 `MonitorBrightness.exe` 与 `update\{apply.exe,apply.log}`，`.old`、暂存目录、握手文件均无残留。
-- 本次未纳入（保持占位，另行排期）：在线拉清单/下载/解压（`--check-update` 仍返回「平台层尚未接入」、GUI 更新入口仍为说明占位）、`--list/--probe/--diag/--diag-log/--diag-export/--ensure-schedule` 等 CLI 其余命令与 GUI 诊断日志；真机 DDC 写亮度、多屏/不同 DPI/浅色主题走查仍待真机。
+- 本次未纳入（保持占位，另行排期）：`--list/--probe/--diag/--diag-log/--diag-export/--ensure-schedule` 等 CLI 其余命令与 GUI 诊断日志；真机 DDC 写亮度、多屏/不同 DPI/浅色主题走查仍待真机。（在线拉清单/下载/解压原为占位，已于 13.4 接入。）
 
 ### 13.2 单 exe 发布流程与资源门槛复测
 
 - 发布流程：`.github/workflows/release-rust.yml` 监听 `rust-v*` tag（正则 `rust-vX.Y.Z`，并校验与 `crates/mb-domain/src/model.rs` 的 `APP_VERSION` 一致）→ `cargo test --workspace --locked` / `clippy -D warnings` / `cargo build --release -p mb-ui --locked` → 断言单 exe ≤ 3 MB → 压出 `MonitorBrightness-rust-<版本>-win-x64.zip`（根目录只有 `MonitorBrightness.exe`）→ 用 `gh release view` 检查同 tag，已存在则直接失败（不可变发布物，不覆盖同版本产物）→ 以 **prerelease** 发布。本地打包脚本 `rust-native/release.ps1`（`-Offline` 可离线）实测产出 `dist-rust/MonitorBrightness-rust-2.16.9-win-x64.zip` 与 SHA256。**注：本机无法执行 GitHub Actions，workflow 尚未在 CI 实跑，仅本地等价命令全部实测通过。**
-- 更新源与签名策略（沿用现有合同第 5 节，Rust 预览期不变）：清单仍指向 `app-releases` 的 `latest.json`；下载地址必须 https、大小 1..200MB、sha256 必填并在下载后校验；替换前不信任任何未校验文件。**代码签名本阶段未引入**（与 Python 版现状一致，SmartScreen 走「更多信息 → 仍要运行」）；Rust 预览版以 `rust-v*` prerelease 独立发布，**在真机验收通过前不写入 `latest.json`，默认分发仍是 Python onedir**。
+- 更新源与签名策略（沿用现有合同第 5 节）：下载地址必须 https、大小 1..200MB、sha256 必填并在下载后校验；替换前不信任任何未校验文件。**代码签名本阶段未引入**（与 Python 版现状一致，SmartScreen 走「更多信息 → 仍要运行」）；Rust 预览版以 `rust-v*` prerelease 独立发布，**在真机验收通过前不写入 Python 的 `latest.json`，默认分发仍是 Python onedir**；Rust 预览期的在线更新清单单独放在 `app-releases` 的 `monitor-brightness/latest-rust.json`（见 13.4）。
 - 资源门槛复测（release 最终构建，`MB_CONFIG_DIR` 沙箱种子配置，四轮测量：首窗 2 轮 × 5 次、空闲资源 3 轮 × 3 次；裸窗口基线 `mb-spike-win32` 同机同步重测 3 轮）：
 
 | 指标 | 实测（中位） | 硬门槛 | 判定 |
@@ -380,7 +380,7 @@ Stop-Process -Id $p.Id -Force
   - 字体：同字体/字号/颜色下 Rust 自绘与 Python/Tk 截图逐像素对比完全一致（差异 0），小字发虚根因为 12–15px 中文使用真 Bold（系统仅 Regular/Bold/Light，无中文 Semibold 可换）；`bfd18c4` 起自绘文字统一 `FW_NORMAL`，层级靠字号/字色区分。
   - 舞台：`fd20e24` 将裁剪区域向上扩 4px，修复选中显示器顶部蓝色描边被裁掉的问题。
   - 发布：推送 tag `rust-v2.16.9`（指向 `fd20e24`）触发 `release-rust.yml`（run `52710071157`）全步骤 success，已发布 prerelease `https://github.com/Simiely/MonitorBrightness/releases/tag/rust-v2.16.9`；资产 `MonitorBrightness-rust-2.16.9-win-x64.zip` 418,229 B、SHA256 `aa3327cf2faa9db15e9eeb106c1f75fe9f233bd8751187c930f07e91c9a6dc18`，下载实测 zip 内仅 `MonitorBrightness.exe`（766,464 B）。此前「workflow 尚未在 CI 实跑」由本次实跑覆盖。
-  - 应用内在线检查/下载/解压仍未接入（见 13.1），当前更新方式为手动下载 Release zip，替换器与回滚路径已验证可用。
+  - 应用内在线检查/下载/解压的缺口随后由 13.4（v2.17.0）补齐。
 
 ### 13.3 旧配置迁移、任务计划切换与 Python 回退演练
 
@@ -394,3 +394,18 @@ Stop-Process -Id $p.Id -Force
   4. 沙箱假 exe 三路径 `cargo test -p mb-update` 通过；真实 exe `--stage-update` 端到端沙箱通过；
   5. 旧格式配置在 `MB_CONFIG_DIR` 沙箱启动就绪、不产生 bad 备份；真实配置/任务只读核查未被触碰；
   6. 回退：保留 Python onedir 与当前 `latest.json` 不动，Python 回归 487 条通过即可随时回退；真机 DDC/多屏/DPI/浅色主题验收通过前不切换默认分发。
+
+### 13.4 在线更新接入（v2.17.0，2026-12-30）
+
+- 网络出口：`mb-platform::http::https_get`（WinHTTP；只允许 `https://`，可设超时/大小上限/分块回调，自动走系统 TLS 与 https 重定向；非 https、超限、非 200 均返回中文原因）。未引入额外网络库。
+- 清单与校验：`mb-update::manifest` 解析（schema≤2；`platforms["windows-x86_64"]` 优先、兼容旧 `assets[0]`；url 必须 https；size 1..200MB；sha256 支持 `sha256:` 前缀并规范化）；`mb-update::sha256` 为纯 Rust FIPS 180-4（标准向量 + 流式单测）；`mb-update::online` 负责拉清单（带 `?t=` 破 raw.githubusercontent CDN 缓存）、边下载边算 sha256（大小/摘要不符即删半成品报错）、zip 安全解压（拒绝绝对路径/盘符/`..`/非法字符，限条目与解压总量）、定位 staging 内 exe（兼容 zip 多包一层目录）、探测程序目录可写（不可写提示可能装在 Program Files）。
+- 依赖：新增 `zip 0.6`（仅 deflate，纯 Rust），release 单 exe **884,736 B（约 864 KiB）**，仍远低于 3 MB 门槛；内存/线程预算未重测（更新逻辑仅点击或 8s 定时检查时临时起线程，完成后退出；WinHTTP 会话随请求关闭）。
+- GUI 流程：点右上角「更新」→ 后台线程检查（不阻塞 UI，期间再点提示稍候）→ 失败弹深色错误框并附 Releases 链接 / 已最新弹提示 / 有新版弹深色确认框（`当前 vX → 最新 vY（更新包大小）`+ 更新说明≤300 字 + 自动重启说明）→ 确认后后台下载校验解压到 `<exe目录>\update\staging` → 拉起 `update\apply.exe`（复用 13.1 替换器与三路回滚）→ 留 600ms 画「正在更新…」后销毁窗口强制退出（不走托盘隐藏）→ 替换器启动新版写 `--update-ready` 握手。启动 8s 后单次定时器静默检查：有新版本只在状态栏提示「发现新版本 vX，点右上角「更新」即可升级」，失败静默忽略。
+- CLI：`--check-update` 只读检查清单，退出码 **0=已是最新、3=有新版、1=检查失败**（输出在重定向到文件/管道时可见）。
+- 清单发布：`Simiely/app-releases` 仓库 `monitor-brightness/latest-rust.json`（与 Python onedir 的 `latest.json` 分开；现阶段不覆盖 `latest.json`，真机验收切换默认分发时再决定迁移）。发布流程：推 `rust-vX.Y.Z` tag → CI 发布单 exe zip → 用该资产的 size/sha256/url 更新 `latest-rust.json`。本地/沙箱可用环境变量 `MB_UPDATE_MANIFEST_URL` 覆盖清单地址。
+- 验证证据：
+  - `cargo test --workspace --locked --offline`：**162 passed / 0 failed / 1 ignored**（新增 manifest 4、sha256 2、online 5、http 1 等）；`cargo clippy --workspace --all-targets --offline -- -D warnings` 0 警告。
+  - 真实外网 ignored 测试通过：WinHTTP 跟随 GitHub Release 302 重定向下载 `rust-v2.16.9` zip，大小 418,229 B、sha256 与清单一致，解压得到 `MonitorBrightness.exe`；`--check-update` 对 `latest-rust.json`（2.17.0）exit 0，对 Python `latest.json`（2.16.9 vs 本地 2.17.0）exit 0，旧版 exe（2.16.9+更新代码）exit 3。
+  - 真实在线升级端到端（沙箱目录 `C:\Temp\mb_live`，旧 exe=2.16.9+同一套更新代码，`MB_CONFIG_DIR` 独立配置）：点击「更新」→ 1s 内弹出深色确认框（截图 `C:\Temp\mbshots\live-confirm.png`，文案含 2.16.9→2.17.0 与 480 KB）→ 点击确定 → 后台下载/校验/解压 → 旧进程退出 → `update\apply.log`：「开始更新到 2.17.0」→「更新完成：2.17.0，新进程 PID …」→ 重启后 exe 大小 884,736 B、sha256 `9881fe0d0eb7d05f58deb8a4699e8ba94f0c50b76f73b2bbfeaa4dd3c0c7b71a`（与 CI Release 资产内 exe 逐字节一致），`--check-update` 输出已是最新 v2.17.0；`update\update.zip`、`staging` 自动清理（保留 `apply.exe`/`apply.log` 与 13.1 P5 行为一致）。
+  - 桌面 2.17.0 点击「更新」提示「已是最新版本 v2.17.0。」（截图 `C:\Temp\mbshots\latest-dialog.png`）。
+  - 发布：tag `rust-v2.17.0`（commit `261a623`）→ `release-rust.yml` run `52712445177` success；资产 `MonitorBrightness-rust-2.17.0-win-x64.zip` 491,729 B、SHA256 `fbf58dd94281f3b9cdebb8cee440e395739aa83773be5909b9097508c9ca20c1`；清单 `latest-rust.json` 已提交 app-releases（commit `32de51b`）。
