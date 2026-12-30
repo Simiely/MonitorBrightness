@@ -29,7 +29,7 @@ use windows::Win32::UI::HiDpi::{
     GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, ReleaseCapture, SetCapture, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW,
@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     SystemParametersInfoW, TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW,
     CS_VREDRAW, HICON, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
-    MF_SEPARATOR, MF_STRING, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SWP_NOACTIVATE,
+    MF_SEPARATOR, MF_STRING, MSG, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SPI_GETWORKAREA, SWP_NOACTIVATE,
     SWP_NOZORDER, SW_HIDE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_LEFTALIGN,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CTLCOLORSTATIC,
     WM_DESTROY, WM_DPICHANGED, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_SETFONT, WNDCLASSEXW,
@@ -386,6 +386,7 @@ struct WindowState {
 
 const CLASS_MAIN: PCWSTR = w!("MonitorBrightnessNativeMain");
 const CLASS_DIALOG: PCWSTR = w!("MonitorBrightnessNativeDialog");
+const CLASS_POPUP: PCWSTR = w!("MonitorBrightnessNativePopup");
 
 unsafe extern "system" fn wnd_proc(
     hwnd: HWND,
@@ -469,7 +470,7 @@ fn register_classes() -> Result<(), String> {
         } else {
             GetSysColorBrush(COLOR_WINDOW)
         };
-        for class_name in [CLASS_MAIN, CLASS_DIALOG] {
+        for class_name in [CLASS_MAIN, CLASS_DIALOG, CLASS_POPUP] {
             let wc = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
@@ -654,6 +655,67 @@ pub fn run_modal(owner: Hwnd, dialog: Hwnd) {
         let _ = EnableWindow(hwnd_hwnd(owner), true);
         let _ = SetForegroundWindow(hwnd_hwnd(owner));
     }
+}
+
+/// 创建无边框弹出窗口（物理像素尺寸与屏幕坐标），用于自绘深色菜单。
+pub fn create_popup_window(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    handler: Box<dyn WindowHandler>,
+) -> Result<Hwnd, String> {
+    init_ui();
+    const S_EX_TOOLWINDOW: u32 = 0x0000_0080;
+    create_window_internal(CLASS_POPUP, "", S_POPUP, S_EX_TOOLWINDOW, None, x, y, w, h, handler)
+}
+
+/// 运行弹出窗口的局部消息循环（捕获鼠标，直到窗口销毁）。
+pub fn run_popup_loop(dialog: Hwnd) {
+    unsafe {
+        let _ = ShowWindow(hwnd_hwnd(dialog), SW_SHOW);
+        let _ = SetForegroundWindow(hwnd_hwnd(dialog));
+        let _ = UpdateWindow(hwnd_hwnd(dialog));
+        let _ = SetCapture(hwnd_hwnd(dialog));
+        let mut msg = MSG::default();
+        while IsWindow(Some(hwnd_hwnd(dialog))).as_bool() {
+            let r = GetMessageW(&mut msg, None, 0, 0);
+            if r.0 <= 0 {
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            let _ = DispatchMessageW(&msg);
+        }
+        let _ = ReleaseCapture();
+    }
+}
+
+/// 当前光标屏幕坐标（物理像素）。
+pub fn cursor_screen_pos() -> (i32, i32) {
+    let mut pt = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+    }
+    (pt.x, pt.y)
+}
+
+/// 主屏工作区（物理像素）：left, top, right, bottom。
+pub fn work_area() -> (i32, i32, i32, i32) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut r as *mut _ as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    (r.left, r.top, r.right, r.bottom)
+}
+
+/// 把逻辑像素按属主窗口 DPI 换算成物理像素。
+pub fn scale_logical(owner: Hwnd, v: i32) -> i32 {
+    scale(dpi_of(owner).max(96), v)
 }
 
 /// 退出主消息循环。

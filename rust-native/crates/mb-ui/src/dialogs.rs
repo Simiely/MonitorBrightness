@@ -12,6 +12,7 @@ use mb_platform::paint::{Canvas, TextAlign};
 use mb_platform::ui::{self, Hwnd, WindowHandler};
 
 use crate::kit::{BtnKind, Ctx, HitMap, Rect};
+use crate::msgbox::message_box;
 use crate::theme::Theme;
 
 // ---- 公共命中 id ------------------------------------------------------------
@@ -249,19 +250,19 @@ impl SettingsDialog {
 
     fn confirm(&mut self, hwnd: Hwnd) {
         let Some(p0) = parse_range(&ui::get_text(self.edits[0]), 0, 100) else {
-            ui::message_box(hwnd, "输入不合法", "预设值必须是 0-100 的整数。", true);
+            message_box(hwnd, "输入不合法", "预设值必须是 0-100 的整数。", true);
             return;
         };
         let Some(p1) = parse_range(&ui::get_text(self.edits[1]), 0, 100) else {
-            ui::message_box(hwnd, "输入不合法", "预设值必须是 0-100 的整数。", true);
+            message_box(hwnd, "输入不合法", "预设值必须是 0-100 的整数。", true);
             return;
         };
         let Some(p2) = parse_range(&ui::get_text(self.edits[2]), 0, 100) else {
-            ui::message_box(hwnd, "输入不合法", "预设值必须是 0-100 的整数。", true);
+            message_box(hwnd, "输入不合法", "预设值必须是 0-100 的整数。", true);
             return;
         };
         let Some(sec) = parse_range(&ui::get_text(self.edits[3]), 0, 60) else {
-            ui::message_box(
+            message_box(
                 hwnd,
                 "输入不合法",
                 "倒计时恢复秒数必须是 0-60 的整数。",
@@ -438,7 +439,7 @@ impl SettingsDialog {
             468,
             440,
             18,
-            "更新入口：原生替换器与就绪握手已内置，在线检查/下载后续接入。",
+            "内置原生替换器，在线检查/下载待接入。",
             TextAlign::Left,
             true,
         );
@@ -513,7 +514,7 @@ impl WindowHandler for SettingsDialog {
                         ui::invalidate(hwnd);
                     }
                     Some(S_HIT_UPDATE) => {
-                        ui::message_box(
+                        message_box(
                             hwnd,
                             "检查更新",
                             &format!(
@@ -627,11 +628,11 @@ impl ScheduleEditor {
 
     fn confirm(&mut self, hwnd: Hwnd) {
         let Some(tpl) = self.templates.get(self.tpl_idx) else {
-            ui::message_box(hwnd, "保存失败", "请先选择布局模板。", true);
+            message_box(hwnd, "保存失败", "请先选择布局模板。", true);
             return;
         };
         let Some(time) = normalize_time_input(&ui::get_text(self.time_edit)) else {
-            ui::message_box(
+            message_box(
                 hwnd,
                 "输入不合法",
                 "时间格式应为 HH:MM（例如 08:30）。",
@@ -808,7 +809,7 @@ impl ScheduleEditor {
             240,
             428,
             18,
-            "计划由系统任务计划程序执行；启用定时恢复主开关后才会创建任务。",
+            "启用定时恢复后才会创建系统任务。",
         );
 
         paint_foot(

@@ -7,6 +7,8 @@ pub mod app;
 pub mod cli;
 pub mod dialogs;
 pub mod kit;
+pub mod menu;
+pub mod msgbox;
 pub mod ops;
 pub mod present;
 pub mod theme;

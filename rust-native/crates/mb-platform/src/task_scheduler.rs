@@ -2242,7 +2242,7 @@ impl TaskSchedulerClient {
             return Ok(SyncResult {
                 ok: true,
                 wrote: false,
-                message: "还没有定时计划，启动不做任何改动".to_string(),
+                message: "还没有定时计划".to_string(),
                 report: None,
             });
         }
@@ -2250,7 +2250,7 @@ impl TaskSchedulerClient {
             return Ok(SyncResult {
                 ok: true,
                 wrote: false,
-                message: format!("定时恢复未启用（已有 {} 条计划），启动不做任何改动", plans.len()),
+                message: format!("定时恢复未启用（{} 条计划）", plans.len()),
                 report: None,
             });
         }

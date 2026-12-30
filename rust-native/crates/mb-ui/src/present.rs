@@ -102,7 +102,7 @@ fn minute_of(text: &str) -> Option<u32> {
 pub fn next_plan_line(cfg: &Config, now_min: u32) -> String {
     let hhmm = format!("{:02}:{:02}", now_min / 60, now_min % 60);
     if !cfg.enabled {
-        return format!("现在 {hhmm} · 定时恢复已停用，不会创建或触发系统计划任务");
+        return format!("现在 {hhmm} · 定时恢复已停用");
     }
     let mut best: Option<(u32, &SnapshotSchedule, &SnapshotTemplate)> = None;
     for s in &cfg.snapshot_schedules {
@@ -122,7 +122,7 @@ pub fn next_plan_line(cfg: &Config, now_min: u32) -> String {
         }
     }
     match best {
-        None => format!("现在 {hhmm} · 没有可用的定时计划"),
+        None => format!("现在 {hhmm} · 暂无计划"),
         Some((diff, s, tpl)) => {
             let h = diff / 60;
             let m = diff % 60;
@@ -271,7 +271,7 @@ mod tests {
             enabled: true,
             ..Config::default()
         };
-        assert!(next_plan_line(&cfg, 9 * 60 + 41).contains("没有可用的定时计划"));
+        assert!(next_plan_line(&cfg, 9 * 60 + 41).contains("暂无计划"));
         cfg.snapshot_templates.push(tpl(vec![screen("A", true, 72, false)]));
         cfg.snapshot_schedules.push(SnapshotSchedule {
             id: "bbbbbbbb".into(),

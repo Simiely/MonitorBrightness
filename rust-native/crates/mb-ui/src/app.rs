@@ -17,6 +17,8 @@ use mb_service::snapshot;
 
 use crate::dialogs::{parse_range, HeirDialog, ScheduleEditor, SettingsDialog};
 use crate::kit::{BtnKind, Ctx, HitMap, Rect};
+use crate::menu;
+use crate::msgbox;
 use crate::ops::{self, Op, OpOutcome, RestoreSnapshot};
 use crate::present;
 use crate::theme::{blend, Theme};
@@ -211,7 +213,7 @@ pub fn run(ready_file: &str) -> i32 {
     let instance = match SingleInstance::acquire_default() {
         Ok(i) => i,
         Err(e) => {
-            ui::message_box(0, APP_TITLE, &format!("单实例检查失败：{e}"), true);
+            msgbox::message_box(0, APP_TITLE, &format!("单实例检查失败：{e}"), true);
             return 1;
         }
     };
@@ -222,7 +224,7 @@ pub fn run(ready_file: &str) -> i32 {
     let store = ConfigStore::default_store();
     let loaded = store.load();
     if !loaded.warning.is_empty() {
-        ui::message_box(0, APP_TITLE, &loaded.warning, true);
+        msgbox::message_box(0, APP_TITLE, &loaded.warning, true);
     }
     let mut cfg = loaded.config;
     if cfg.presets.is_empty() {
@@ -233,7 +235,7 @@ pub fn run(ready_file: &str) -> i32 {
     let hwnd = match ui::create_main_window(APP_TITLE, WINDOW_W, WINDOW_H, Box::new(app)) {
         Ok(h) => h,
         Err(e) => {
-            ui::message_box(0, APP_TITLE, &e, true);
+            msgbox::message_box(0, APP_TITLE, &e, true);
             return 1;
         }
     };
@@ -487,14 +489,14 @@ impl App {
                         errors.join("\n")
                     };
                     self.set_status("计划任务写入失败");
-                    ui::message_box(self.hwnd, "计划任务写入失败", &detail, true);
+                    msgbox::message_box(self.hwnd, "计划任务写入失败", &detail, true);
                 }
             }
             Some(Tag::StartupSync) => {
                 popup_errors = false;
                 if !message.is_empty() {
                     let text = message.trim_start_matches("SKIP ").to_string();
-                    self.set_status(&format!("启动自检：{text}"));
+                    self.set_status(&text);
                 }
                 self.render_plans();
                 self.status_loaded = true;
@@ -515,7 +517,7 @@ impl App {
             }
         }
         if popup_errors && !errors.is_empty() {
-            ui::message_box(self.hwnd, "操作提示", &errors.join("\n"), true);
+            msgbox::message_box(self.hwnd, "操作提示", &errors.join("\n"), true);
         }
         if needs_refresh {
             self.dispatch(Op::Refresh, Tag::Refresh);
@@ -524,7 +526,7 @@ impl App {
 
     fn save_cfg(&mut self) {
         if let Err(e) = self.store.save(&self.cfg, &self.cache) {
-            ui::message_box(self.hwnd, "保存配置失败", &e, true);
+            msgbox::message_box(self.hwnd, "保存配置失败", &e, true);
         }
     }
 
@@ -635,7 +637,7 @@ impl App {
                 MenuEntry::Separator,
                 MenuEntry::Item(5, "退出".to_string()),
             ];
-            match ui::popup_menu(self.hwnd, &items) {
+            match menu::popup(self.hwnd, &items) {
                 1 => ui::show_window(self.hwnd),
                 2 => {
                     let all: Vec<u32> = self.monitors.iter().map(|m| m.index).collect();
@@ -868,12 +870,12 @@ impl App {
             let Some(q) = self.quick.as_ref() else { return };
             let name = ui::get_text(q.name_edit).trim().to_string();
             if name.is_empty() {
-                ui::message_box(self.hwnd, "输入不合法", "场景名称不能为空。", true);
+                msgbox::message_box(self.hwnd, "输入不合法", "场景名称不能为空。", true);
                 return;
             }
             let name: String = name.chars().take(40).collect();
             let Some(restore) = parse_range(&ui::get_text(q.restore_edit), 0, 60) else {
-                ui::message_box(
+                msgbox::message_box(
                     self.hwnd,
                     "输入不合法",
                     "倒计时恢复秒数必须是 0-60 的整数。",
@@ -884,7 +886,7 @@ impl App {
             let mut levels = Vec::new();
             for e in &q.level_edits {
                 let Some(lv) = parse_range(&ui::get_text(*e), 0, 100) else {
-                    ui::message_box(self.hwnd, "输入不合法", "亮度必须是 0-100 的整数。", true);
+                    msgbox::message_box(self.hwnd, "输入不合法", "亮度必须是 0-100 的整数。", true);
                     return;
                 };
                 levels.push(lv as u8);
@@ -948,7 +950,7 @@ impl App {
             .map(|s| s.time.clone())
             .collect();
         if !used.is_empty() {
-            ui::message_box(
+            msgbox::message_box(
                 self.hwnd,
                 "模板正在被使用",
                 &format!(
@@ -961,7 +963,7 @@ impl App {
             );
             return;
         }
-        if !ui::confirm(
+        if !msgbox::confirm(
             self.hwnd,
             "删除场景",
             &format!("删除场景「{}」？", tpl.name),
@@ -991,7 +993,7 @@ impl App {
             MenuEntry::Separator,
             MenuEntry::Item(4, "删除场景".to_string()),
         ];
-        match ui::popup_menu(self.hwnd, &items) {
+        match menu::popup(self.hwnd, &items) {
             1 => self.open_quick(true),
             2 => self.duplicate_template(),
             3 => {
@@ -1010,7 +1012,7 @@ impl App {
 
     fn open_schedule_editor(&mut self, edit_idx: Option<usize>, preset_tpl: Option<String>) {
         if self.cfg.snapshot_templates.is_empty() {
-            ui::message_box(
+            msgbox::message_box(
                 self.hwnd,
                 "还没有布局模板",
                 "先点「抓取当前」保存一份当前布局，再建定时恢复。",
@@ -1073,7 +1075,7 @@ impl App {
         let Some(sch) = self.cfg.snapshot_schedules.get(idx).cloned() else {
             return;
         };
-        if !ui::confirm(
+        if !msgbox::confirm(
             self.hwnd,
             "删除定时恢复",
             &format!("删除 {} 的计划？对应的系统计划任务会被一并清理。", sch.time),
@@ -1106,7 +1108,7 @@ impl App {
             .iter()
             .position(|t| t.id == sch.template)
         else {
-            ui::message_box(self.hwnd, "无法执行", "计划引用的场景已不存在。", true);
+            msgbox::message_box(self.hwnd, "无法执行", "计划引用的场景已不存在。", true);
             return;
         };
         self.execute_template(tidx, true);
@@ -1160,7 +1162,7 @@ impl App {
                     } else {
                         "已关闭开机自启动"
                     }),
-                    Err(e) => ui::message_box(
+                    Err(e) => msgbox::message_box(
                         self.hwnd,
                         "自启动设置失败",
                         &format!("写入开机自启动失败：{e}"),
@@ -1176,7 +1178,7 @@ impl App {
     }
 
     fn show_help(&mut self) {
-        ui::message_box(
+        msgbox::message_box(
             self.hwnd,
             "使用说明",
             "场景台：左侧是场景簿，右侧舞台实时显示每块屏的亮灭与亮度；点场景卡预览，双击立即执行，点「调整当前场景」修改名称、亮灭与亮度。\n\
@@ -1189,11 +1191,11 @@ impl App {
     }
 
     fn show_update(&mut self) {
-        ui::message_box(
+        msgbox::message_box(
             self.hwnd,
             "检查更新",
             &format!(
-                "当前版本 {APP_VERSION}（原生 Win32）。\n原生替换器与就绪握手已内置；在线检查/下载尚未接入，当前请手动下载新版。"
+                "当前版本 {APP_VERSION}。\n在线检查/下载尚未接入，请手动下载新版。"
             ),
             false,
         );
@@ -1236,7 +1238,7 @@ impl App {
             false,
         );
         let title_w = c.text_width(14, true, "场景台");
-        let sub = format!("原生 Win32 · v{APP_VERSION} · 选中场景，再调亮度与熄屏");
+        let sub = format!("v{APP_VERSION}");
         c.text_in(
             t.muted,
             11,
@@ -1447,7 +1449,7 @@ impl App {
                     71,
                     520,
                     18,
-                    "点左下角「抓取当前」保存第一份场景",
+                    "点「抓取当前」保存当前布局",
                     TextAlign::Left,
                     true,
                 );
@@ -1522,7 +1524,7 @@ impl App {
                     strip.y,
                     strip.w - 36,
                     strip.h,
-                    &format!("当前画面与场景「{}」一致", tp.name),
+                    &format!("当前画面与「{}」一致", tp.name),
                     TextAlign::Left,
                     true,
                 );
@@ -1550,7 +1552,7 @@ impl App {
                     restore_r.x - (strip.x + 28) - 8,
                     strip.h,
                     &format!(
-                        "当前画面与场景「{}」不同 — 可还原画面，或把当前状态存入场景",
+                        "当前画面与「{}」不一致",
                         tp.name
                     ),
                     TextAlign::Left,
@@ -1814,7 +1816,12 @@ impl App {
         let d_x = 228 + w0 + 12;
         let d_w = 884 - rw - 10 - d_x;
         if d_w > 20 {
-            let detail = if v1.is_empty() { "当场读取" } else { v1 };
+            // 状态行的依据文案只保留结论部分（去掉「依据：」前缀与长免责声明），避免主界面说明文字过长
+            let short = if v1.is_empty() {
+                "当场读取"
+            } else {
+                v1.split('｜').next().unwrap_or(v1).trim_start_matches("依据：")
+            };
             c.text_in(
                 t.sub,
                 11,
@@ -1823,7 +1830,7 @@ impl App {
                 y,
                 d_w,
                 18,
-                &format!("· {detail}"),
+                &format!("· {short}"),
                 TextAlign::Left,
                 true,
             );
@@ -2091,18 +2098,6 @@ impl App {
             TextAlign::Left,
             false,
         );
-        c.text_in(
-            t.muted,
-            11,
-            false,
-            ix + 62,
-            ty,
-            330,
-            22,
-            "到点由系统计划任务直接执行，程序退出后仍生效",
-            TextAlign::Left,
-            true,
-        );
         let state_text = if self.cfg.enabled {
             "已启用"
         } else {
@@ -2159,7 +2154,7 @@ impl App {
                 list_y + 28,
                 inner_w,
                 20,
-                "还没有定时计划 — 点「新建计划」创建",
+                "还没有定时计划",
                 TextAlign::Center,
                 false,
             );
@@ -2299,18 +2294,6 @@ impl App {
             false,
         );
         self.hits.add(del_r, HIT_PLAN_DEL);
-        c.text_in(
-            t.muted,
-            11,
-            false,
-            ix + 360,
-            ay,
-            inner_w - 360,
-            28,
-            "任务名：MonitorBrightness_Snapshot_<计划id>",
-            TextAlign::Right,
-            true,
-        );
     }
 
     fn paint_quick(&mut self, c: &Canvas, t: &Theme, hover: Option<u32>) {
