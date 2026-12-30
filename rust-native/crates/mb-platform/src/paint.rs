@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
     GetStockObject, GetTextExtentPoint32W, IntersectClipRect, LineTo, MoveToEx, RestoreDC,
-    RoundRect, SaveDC, SelectObject, SetBkMode, SetTextColor, ANTIALIASED_QUALITY,
+    RoundRect, SaveDC, SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY,
     CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DRAW_TEXT_FORMAT, DT_CENTER,
     DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_TOP, DT_VCENTER,
     DT_WORDBREAK, FF_DONTCARE, FW_BOLD, FW_NORMAL, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN,
@@ -81,8 +81,9 @@ fn font(dpi: u32, px: i32, bold: bool, face: u8) -> HFONT {
     let name = if face == FACE_ICON {
         "Segoe MDL2 Assets"
     } else {
-        // 系统自带的微软雅黑；句柄按 (dpi, px, bold) 缓存，切换字体名不影响运行性能
-        "Microsoft YaHei"
+        // 与 Python/Tk 版一致的字体名（系统自带微软雅黑 UI 变体）；
+        // 句柄按 (dpi, px, bold) 缓存，不影响运行性能
+        "Microsoft YaHei UI"
     };
     let name_w = wide(name);
     // 同名多一个 0 结尾，CreateFontW 需要以 NUL 结尾的名字
@@ -107,8 +108,9 @@ fn font(dpi: u32, px: i32, bold: bool, face: u8) -> HFONT {
             DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,
             CLIP_DEFAULT_PRECIS,
-            // 深色底用灰度抗锯齿，避免 ClearType 亚像素彩色边缘被看成发虚
-            ANTIALIASED_QUALITY,
+            // 与 Tk 版一致用 ClearType（亚像素）：小字号下边缘对比更高、笔画更实；
+            // 灰度抗锯齿（ANTIALIASED_QUALITY）在小字号深底下反而发糊
+            CLEARTYPE_QUALITY,
             (DEFAULT_PITCH.0 as u32) | (FF_DONTCARE.0 as u32),
             PCWSTR(name_z.as_ptr()),
         )
