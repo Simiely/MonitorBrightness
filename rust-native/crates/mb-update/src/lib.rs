@@ -6,4 +6,7 @@
 //! - [`apply`]：本进程退出后由替身 helper（`update\apply.exe`）换 exe、启动新版、失败回滚。
 
 pub mod apply;
+pub mod manifest;
+pub mod online;
 pub mod ready;
+pub mod sha256;

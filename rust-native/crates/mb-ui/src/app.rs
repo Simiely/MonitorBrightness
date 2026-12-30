@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -60,8 +61,17 @@ const HIT_Q_SAVE: u32 = 502;
 const HIT_Q_ACTIVE_BASE: u32 = 520; // 520..584 每屏亮灭
 
 const TIMER_COUNTDOWN: usize = 1;
+const TIMER_UPDATE_CHECK: usize = 2;
+/// 启动后静默检查更新的延迟（合同 §5：8s 后检查，不阻塞 UI）。
+const SILENT_UPDATE_DELAY_MS: u32 = 8_000;
+/// 拉起替换器后留一帧把「正在更新…」画出来再退出。
+const UPDATE_EXIT_DELAY_MS: u64 = 600;
 /// 窗口就绪后的首次初始化（建托盘、渲染、触发启动自检）。
 const WM_APP_INIT: u32 = ui::WM_APP_BASE + 20;
+/// 后台更新检查/下载完成。
+const WM_APP_UPDATE_DONE: u32 = ui::WM_APP_BASE + 21;
+/// 更新前强制退出主窗口（不走「关闭到托盘」）。
+const WM_APP_UPDATE_EXIT: u32 = ui::WM_APP_BASE + 22;
 const WM_LBUTTONDBLCLK_MSG: u32 = 0x0203;
 const WM_LBUTTONUP_EVT: usize = 0x0202;
 
@@ -172,6 +182,20 @@ fn quick_level_box(lay: &QuickLayout, i: usize) -> Rect {
     Rect::new(ix + 280 - 68, lay.row_y0 + i as i32 * 36 + 1, 52, 28)
 }
 
+/// 已下载并解压好的暂存目录，等待替换器接管。
+struct UpdateReady {
+    version: String,
+    staging: PathBuf,
+}
+
+/// 后台更新线程回传的结果。
+enum UpdateResult {
+    Checked(Result<mb_update::manifest::Manifest, String>),
+    Downloaded(Result<UpdateReady, String>),
+    /// 启动 8s 后的静默检查发现新版（只改状态栏提示）。
+    SilentAvailable(String),
+}
+
 fn slider_rect() -> Rect {
     Rect::new(316, 344, 486, 46)
 }
@@ -207,6 +231,9 @@ pub struct App {
     tpl_scroll: i32,
     plan_scroll: i32,
     quick: Option<QuickState>,
+    // 在线更新
+    update_slot: Arc<Mutex<Option<UpdateResult>>>,
+    update_busy: bool,
 }
 
 pub fn run(ready_file: &str) -> i32 {
@@ -293,6 +320,8 @@ impl App {
             tpl_scroll: 0,
             plan_scroll: 0,
             quick: None,
+            update_slot: Arc::new(Mutex::new(None)),
+            update_busy: false,
         }
     }
 
@@ -310,6 +339,8 @@ impl App {
             ui::show_window(self.hwnd);
         }
         self.dispatch(Op::Refresh, Tag::Refresh);
+        // 启动 8s 后静默查一次更新：失败不打扰，有新版只在状态栏提示
+        ui::set_timer(self.hwnd, TIMER_UPDATE_CHECK, SILENT_UPDATE_DELAY_MS);
     }
 
     // ---- 后台派发与收尾 -----------------------------------------------------
@@ -1191,14 +1222,220 @@ impl App {
     }
 
     fn show_update(&mut self) {
-        msgbox::message_box(
-            self.hwnd,
-            "检查更新",
-            &format!(
-                "当前版本 {APP_VERSION}。\n在线检查/下载尚未接入，请手动下载新版。"
-            ),
-            false,
-        );
+        if self.update_busy {
+            self.set_status("正在检查或下载更新，请稍候…");
+            return;
+        }
+        self.update_busy = true;
+        self.set_status("正在检查更新…");
+        let slot = Arc::clone(&self.update_slot);
+        let hwnd = self.hwnd;
+        let url = mb_update::online::manifest_url();
+        std::thread::spawn(move || {
+            let res = mb_update::online::fetch_manifest(&url, mb_update::online::MANIFEST_TIMEOUT_MS);
+            if let Ok(mut g) = slot.lock() {
+                *g = Some(UpdateResult::Checked(res));
+            }
+            ui::post_message(hwnd, WM_APP_UPDATE_DONE, 0, 0);
+        });
+    }
+
+    /// 启动 8s 后的静默检查：失败不打扰；有新版只在状态栏提示。
+    fn start_silent_update_check(&mut self) {
+        if self.update_busy {
+            return;
+        }
+        let slot = Arc::clone(&self.update_slot);
+        let hwnd = self.hwnd;
+        let url = mb_update::online::manifest_url();
+        std::thread::spawn(move || {
+            if let Ok(info) =
+                mb_update::online::fetch_manifest(&url, mb_update::online::MANIFEST_TIMEOUT_MS)
+            {
+                if mb_update::manifest::is_newer(&info.version, APP_VERSION) {
+                    if let Ok(mut g) = slot.lock() {
+                        if g.is_none() {
+                            *g = Some(UpdateResult::SilentAvailable(info.version));
+                        }
+                    }
+                    ui::post_message(hwnd, WM_APP_UPDATE_DONE, 0, 0);
+                }
+            }
+        });
+    }
+
+    fn on_update_result(&mut self) {
+        let Some(res) = self.update_slot.lock().ok().and_then(|mut g| g.take()) else {
+            return;
+        };
+        match res {
+            UpdateResult::SilentAvailable(version) => {
+                self.set_status(&format!(
+                    "发现新版本 v{version}，点右上角「更新」即可升级"
+                ));
+            }
+            UpdateResult::Checked(Err(e)) => {
+                self.update_busy = false;
+                self.set_status("检查更新失败");
+                msgbox::message_box(
+                    self.hwnd,
+                    "检查更新失败",
+                    &format!(
+                        "{e}\n\n可手动下载：\n{}",
+                        mb_update::online::RELEASES_URL
+                    ),
+                    true,
+                );
+            }
+            UpdateResult::Checked(Ok(info)) => {
+                self.update_busy = false;
+                if !mb_update::manifest::is_newer(&info.version, APP_VERSION) {
+                    self.set_status(&format!("已是最新版本 v{APP_VERSION}"));
+                    msgbox::message_box(
+                        self.hwnd,
+                        "检查更新",
+                        &format!("已是最新版本 v{APP_VERSION}。"),
+                        false,
+                    );
+                } else {
+                    let prompt = update_prompt(&info);
+                    if msgbox::confirm(self.hwnd, "发现新版本", &prompt) {
+                        self.start_update_download(info);
+                    } else {
+                        self.set_status("已取消更新");
+                    }
+                }
+            }
+            UpdateResult::Downloaded(Err(e)) => {
+                self.update_busy = false;
+                self.set_status("更新失败");
+                msgbox::message_box(
+                    self.hwnd,
+                    "更新失败",
+                    &format!(
+                        "{e}\n\n可手动下载：\n{}",
+                        mb_update::online::RELEASES_URL
+                    ),
+                    true,
+                );
+            }
+            UpdateResult::Downloaded(Ok(ready)) => {
+                self.update_busy = false;
+                self.launch_update(ready);
+            }
+        }
+    }
+
+    fn start_update_download(&mut self, info: mb_update::manifest::Manifest) {
+        let exe = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(e) => {
+                self.set_status("更新失败");
+                msgbox::message_box(self.hwnd, "更新失败", &format!("获取程序路径失败：{e}"), true);
+                return;
+            }
+        };
+        let Some(app_dir) = exe.parent().map(|p| p.to_path_buf()) else {
+            self.set_status("更新失败");
+            msgbox::message_box(self.hwnd, "更新失败", "无法确定程序所在目录", true);
+            return;
+        };
+        let workdir = match mb_update::online::ensure_update_dir(&app_dir) {
+            Ok(w) => w,
+            Err(e) => {
+                self.set_status("无法在线更新");
+                msgbox::message_box(
+                    self.hwnd,
+                    "无法在线更新",
+                    &format!(
+                        "{e}\n\n可手动下载：\n{}",
+                        mb_update::online::RELEASES_URL
+                    ),
+                    true,
+                );
+                return;
+            }
+        };
+        self.update_busy = true;
+        self.set_status(&format!("正在下载更新 v{}…", info.version));
+        let slot = Arc::clone(&self.update_slot);
+        let hwnd = self.hwnd;
+        let version = info.version.clone();
+        std::thread::spawn(move || {
+            let dest = workdir.join("update.zip");
+            let res = (|| -> Result<UpdateReady, String> {
+                mb_update::online::download(
+                    &info,
+                    &dest,
+                    mb_update::online::DOWNLOAD_TIMEOUT_MS,
+                    None,
+                )?;
+                let staging = match mb_update::online::prepare_staging(&dest, &workdir) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&dest);
+                        return Err(e);
+                    }
+                };
+                Ok(UpdateReady { version, staging })
+            })();
+            if let Ok(mut g) = slot.lock() {
+                *g = Some(UpdateResult::Downloaded(res));
+            }
+            ui::post_message(hwnd, WM_APP_UPDATE_DONE, 0, 0);
+        });
+    }
+
+    fn launch_update(&mut self, ready: UpdateReady) {
+        let exe = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(e) => {
+                self.set_status("更新失败");
+                msgbox::message_box(
+                    self.hwnd,
+                    "更新失败",
+                    &format!("获取程序路径失败：{e}\n\n可手动下载：\n{}", mb_update::online::RELEASES_URL),
+                    true,
+                );
+                return;
+            }
+        };
+        let Some(app_dir) = exe.parent().map(|p| p.to_path_buf()) else {
+            self.set_status("更新失败");
+            msgbox::message_box(self.hwnd, "更新失败", "无法确定程序所在目录", true);
+            return;
+        };
+        match mb_update::apply::launch(
+            &app_dir,
+            &ready.staging,
+            std::process::id(),
+            &ready.version,
+            &exe,
+        ) {
+            Ok(_) => {
+                self.set_status(&format!(
+                    "正在更新到 v{}，程序会自动重启…",
+                    ready.version
+                ));
+                let hwnd = self.hwnd;
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(UPDATE_EXIT_DELAY_MS));
+                    ui::post_message(hwnd, WM_APP_UPDATE_EXIT, 0, 0);
+                });
+            }
+            Err(e) => {
+                self.set_status("更新失败");
+                msgbox::message_box(
+                    self.hwnd,
+                    "更新失败",
+                    &format!(
+                        "无法启动替换器：{e}\n\n可手动下载：\n{}",
+                        mb_update::online::RELEASES_URL
+                    ),
+                    true,
+                );
+            }
+        }
     }
 
     // ---- 自绘绘制 -----------------------------------------------------------
@@ -2770,6 +3007,7 @@ impl App {
     fn on_destroy(&mut self) {
         self.close_quick();
         ui::kill_timer(self.hwnd, TIMER_COUNTDOWN);
+        ui::kill_timer(self.hwnd, TIMER_UPDATE_CHECK);
         if let Some(mut t) = self.tray.take() {
             t.remove();
         }
@@ -2826,11 +3064,22 @@ impl WindowHandler for App {
             ui::WM_TIMER => {
                 if wparam == TIMER_COUNTDOWN {
                     self.on_countdown_tick();
+                } else if wparam == TIMER_UPDATE_CHECK {
+                    ui::kill_timer(self.hwnd, TIMER_UPDATE_CHECK);
+                    self.start_silent_update_check();
                 }
                 Some(0)
             }
             ui::WM_APP_OP_DONE => {
                 self.on_op_done();
+                Some(0)
+            }
+            WM_APP_UPDATE_DONE => {
+                self.on_update_result();
+                Some(0)
+            }
+            WM_APP_UPDATE_EXIT => {
+                ui::destroy_window(self.hwnd);
                 Some(0)
             }
             ui::WM_TRAY_CALLBACK => {
@@ -2853,6 +3102,21 @@ impl WindowHandler for App {
             _ => None,
         }
     }
+}
+
+fn update_prompt(info: &mb_update::manifest::Manifest) -> String {
+    let notes = info.notes.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut text = format!(
+        "当前 v{APP_VERSION} → 最新 v{}（更新包 {}）",
+        info.version,
+        mb_update::manifest::human_size(info.size)
+    );
+    if !notes.is_empty() {
+        text.push_str("\n\n");
+        text.extend(notes.chars().take(300));
+    }
+    text.push_str("\n\n下载完成后程序会自动关闭、替换文件并重新启动。");
+    text
 }
 
 fn unique_template_name(existing: &[SnapshotTemplate], base: &str) -> String {

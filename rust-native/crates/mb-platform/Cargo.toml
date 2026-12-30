@@ -24,4 +24,5 @@ windows = { version = "0.101", features = [
     "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_System_TaskScheduler",
+    "Win32_Networking_WinHttp",
 ] }

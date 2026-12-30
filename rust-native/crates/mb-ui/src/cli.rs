@@ -2,6 +2,7 @@
 
 use mb_config::ConfigStore;
 use mb_domain::snapshot::find_template;
+use mb_domain::APP_VERSION;
 use mb_platform::task_scheduler::TaskSchedulerClient;
 use mb_service::snapshot;
 
@@ -16,7 +17,40 @@ pub fn run(args: &[String]) -> Option<i32> {
         "--ensure-snapshot-schedule" => Some(ensure_snapshot_schedule()),
         "--apply-update" => Some(mb_update::apply::cli_entry(&args[1..])),
         "--stage-update" => Some(stage_update(args)),
+        "--check-update" => Some(check_update()),
         _ => None,
+    }
+}
+
+/// 只读检查更新：退出码 0=已是最新、3=有新版、1=检查失败。
+fn check_update() -> i32 {
+    let url = mb_update::online::manifest_url();
+    match mb_update::online::fetch_manifest(&url, mb_update::online::MANIFEST_TIMEOUT_MS) {
+        Ok(info) => {
+            if mb_update::manifest::is_newer(&info.version, APP_VERSION) {
+                println!(
+                    "发现新版本 v{}（当前 v{}）",
+                    info.version, APP_VERSION
+                );
+                println!(
+                    "更新包大小：{}",
+                    mb_update::manifest::human_size(info.size)
+                );
+                let notes = info.notes.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !notes.is_empty() {
+                    println!("{notes}");
+                }
+                3
+            } else {
+                println!("已是最新版本 v{APP_VERSION}");
+                0
+            }
+        }
+        Err(e) => {
+            eprintln!("检查更新失败：{e}");
+            eprintln!("可手动下载：{}", mb_update::online::RELEASES_URL);
+            1
+        }
     }
 }
 

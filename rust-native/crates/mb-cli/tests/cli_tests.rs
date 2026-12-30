@@ -133,7 +133,7 @@ fn selftest_json_fields_are_compatible() {
         assert!(value.get(key).is_some(), "missing key {key}");
     }
     assert_eq!(value["app"], "显示器亮度定时调节");
-    assert_eq!(value["version"], "2.16.9");
+    assert_eq!(value["version"], "2.17.0");
     assert_eq!(value["ok"], true);
     assert_eq!(value["platform"], "win32");
     assert!(value["python"].is_null());

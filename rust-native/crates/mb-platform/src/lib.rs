@@ -6,6 +6,7 @@ pub mod ddc;
 pub mod display_mode;
 pub mod filelock;
 pub mod geometry;
+pub mod http;
 pub mod paint;
 pub mod power;
 pub mod process;
