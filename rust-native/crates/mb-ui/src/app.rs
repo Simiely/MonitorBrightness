@@ -1893,17 +1893,24 @@ impl App {
                 );
             }
             None => {
+                // 读不到亮度 / 没选屏时不再画大号「—」（28px 粗破折号会被看成残留的滑块），
+                // 改为与提示同色的小字说明当前状态
+                let label = if self.sel_mon.is_empty() {
+                    "未选屏"
+                } else {
+                    "亮度不可读"
+                };
                 c.text_in(
                     t.muted,
-                    28,
-                    true,
+                    13,
+                    false,
                     ix,
                     row_y,
-                    70,
+                    120,
                     46,
-                    "—",
+                    label,
                     TextAlign::Left,
-                    false,
+                    true,
                 );
             }
         }
