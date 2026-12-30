@@ -6,7 +6,7 @@ use mb_cli::{
     parse_hz_arg, parse_index_arg, parse_level_arg, parse_screen_action, run_with,
 };
 use mb_config::{Config, ConfigStore, RuntimeCache};
-use mb_domain::model::{ScreenAction, Slot};
+use mb_domain::model::{ScreenAction, Slot, APP_VERSION};
 use mb_domain::OpResult;
 use mb_service::Hardware;
 use serde_json::Value;
@@ -133,7 +133,7 @@ fn selftest_json_fields_are_compatible() {
         assert!(value.get(key).is_some(), "missing key {key}");
     }
     assert_eq!(value["app"], "显示器亮度定时调节");
-    assert_eq!(value["version"], "2.17.0");
+    assert_eq!(value["version"], APP_VERSION);
     assert_eq!(value["ok"], true);
     assert_eq!(value["platform"], "win32");
     assert!(value["python"].is_null());
