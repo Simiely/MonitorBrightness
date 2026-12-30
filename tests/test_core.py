@@ -103,6 +103,7 @@ from tests.cases_topology_plan import (  # noqa: F401
 )
 
 from tests.cases_regression import (  # noqa: F401
+    OpResultContractTest,
     WalkthroughRound2Test,
     WalkthroughFixTest,
     CliOutputEncodingTest,

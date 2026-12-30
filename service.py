@@ -7,6 +7,7 @@ DDC 只用于亮度读写；策略集中在 service.py。
 from core.config import load_config, normalize_indices
 from core.logging import dlog
 from domain.decisions import short_dev
+from domain.result import OpResult
 from domain.slots import minutes_of_day, slot_minutes, active_slot
 from hw.ccd import ccd_probe_topology
 from hw.ddc import enumerate_targets, release_targets, set_brightness_many
@@ -24,7 +25,7 @@ def topology_enable_anchor(cfg, anchor):
     """
     anchor = str(anchor or "")
     if not anchor:
-        return [], [(-1, "缺少显示器锚点")]
+        return OpResult(errs=[(-1, "缺少显示器锚点")])
     return screen_on_cfg(cfg, [], anchors=[anchor], allow_vdd=True)
 
 def screen_off_cfg(cfg, indices, allow_vdd=False):
@@ -32,12 +33,13 @@ def screen_off_cfg(cfg, indices, allow_vdd=False):
 
     `allow_vdd=True` 只给「用户点名这一块虚拟屏」的行内按钮用；
     全局熄灭仍不许摘 VDD（否则串流画面会直接黑）。
-    返回 (成功序号列表, [(序号, 错误), ...])，与逐台接口保持同一形状。
+    返回 OpResult(ok, errs)，与逐台接口保持同一形状。
     """
     dlog("screen.off.enter", indices=normalize_indices(indices), allow_vdd=allow_vdd)
     out = topology_off(indices, cfg, allow_vdd=allow_vdd)
-    dlog("screen.off.exit", ok=out[0], errs=out[1])
-    return out
+    res = OpResult(ok=list(out[0]), errs=list(out[1]))
+    dlog("screen.off.exit", ok=res.ok, errs=res.errs)
+    return res
 
 def screen_on_row(cfg, index, allow_vdd=False):
     """行内「显示」：只把这一块按拓扑接回，再写亮度。
@@ -47,17 +49,17 @@ def screen_on_row(cfg, index, allow_vdd=False):
     """
     anchors = selection_anchors([index], allow_vdd=allow_vdd)
     if not anchors:
-        return [], [(-1, "拿不到这块屏的锚点，无法单独点亮")]
+        return OpResult(errs=[(-1, "拿不到这块屏的锚点，无法单独点亮")])
     ok, errs, restored = topology_on(anchors, cfg, allow_vdd=allow_vdd)
     if errs:
-        return ok, errs
+        return OpResult(ok=ok, errs=errs, restored=restored)
     if allow_vdd and _is_vdd_anchor(anchors, restored):
         dlog("screen.on.row.vdd", index=index, restored=restored)
-        return ok, errs            # 虚拟屏没有 DDC 背光，接回即完成
+        return OpResult(ok=ok, errs=errs, restored=restored)   # 虚拟屏无 DDC 背光，接回即完成
     ids = topology_indices_for_anchors(restored) or [index]
     bok, berrs = set_brightness_many(ids, current_level(cfg))
     dlog("screen.on.row", index=index, via="topology", ids=ids, restored=restored)
-    return ok + bok, errs + berrs
+    return OpResult(ok=ok + bok, errs=errs + berrs, restored=restored)
 
 def screen_on_cfg(cfg, indices, anchors=None, allow_vdd=False):
     """点亮显示器：现读现算把拓扑接回，再写亮度（虚拟屏跳过亮度）。"""
@@ -66,7 +68,7 @@ def screen_on_cfg(cfg, indices, anchors=None, allow_vdd=False):
     want = [str(a) for a in anchors] if anchors else topology_wanted_anchors(cfg)
     ok, errs, restored = topology_on(want, cfg, allow_vdd=allow_vdd)
     if errs:
-        return ok, errs
+        return OpResult(ok=ok, errs=errs, restored=restored)
     # 断开的屏在接回后才回到 EnumDisplayMonitors；用「接回后」的下标写亮度，
     # 否则副屏接回来了却拿不到亮度（D3）。
     # 虚拟屏没有 DDC 背光：先把 VDD 锚点剔掉，再算下标 —— 否则会去给虚拟屏
@@ -83,16 +85,16 @@ def screen_on_cfg(cfg, indices, anchors=None, allow_vdd=False):
         write_to |= set(topology_indices_for_anchors(phys_want))
     if not write_to and allow_vdd:
         # 只接回了虚拟屏：接回即完成，没有亮度可写
-        return ok, errs
+        return OpResult(ok=ok, errs=errs, restored=restored)
     if not write_to:
         # 没有保存锚点且全部已 ACTIVE：按当前拓扑取活动物理屏，排除 VDD。
         active = [r["anchor"] for r in rows
                   if r.get("active") and not r.get("vdd")]
         write_to = set(topology_indices_for_anchors(active))
     if not write_to:
-        return [], [(-1, "没有可点亮的显示器")]
+        return OpResult(errs=[(-1, "没有可点亮的显示器")], restored=restored)
     bok, berrs = set_brightness_many(sorted(write_to), current_level(cfg))
-    return ok + bok, errs + berrs
+    return OpResult(ok=ok + bok, errs=errs + berrs, restored=restored)
 
 def _is_vdd_anchor(anchors, restored=None):
     """这批锚点里有没有虚拟屏（按当前拓扑判，不靠调用方传标记）。"""

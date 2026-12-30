@@ -501,12 +501,12 @@ def cli_screen(action):
     cfg = load_config()
     targets = resolve_monitors(cfg)
     if action == "off":
-        ok, errs = screen_off_cfg(cfg, targets)
-        write_out("已熄灭显示器" if ok or not errs else "熄灭失败")
+        res = screen_off_cfg(cfg, targets)
+        write_out("已熄灭显示器" if res.ok or not res.errs else "熄灭失败")
     else:
-        ok, errs = screen_on_cfg(cfg, targets)
-        write_out("已点亮显示器" if ok or not errs else "点亮失败")
-    for i, e in errs:
+        res = screen_on_cfg(cfg, targets)
+        write_out("已点亮显示器" if res.ok or not res.errs else "点亮失败")
+    for i, e in res.errs:
         write_out("显示器 %d：%s" % (i, e))
-    if errs and not ok:
+    if res.errs and not res.ok:
         sys.exit(1)

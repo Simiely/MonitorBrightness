@@ -8,6 +8,7 @@ from unittest import mock
 
 import app.cli_entry as app_cli_entry_mod
 import hw.ccd_structs as hw_structs
+from domain.result import OpResult
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import TempConfigCase, cli_mod
 
@@ -160,7 +161,7 @@ class CliExitCodeTest(TempConfigCase):
         """拓扑本来就没有可断开的屏：不应打印失败，也不应非零退出。"""
         with mock.patch.object(cli_mod, "load_config", return_value={}), \
              mock.patch.object(cli_mod, "resolve_monitors", return_value=[0]), \
-             mock.patch.object(cli_mod, "screen_off_cfg", return_value=([], [])), \
+             mock.patch.object(cli_mod, "screen_off_cfg", return_value=OpResult()), \
              mock.patch.object(cli_mod, "write_out") as out:
             cli_mod.cli_screen("off")       # 正常返回 = 进程退出码 0
         self.assertIn("已熄灭显示器", out.call_args_list[0][0][0])

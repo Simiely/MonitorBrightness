@@ -2,11 +2,53 @@
 """P1-8 拆分出的测试用例；由 tests/test_core.py 聚合运行。"""
 
 import core.config_store as cfg_store_mod
+from domain.result import OpResult
+from schedule_report import as_ok_errs
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
     TempConfigCase, cfg_mod, json, mb, os, patch_any, types, unittest,
 )
+
+
+class OpResultContractTest(TempConfigCase):
+    """P2c：核心服务返回值改为 OpResult dataclass，字段语义固定且旧调用兼容。"""
+
+    def test_screen_off_returns_opresult_with_fields(self):
+        cfg = mb.default_config()
+        with patch_any("topology_off",
+                       return_value=([0], [(1, "断开失败")])):
+            res = mb.screen_off_cfg(cfg, [0, 1])
+        self.assertIsInstance(res, OpResult)
+        self.assertEqual(res.ok, [0])
+        self.assertEqual(res.errs, [(1, "断开失败")])
+        self.assertEqual(res.restored, [])
+
+    def test_screen_on_returns_opresult_with_restored_anchors(self):
+        cfg = mb.default_config()
+        with patch_any("topology_wanted_anchors", return_value=["A1"]), \
+                patch_any("topology_on", return_value=([], [], ["A1"])), \
+                patch_any("ccd_probe_topology", return_value=[]), \
+                patch_any("topology_indices_for_anchors", return_value=[0]), \
+                patch_any("set_brightness_many", return_value=([0], [])):
+            res = mb.screen_on_cfg(cfg, [0])
+        self.assertIsInstance(res, OpResult)
+        self.assertEqual(res.ok, [0])
+        self.assertEqual(res.errs, [])
+        self.assertEqual(res.restored, ["A1"])
+
+    def test_topology_enable_empty_anchor_is_opresult_error(self):
+        res = mb.topology_enable_anchor(mb.default_config(), "")
+        self.assertIsInstance(res, OpResult)
+        self.assertEqual(res.ok, [])
+        self.assertEqual(res.errs[0][0], -1)
+        self.assertIn("锚点", res.errs[0][1])
+
+    def test_as_ok_errs_accepts_opresult_exception_and_legacy_tuple(self):
+        self.assertEqual(as_ok_errs(OpResult(ok=[1], errs=[(2, "x")])),
+                         ([1], [(2, "x")]))
+        self.assertEqual(as_ok_errs(ValueError("boom")), ([], [(-1, "boom")]))
+        self.assertEqual(as_ok_errs(([3], [])), ([3], []))
 
 
 class WalkthroughRound2Test(TempConfigCase):
@@ -25,7 +67,7 @@ class WalkthroughRound2Test(TempConfigCase):
                                         return_value={"level": 80, "screen": "off"}), \
                 patch_any("set_brightness_many", return_value=([0], [])), \
                 patch_any("screen_off_cfg",
-                                           return_value=([], [(-1, "拓扑断开失败")])), \
+                                           return_value=OpResult(errs=[(-1, "拓扑断开失败")])), \
                 patch_any("save_config") as save:
             level, screen, ok, errs = mb.apply_schedule(cfg)
         save.assert_not_called()

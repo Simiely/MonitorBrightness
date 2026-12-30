@@ -7,6 +7,7 @@ import re
 from datetime import datetime
 
 from core.util import short_dt
+from domain.result import OpResult
 from domain.timeutil import (
     WEEKDAY_LABELS, WEEKDAY_NAMES_PS, normalize_days, parse_hhmm,
 )
@@ -74,10 +75,12 @@ def as_ok_errs(result):
     """把 run_bg 的结果统一成 (成功列表, 失败列表)。
 
     job 抛异常时 run_bg 把异常对象原样传回，这里转成一条 (-1, 原因) 失败项，
-    免得每个 on_done 都要写一遍 isinstance 判断。
+    免得每个 on_done 都要写一遍 isinstance 判断。P2c 起也接受 OpResult。
     """
     if isinstance(result, Exception):
         return [], [(-1, str(result))]
+    if isinstance(result, OpResult):
+        return result.ok, result.errs
     return result
 
 def _task_result_text(code):

@@ -232,7 +232,8 @@ class TopologyActionTest(_TopoFixture):
                 patch_any("set_brightness_many",
                                            side_effect=lambda idx, lv: (
                                                calls.append(("brightness", idx, lv)), ([1], []))[1]):
-            ok, errs = mb.screen_on_cfg(cfg, [1])
+            _res = mb.screen_on_cfg(cfg, [1])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(errs, [])
         self.assertEqual(ok, [1, 1])
         self.assertEqual(calls[:2], ["apply", "verify"])
@@ -252,7 +253,8 @@ class TopologyActionTest(_TopoFixture):
                 patch_any("current_level", return_value=80), \
                 patch_any("set_brightness_many") as bright:
             bright.return_value = ([0, 1], [])
-            ok, errs = mb.screen_on_cfg(cfg, [0])
+            _res = mb.screen_on_cfg(cfg, [0])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(errs, [])
         self.assertEqual(ok, [1, 0, 1])
         bright.assert_called_once_with([0, 1], 80)
@@ -278,7 +280,8 @@ class TopologyActionTest(_TopoFixture):
                                            side_effect=lambda *a, **k: self._off_raw()), \
                 patch_any("ccd_apply", return_value=87), \
                 patch_any("set_brightness_many") as bright:
-            ok, errs = mb.screen_on_cfg(cfg, [1])
+            _res = mb.screen_on_cfg(cfg, [1])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(ok, [])
         self.assertIn("rc=87", errs[0][1])
         bright.assert_not_called()
@@ -291,7 +294,8 @@ class TopologyActionTest(_TopoFixture):
                 patch_any("ccd_apply", return_value=0), \
                 patch_any("ccd_wait_state", return_value=False), \
                 patch_any("set_brightness_many") as bright:
-            ok, errs = mb.screen_on_cfg(cfg, [1])
+            _res = mb.screen_on_cfg(cfg, [1])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(ok, [])
         self.assertIn("回读未确认", errs[0][1])
         bright.assert_not_called()
@@ -306,7 +310,8 @@ class TopologyActionTest(_TopoFixture):
                 patch_any("ccd_apply", return_value=5) as apply, \
                 patch_any("write_event_log") as event_log, \
                 patch_any("set_brightness_many") as bright:
-            ok, errs = mb.screen_on_cfg(cfg, [1])
+            _res = mb.screen_on_cfg(cfg, [1])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(ok, [])
         self.assertEqual(apply.call_count, 1, "rc=5 不该把三档参数都试一遍")
         self.assertIn("锁屏", errs[0][1])
@@ -474,7 +479,8 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
                 patch_any("set_brightness_many",
                                            return_value=([1], [])), \
                 patch_any("write_event_log") as evt:
-            ok, errs = mb.screen_on_cfg(cfg, [1])
+            _res = mb.screen_on_cfg(cfg, [1])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(errs, [])
         self.assertEqual(seen["mc"], 7)                       # 原 6 条 + 补 1 条
         self.assertEqual(seen["srcIdx"], (6 << 16) | 0xFFFF)  # 指向新补的 modes[6]
@@ -507,7 +513,8 @@ class TopologySourceModeSynthesisTest(_TopoFixture):
                                            return_value=([1], [])), \
                 patch_any("write_event_log",
                                            side_effect=logs.append):
-            ok, errs = mb.screen_on_cfg(cfg, [1])
+            _res = mb.screen_on_cfg(cfg, [1])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(errs, [])
         self.assertEqual(ok, [1, 1])
         self.assertEqual(len(seq), 2)
