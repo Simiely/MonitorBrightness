@@ -6,6 +6,7 @@ from unittest import mock
 import app.snapshot_actions as snap_actions_mod
 import snapshots
 from app.serial_queue import SerialQueue
+from domain.result import OpResult
 from tests.support import setUpModule, tearDownModule  # noqa: F401  模块级夹具必须挂在本模块上
 from tests.support import (  # noqa: F401
     _FakeU32, _PATCH_MODULES, _TopoFixture, _UNSET, _row_button_texts,
@@ -267,15 +268,17 @@ class TopologyGuiTest(TempConfigCase):
         """v2.01.0：启用不再查历史快照，直接把这块屏交给「现读现算」的接回。"""
         cfg = mb.default_config()
         with patch_any("screen_on_cfg",
-                                        return_value=([1], [])) as on:
-            ok, errs = mb.topology_enable_anchor(cfg, "A2")
+                                        return_value=OpResult(ok=[1])) as on:
+            _res = mb.topology_enable_anchor(cfg, "A2")
+            ok, errs = _res.ok, _res.errs
         self.assertEqual((ok, errs), ([1], []))
         on.assert_called_once_with(cfg, [], anchors=["A2"], allow_vdd=True)
 
     def test_enable_rejects_empty_anchor(self):
         cfg = mb.default_config()
         with patch_any("screen_on_cfg") as on:
-            ok, errs = mb.topology_enable_anchor(cfg, "")
+            _res = mb.topology_enable_anchor(cfg, "")
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(ok, [])
         self.assertIn("锚点", errs[0][1])
         on.assert_not_called()

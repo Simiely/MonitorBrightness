@@ -17,6 +17,7 @@ from core.task_scheduler import (
     settings_command, source_runner, takeover_lines, task_action,
 )
 from core.util import short_dt
+from domain.result import OpResult
 from domain.slots import minutes_of_day, active_slot_dict
 from domain.timeutil import parse_hhmm, slots_for_weekday
 from hw.ddc import set_brightness_many
@@ -60,13 +61,13 @@ def apply_schedule(cfg=None):
     else:
         ok, errs = set_brightness_many(targets, level)
     if screen == "off":
-        sok, serrs = screen_off_cfg(cfg, targets)
+        sres = screen_off_cfg(cfg, targets)
     elif screen == "on":
-        sok, serrs = screen_on_cfg(cfg, targets)
+        sres = screen_on_cfg(cfg, targets)
     else:
-        sok, serrs = [], []
-    ok = ok + sok
-    errs = errs + [(-1, "屏幕 %d: %s" % (i, e)) for i, e in serrs]
+        sres = OpResult()
+    ok = ok + sres.ok
+    errs = errs + [(-1, "屏幕 %d: %s" % (i, e)) for i, e in sres.errs]
     dlog("sch.result", level=level, screen=screen, ok=ok, errs=errs)
     # v2.01.0：不再记账屏幕状态。程序只负责"到点把这几个动作做掉"，
     # 做完就结束；屏幕现在是什么状态，下次需要时现场读（screen_verdict）。

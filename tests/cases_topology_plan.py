@@ -7,6 +7,8 @@ from tests.support import (  # noqa: F401
     ctypes, mb, patch_any, types, unittest,
 )
 
+from domain.result import OpResult
+
 class TopologyPositionTest(_TopoFixture):
     """v2.01.3：接回要摆回**原位置**，不能每次都跳到最右边。
 
@@ -88,7 +90,8 @@ class TopologyPositionTest(_TopoFixture):
                 patch_any("set_brightness_many",
                                            return_value=([1], [])), \
                 patch_any("write_event_log"):
-            ok, errs = mb.screen_on_cfg(cfg, [1])
+            _res = mb.screen_on_cfg(cfg, [1])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(errs, [])
         # 记过位置就用记的（连尺寸一起），不去问首选分辨率
         self.assertEqual(seen["rect"], (-1920, 0, 1920, 1080))
@@ -129,7 +132,7 @@ class TopologyScheduleTest(_TopoFixture):
                                         return_value={"level": 0, "screen": "off"}), \
                 patch_any("resolve_monitors", return_value=[1]), \
                 patch_any("set_brightness_many") as bright, \
-                patch_any("screen_off_cfg", return_value=([1], [])):
+                patch_any("screen_off_cfg", return_value=OpResult(ok=[1])):
             level, screen, ok, errs = mb.apply_schedule(cfg)
         self.assertEqual((level, screen, ok, errs), (0, "off", [1], []))
         bright.assert_not_called()
@@ -145,7 +148,8 @@ class TopologyScheduleTest(_TopoFixture):
                 patch_any("topology_on", return_value=([], [], [])), \
                 patch_any("topology_indices_for_anchors", side_effect=_idx), \
                 patch_any("set_brightness_many", return_value=([0, 1], [])) as bright:
-            ok, errs = mb.screen_on_cfg(cfg, [])
+            _res = mb.screen_on_cfg(cfg, [])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual((ok, errs), ([0, 1], []))
         self.assertEqual(bright.call_args[0][0], [0, 1])
 
@@ -155,7 +159,8 @@ class TopologyScheduleTest(_TopoFixture):
                 patch_any("topology_on", return_value=([], [], [])), \
                 patch_any("topology_indices_for_anchors", return_value=[]), \
                 patch_any("ccd_probe_topology", return_value=[]):
-            ok, errs = mb.screen_on_cfg(cfg, [])
+            _res = mb.screen_on_cfg(cfg, [])
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(ok, [])
         self.assertIn("没有可点亮的显示器", errs[0][1])
 
@@ -167,7 +172,7 @@ class TopologyScheduleTest(_TopoFixture):
                 patch_any("resolve_monitors", return_value=[1]), \
                 patch_any("set_brightness_many") as bright, \
                 patch_any("screen_on_cfg",
-                                           return_value=([1], [])):
+                                           return_value=OpResult(ok=[1])):
             level, screen, ok, errs = mb.apply_schedule(cfg)
         self.assertEqual((level, screen, ok, errs), (75, "on", [1], []))
         bright.assert_not_called()
@@ -306,7 +311,8 @@ class ScreenOnVddBrightnessTest(unittest.TestCase):
                 patch_any("ccd_probe_topology", return_value=rows), \
                 patch_any("topology_indices_for_anchors", return_value=[]), \
                 patch_any("set_brightness_many") as bright:
-            ok, errs = mb.screen_on_cfg(cfg, [], anchors=["V"], allow_vdd=True)
+            _res = mb.screen_on_cfg(cfg, [], anchors=["V"], allow_vdd=True)
+            ok, errs = _res.ok, _res.errs
         self.assertEqual(errs, [])
         self.assertEqual(ok, [2])
         bright.assert_not_called()
@@ -327,8 +333,9 @@ class ScreenOnVddBrightnessTest(unittest.TestCase):
                 patch_any("current_level", return_value=75), \
                 patch_any("set_brightness_many") as bright:
             bright.return_value = ([0], [])
-            _ok, errs = mb.screen_on_cfg(cfg, [], anchors=["P", "V"],
-                                         allow_vdd=True)
+            _res = mb.screen_on_cfg(cfg, [], anchors=["P", "V"],
+                                     allow_vdd=True)
+            _ok, errs = _res.ok, _res.errs
         self.assertEqual(errs, [])
         bright.assert_called_once_with([0], 75)
 
