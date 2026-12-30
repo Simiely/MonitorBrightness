@@ -438,7 +438,7 @@ impl SettingsDialog {
             468,
             440,
             18,
-            "更新入口：发布切换阶段（P5）接入自动下载与替换。",
+            "更新入口：原生替换器与就绪握手已内置，在线检查/下载后续接入。",
             TextAlign::Left,
             true,
         );
@@ -517,7 +517,7 @@ impl WindowHandler for SettingsDialog {
                             hwnd,
                             "检查更新",
                             &format!(
-                                "当前版本 {}。\n更新检查与自动替换将在发布切换阶段（P5）接入。",
+                                "当前版本 {}。\n原生替换器与就绪握手已内置；在线检查/下载尚未接入，当前请手动下载新版。",
                                 mb_domain::APP_VERSION
                             ),
                             false,

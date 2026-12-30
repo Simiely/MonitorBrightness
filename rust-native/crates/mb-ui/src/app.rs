@@ -1167,7 +1167,7 @@ impl App {
             self.hwnd,
             "检查更新",
             &format!(
-                "当前版本 {APP_VERSION}（原生 Win32）。\n更新检查与自动替换将在发布切换阶段（P5）接入。"
+                "当前版本 {APP_VERSION}（原生 Win32）。\n原生替换器与就绪握手已内置；在线检查/下载尚未接入，当前请手动下载新版。"
             ),
             false,
         );
@@ -1747,13 +1747,14 @@ impl App {
         let selected_n = self.sel_mon.len();
         let right_text = format!("亮度写回：已选 {selected_n} 台");
         let rw = c.text_width(11, false, &right_text);
+        // 右缘与画布右边界 884 对齐（x + w = 884，多出的 2px 只做防抖不改变右缘）
         c.text_in(
             t.sub,
             11,
             false,
-            884 - rw,
+            882 - rw,
             y,
-            rw + 4,
+            rw + 2,
             18,
             &right_text,
             TextAlign::Right,
@@ -2150,13 +2151,18 @@ impl App {
                 .find(|x| x.id == sch.template)
                 .map(|x| x.name.as_str())
                 .unwrap_or("（模板已丢失）");
+            // 状态列右缘与卡片内容右边界 ir 对齐，模板名区随之收窄避免与状态列重叠
+            let status_w = 228;
+            let status_x = ir - status_w;
+            let name_x = ix + 128;
+            let name_w = (status_x - 8 - name_x).max(120);
             c.text_in(
                 t.text,
                 12,
                 false,
-                ix + 128,
+                name_x,
                 y,
-                300,
+                name_w,
                 26,
                 tpl_name,
                 TextAlign::Left,
@@ -2178,9 +2184,9 @@ impl App {
                 sc,
                 11,
                 false,
-                ix + inner_w - 236,
+                status_x,
                 y,
-                228,
+                status_w,
                 26,
                 &status_text,
                 TextAlign::Right,

@@ -2238,11 +2238,19 @@ impl TaskSchedulerClient {
         plans: &[SnapshotTaskSpec],
         enabled: bool,
     ) -> Result<SyncResult, TaskError> {
-        if !enabled || plans.is_empty() {
+        if plans.is_empty() {
             return Ok(SyncResult {
                 ok: true,
                 wrote: false,
-                message: "未启用或没有计划，启动不做任何改动".to_string(),
+                message: "还没有定时计划，启动不做任何改动".to_string(),
+                report: None,
+            });
+        }
+        if !enabled {
+            return Ok(SyncResult {
+                ok: true,
+                wrote: false,
+                message: format!("定时恢复未启用（已有 {} 条计划），启动不做任何改动", plans.len()),
                 report: None,
             });
         }

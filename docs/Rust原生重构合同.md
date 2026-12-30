@@ -375,6 +375,7 @@ Stop-Process -Id $p.Id -Force
 | 依赖 | 仅系统 GDI/User32/COM 与系统字体，无内嵌字体/WebView/GPU 框架/Python | — | 达标 |
 
 - 说明：第二轮测量中出现 1 次异常采样（4 线程 / 1.57 MB，进程疑似未完成初始化，同轮其余两次 6.86/6.77）；该异常样本不影响上述结论，但说明测量环境存在抖动，Working Set 余量属噪声量级，后续若需拉开余量应按 12.3 建议评估（勿做清空 Working Set 之类假优化）。
+- 2026-12-30 后续 UI 修正（状态行右缘与画布右边界 884 对齐、计划状态列右缘与卡片内容右边界对齐并收窄模板名区、自检/更新入口文案更新）后：`cargo test --workspace --offline` 151 passed、clippy 0 警告；release 体积 727,552 B（+512 B），其余资源指标未重测（仅绘制坐标与文案变更，截图复核见 `C:\Temp\mbshots\fix-main-0.png`、`fix-settings-0.png`）。
 
 ### 13.3 旧配置迁移、任务计划切换与 Python 回退演练
 
