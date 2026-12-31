@@ -1,0 +1,15 @@
+[package]
+name = "mb-ui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mb-domain = { path = "../mb-domain" }
+mb-config = { path = "../mb-config" }
+mb-service = { path = "../mb-service" }
+mb-platform = { path = "../mb-platform" }
+mb-update = { path = "../mb-update" }
+
+[[bin]]
+name = "MonitorBrightness"
+path = "src/main.rs"

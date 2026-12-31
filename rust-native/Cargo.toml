@@ -1,0 +1,19 @@
+[workspace]
+members = [
+    "crates/spike-win32",
+    "crates/mb-platform",
+    "crates/mb-domain",
+    "crates/mb-config",
+    "crates/mb-service",
+    "crates/mb-update",
+    "crates/mb-cli",
+    "crates/mb-ui",
+]
+resolver = "2"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
