@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-### 2026-12-31 · 架构收尾：配置清理、合同收口、Working Set 评估与规模守卫零例外
+### 2026-12-31 · v2.17.5：架构收尾（配置清理 / 合同收口 / Working Set 评估 / 规模守卫零例外）
 
 - **配置清理**：`diag_log` 从配置 schema 移除（`SETTING_KEYS` 16 → 15；旧 `config.json` 里的该键按未知键忽略并在下次保存时丢弃），`mb-config` 测试同步收敛。
 - **合同收口**：`docs/Rust原生重构合同.md` §11.3 / §12.3 / §13.1 的陈旧待办条目按现状收口；本机只读硬件核实（`Win32_VideoController` = VMware SVGA 3D，`HKLM\SYSTEM\CurrentControlSet\Enum\DISPLAY` 仅 `Default_Monitor`）记录为物理 DDC / 多屏真机验收无法在本机执行。
