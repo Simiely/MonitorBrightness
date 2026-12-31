@@ -11,7 +11,7 @@ use mb_domain::model::{
 use mb_domain::timeutil::normalize_time_input;
 use serde_json::{Map, Value};
 
-pub const SETTING_KEYS: [&str; 16] = [
+pub const SETTING_KEYS: [&str; 15] = [
     "monitors",
     "monitor_ids",
     "presets",
@@ -24,7 +24,6 @@ pub const SETTING_KEYS: [&str; 16] = [
     "tray_enabled",
     "monitor_anchors",
     "monitor_positions",
-    "diag_log",
     "window_follow",
     "keep_awake",
     "monitor_names",
@@ -44,7 +43,6 @@ pub struct Config {
     pub tray_enabled: bool,
     pub monitor_anchors: Vec<String>,
     pub monitor_positions: BTreeMap<String, [i64; 4]>,
-    pub diag_log: bool,
     pub window_follow: bool,
     /// 不息屏开关：阻止系统空闲休眠与显示器自动关闭（仅本程序运行期间生效）
     pub keep_awake: bool,
@@ -67,7 +65,6 @@ impl Default for Config {
             tray_enabled: true,
             monitor_anchors: Vec::new(),
             monitor_positions: BTreeMap::new(),
-            diag_log: true,
             window_follow: true,
             keep_awake: false,
             monitor_names: BTreeMap::new(),
@@ -281,6 +278,37 @@ pub fn coerce_slots(value: &Value) -> Vec<Slot> {
     out
 }
 
+fn screen_text(obj: &Map<String, Value>, key: &str, max: usize) -> String {
+    obj.get(key)
+        .filter(|v| !v.is_null())
+        .map(value_text)
+        .unwrap_or_default()
+        .chars()
+        .take(max)
+        .collect()
+}
+
+fn screen_dim(obj: &Map<String, Value>, key: &str) -> u32 {
+    obj.get(key)
+        .filter(|v| value_truthy(v))
+        .and_then(value_to_i64)
+        .unwrap_or(0)
+        .max(0) as u32
+}
+
+fn screen_side_align(obj: &Map<String, Value>) -> (Side, Align) {
+    let text = |key: &str, fallback: &str| {
+        obj.get(key)
+            .filter(|v| !v.is_null())
+            .map(value_text)
+            .unwrap_or_else(|| fallback.to_string())
+            .to_lowercase()
+    };
+    let side = if text("side", "right") == "left" { Side::Left } else { Side::Right };
+    let align = if text("align", "top") == "bottom" { Align::Bottom } else { Align::Top };
+    (side, align)
+}
+
 pub fn coerce_snapshot_screen(value: &Value) -> Option<SnapshotScreen> {
     let obj = value.as_object()?;
     let anchor = obj
@@ -292,71 +320,26 @@ pub fn coerce_snapshot_screen(value: &Value) -> Option<SnapshotScreen> {
     if anchor.is_empty() {
         return None;
     }
-    let level = clamp_level_value(obj.get("level"), 50);
     let hz = obj
         .get("hz")
         .and_then(value_to_f64)
         .map(|v| v.trunc() as i64)
         .unwrap_or(0)
         .clamp(0, 1000) as u32;
-    let side_text = obj
-        .get("side")
-        .filter(|v| !v.is_null())
-        .map(value_text)
-        .unwrap_or_else(|| "right".to_string())
-        .to_lowercase();
-    let align_text = obj
-        .get("align")
-        .filter(|v| !v.is_null())
-        .map(value_text)
-        .unwrap_or_else(|| "top".to_string())
-        .to_lowercase();
-    let side = if side_text == "left" { Side::Left } else { Side::Right };
-    let align = if align_text == "bottom" { Align::Bottom } else { Align::Top };
-    let label: String = obj
-        .get("label")
-        .filter(|v| !v.is_null())
-        .map(value_text)
-        .unwrap_or_default()
-        .chars()
-        .take(80)
-        .collect();
-    let dev: String = obj
-        .get("dev")
-        .filter(|v| !v.is_null())
-        .map(value_text)
-        .unwrap_or_default()
-        .chars()
-        .take(64)
-        .collect();
-    let vdd = obj.get("vdd").map(value_truthy).unwrap_or(false);
-    let active = obj.get("active").map(value_truthy).unwrap_or(true);
-    let primary = obj.get("primary").map(value_truthy).unwrap_or(false);
-    let w = obj
-        .get("w")
-        .filter(|v| value_truthy(v))
-        .and_then(value_to_i64)
-        .unwrap_or(0)
-        .max(0) as u32;
-    let h = obj
-        .get("h")
-        .filter(|v| value_truthy(v))
-        .and_then(value_to_i64)
-        .unwrap_or(0)
-        .max(0) as u32;
+    let (side, align) = screen_side_align(obj);
     Some(SnapshotScreen {
         anchor,
-        label,
-        dev,
-        vdd,
+        label: screen_text(obj, "label", 80),
+        dev: screen_text(obj, "dev", 64),
+        vdd: obj.get("vdd").map(value_truthy).unwrap_or(false),
         hz,
-        active,
-        level,
-        primary,
+        active: obj.get("active").map(value_truthy).unwrap_or(true),
+        level: clamp_level_value(obj.get("level"), 50),
+        primary: obj.get("primary").map(value_truthy).unwrap_or(false),
         side,
         align,
-        w,
-        h,
+        w: screen_dim(obj, "w"),
+        h: screen_dim(obj, "h"),
     })
 }
 
@@ -531,7 +514,6 @@ pub fn apply_setting(cfg: &mut Config, key: &str, value: &Value) {
         "tray_enabled" => cfg.tray_enabled = value_truthy(value),
         "monitor_anchors" => cfg.monitor_anchors = coerce_anchors(value),
         "monitor_positions" => cfg.monitor_positions = coerce_positions(value),
-        "diag_log" => cfg.diag_log = value_truthy(value),
         "window_follow" => cfg.window_follow = value_truthy(value),
         "keep_awake" => cfg.keep_awake = value_truthy(value),
         "monitor_names" => {
@@ -589,7 +571,6 @@ pub fn config_to_value(cfg: &Config) -> Value {
         "monitor_positions".into(),
         serde_json::to_value(&cfg.monitor_positions).unwrap(),
     );
-    obj.insert("diag_log".into(), Value::Bool(cfg.diag_log));
     obj.insert("window_follow".into(), Value::Bool(cfg.window_follow));
     obj.insert("keep_awake".into(), Value::Bool(cfg.keep_awake));
     obj.insert(

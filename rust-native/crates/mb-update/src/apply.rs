@@ -65,6 +65,18 @@ impl ApplyOptions {
 }
 
 /// 解析 `--apply-update` 之后的参数。
+fn parse_u32_arg(raw: &str, name: &str) -> Result<u32, String> {
+    raw.parse::<u32>()
+        .map_err(|_| format!("{name} 必须是整数，收到：{raw}"))
+}
+
+fn parse_pos_u64_arg(raw: &str, name: &str) -> Result<u64, String> {
+    raw.parse::<u64>()
+        .ok()
+        .filter(|v| *v > 0)
+        .ok_or_else(|| format!("{name} 必须是正整数，收到：{raw}"))
+}
+
 pub fn parse_apply_args(args: &[String]) -> Result<ApplyOptions, String> {
     let mut app_dir: Option<PathBuf> = None;
     let mut staging: Option<PathBuf> = None;
@@ -85,13 +97,7 @@ pub fn parse_apply_args(args: &[String]) -> Result<ApplyOptions, String> {
         match key {
             "--app-dir" => app_dir = Some(PathBuf::from(value(1)?)),
             "--staging" => staging = Some(PathBuf::from(value(1)?)),
-            "--parent-pid" => {
-                let raw = value(1)?;
-                parent_pid = Some(
-                    raw.parse::<u32>()
-                        .map_err(|_| format!("parent-pid 必须是整数，收到：{raw}"))?,
-                );
-            }
+            "--parent-pid" => parent_pid = Some(parse_u32_arg(&value(1)?, "parent-pid")?),
             "--version" => version = Some(value(1)?),
             "--exe-name" => {
                 let raw = value(1)?;
@@ -101,35 +107,20 @@ pub fn parse_apply_args(args: &[String]) -> Result<ApplyOptions, String> {
                 exe_name = Some(raw);
             }
             "--ready-timeout-ms" => {
-                let raw = value(1)?;
-                ready_timeout_ms = raw
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|v| *v > 0)
-                    .ok_or_else(|| format!("ready-timeout-ms 必须是正整数，收到：{raw}"))?;
+                ready_timeout_ms = parse_pos_u64_arg(&value(1)?, "ready-timeout-ms")?;
             }
             "--ready-poll-ms" => {
-                let raw = value(1)?;
-                ready_poll_ms = raw
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|v| *v > 0)
-                    .ok_or_else(|| format!("ready-poll-ms 必须是正整数，收到：{raw}"))?;
+                ready_poll_ms = parse_pos_u64_arg(&value(1)?, "ready-poll-ms")?;
             }
             other => return Err(format!("未知参数：{other}")),
         }
         i += 2;
     }
-
-    let app_dir = app_dir.ok_or_else(|| "缺少必填参数 --app-dir".to_string())?;
-    let staging = staging.ok_or_else(|| "缺少必填参数 --staging".to_string())?;
-    let parent_pid = parent_pid.ok_or_else(|| "缺少必填参数 --parent-pid".to_string())?;
-    let version = version.ok_or_else(|| "缺少必填参数 --version".to_string())?;
     Ok(ApplyOptions {
-        app_dir,
-        staging,
-        parent_pid,
-        version,
+        app_dir: app_dir.ok_or_else(|| "缺少必填参数 --app-dir".to_string())?,
+        staging: staging.ok_or_else(|| "缺少必填参数 --staging".to_string())?,
+        parent_pid: parent_pid.ok_or_else(|| "缺少必填参数 --parent-pid".to_string())?,
+        version: version.ok_or_else(|| "缺少必填参数 --version".to_string())?,
         exe_name: exe_name.unwrap_or_else(|| EXE_NAME.to_string()),
         ready_timeout_ms,
         ready_poll_ms,
@@ -207,133 +198,134 @@ fn relaunch(exe: &Path, app_dir: &Path) {
 }
 
 /// 替换器主流程；返回进程退出码（见模块注释）。
-pub fn run_apply(opts: &ApplyOptions) -> i32 {
-    let app_dir = opts.app_dir.as_path();
-    let exe = app_dir.join(&opts.exe_name);
-    let exe_old = app_dir.join(format!("{}.old", opts.exe_name));
-    let log_dir = app_dir.join("update");
-    let log_file = log_dir.join("apply.log");
-    let ready_file = log_dir.join("update-ready.flag");
-    let staged_exe = opts.staging.join(&opts.exe_name);
-    let _ = fs::create_dir_all(&log_dir);
-    let log = |msg: &str| append_log(&log_file, msg);
-    let cleanup = || clear_temp(&opts.staging, &ready_file, &log_dir);
+struct ApplyPaths {
+    app_dir: PathBuf,
+    exe: PathBuf,
+    exe_old: PathBuf,
+    staged_exe: PathBuf,
+    log_dir: PathBuf,
+    log_file: PathBuf,
+    ready_file: PathBuf,
+}
 
-    // 同一时间只允许一个替换器
-    let _guard = match NamedMutex::acquire_wait(APPLY_MUTEX_NAME, APPLY_MUTEX_TIMEOUT_MS) {
-        Ok(Some(g)) => g,
-        Ok(None) => {
-            log("另一个更新进程还没结束，本次放弃（文件未改动）");
-            return EXIT_MUTEX_TIMEOUT;
+impl ApplyPaths {
+    fn new(opts: &ApplyOptions) -> Self {
+        let app_dir = opts.app_dir.clone();
+        let log_dir = app_dir.join("update");
+        Self {
+            exe: app_dir.join(&opts.exe_name),
+            exe_old: app_dir.join(format!("{}.old", opts.exe_name)),
+            staged_exe: opts.staging.join(&opts.exe_name),
+            log_file: log_dir.join("apply.log"),
+            ready_file: log_dir.join("update-ready.flag"),
+            log_dir,
+            app_dir,
         }
-        Err(e) => {
-            log(&format!("获取更新互斥体失败：{e}"));
-            return EXIT_MUTEX_TIMEOUT;
-        }
-    };
-    log(&format!("开始更新到 {}：{}", opts.version, app_dir.display()));
+    }
 
-    // 1) 等旧进程退出：它还占着 exe，不退出就没法换
+    fn cleanup(&self, staging: &Path) {
+        clear_temp(staging, &self.ready_file, &self.log_dir);
+    }
+
+    fn rollback(&self, new_placed: bool, staging: &Path) {
+        undo_update(&self.exe, &self.exe_old, new_placed);
+        relaunch(&self.exe, &self.app_dir);
+        self.cleanup(staging);
+    }
+}
+
+fn wait_old_process(pid: u32, log: &dyn Fn(&str)) -> bool {
     let deadline = monotonic_ms().saturating_add(WAIT_OLD_PID_MS);
-    while is_process_alive(opts.parent_pid) && monotonic_ms() < deadline {
+    while is_process_alive(pid) && monotonic_ms() < deadline {
         thread::sleep(Duration::from_millis(WAIT_OLD_POLL_MS));
     }
-    if is_process_alive(opts.parent_pid) {
+    if is_process_alive(pid) {
         log(&format!(
-            "旧进程 {} {} 秒内没退出，放弃（文件未改动）",
-            opts.parent_pid,
+            "旧进程 {pid} {} 秒内没退出，放弃（文件未改动）",
             WAIT_OLD_PID_MS / 1000
         ));
-        cleanup();
-        return EXIT_OLD_STILL_RUNNING;
+        return false;
     }
+    true
+}
 
-    // 2) exe 能被独占打开 = 没有别的实例还占着它
+fn wait_exe_unlocked(exe: &Path, log: &dyn Fn(&str)) -> bool {
     let deadline = monotonic_ms().saturating_add(WAIT_UNLOCK_MS);
-    loop {
-        if try_open_exclusive(&exe) {
-            break;
-        }
+    while !try_open_exclusive(exe) {
         if monotonic_ms() > deadline {
             log("exe 仍被占用（可能还有另一份实例在跑），放弃（文件未改动）");
-            cleanup();
-            return EXIT_EXE_BUSY;
+            return false;
         }
         thread::sleep(Duration::from_millis(WAIT_UNLOCK_POLL_MS));
     }
+    true
+}
 
-    // 3) 清掉上次中断留下的 .old
+fn swap_exe_files(
+    exe: &Path,
+    exe_old: &Path,
+    staged_exe: &Path,
+    exe_name: &str,
+) -> (Option<String>, bool) {
+    // 清掉上次中断留下的 .old
     if exe_old.exists() {
-        let _ = fs::remove_file(&exe_old);
+        let _ = fs::remove_file(exe_old);
     }
-
-    // 4) 旧文件改名、新文件就位（同一分区内 rename，不搬数据）
     let mut new_placed = false;
-    let mut swap_error: Option<String> = None;
-    match fs::rename(&exe, &exe_old) {
+    let result = match fs::rename(exe, exe_old) {
         Ok(()) => {
             if !staged_exe.is_file() {
-                swap_error = Some(format!("换文件失败：暂存目录里没有 {}", opts.exe_name));
-            } else if let Err(e) = fs::rename(&staged_exe, &exe) {
-                swap_error = Some(format!("换文件失败：{e}"));
+                Err(format!("换文件失败：暂存目录里没有 {exe_name}"))
+            } else if let Err(e) = fs::rename(staged_exe, exe) {
+                Err(format!("换文件失败：{e}"))
             } else {
                 new_placed = true;
+                Ok(())
             }
         }
-        Err(e) => swap_error = Some(format!("换文件失败：{e}")),
-    }
-    if let Some(err) = swap_error {
-        log(&err);
-        undo_update(&exe, &exe_old, new_placed);
-        relaunch(&exe, app_dir);
-        cleanup();
-        return EXIT_SWAP_FAILED;
-    }
+        Err(e) => Err(format!("换文件失败：{e}")),
+    };
+    (result.err(), new_placed)
+}
 
-    // 5) 启动新版本并等显式就绪握手（--update-ready 指向握手文件）
-    let _ = fs::remove_file(&ready_file);
-    let mut child = match Command::new(&exe)
+fn spawn_new(exe: &Path, app_dir: &Path, ready_file: &Path) -> std::io::Result<std::process::Child> {
+    let _ = fs::remove_file(ready_file);
+    Command::new(exe)
         .current_dir(app_dir)
         .arg(READY_FLAG)
-        .arg(&ready_file)
+        .arg(ready_file)
         .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            log(&format!("新版本无法启动：{e}，回滚"));
-            undo_update(&exe, &exe_old, new_placed);
-            relaunch(&exe, app_dir);
-            cleanup();
-            return EXIT_SPAWN_FAILED;
-        }
-    };
-    let outcome = wait_update_ready(
-        || ready_file.exists(),
-        || child.try_wait().map(|s| s.is_none()).unwrap_or(false),
-        monotonic_ms,
-        |ms| thread::sleep(Duration::from_millis(ms)),
-        opts.ready_timeout_ms,
-        opts.ready_poll_ms,
-    );
+}
+
+fn child_exit_code(child: &mut std::process::Child) -> String {
+    child
+        .try_wait()
+        .ok()
+        .flatten()
+        .and_then(|s| s.code())
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "未知".to_string())
+}
+
+fn finish_apply(
+    opts: &ApplyOptions,
+    paths: &ApplyPaths,
+    child: &mut std::process::Child,
+    outcome: ReadyOutcome,
+    new_placed: bool,
+    log: &dyn Fn(&str),
+) -> i32 {
     match outcome {
         ReadyOutcome::Ready => {
-            let _ = fs::remove_file(&exe_old);
-            cleanup();
+            let _ = fs::remove_file(&paths.exe_old);
+            paths.cleanup(&opts.staging);
             log(&format!("更新完成：{}，新进程 PID {}", opts.version, child.id()));
             EXIT_OK
         }
         ReadyOutcome::Exited => {
-            let code = child
-                .try_wait()
-                .ok()
-                .flatten()
-                .and_then(|s| s.code())
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| "未知".to_string());
+            let code = child_exit_code(child);
             log(&format!("新版本启动后立即退出（ExitCode={code}），回滚"));
-            undo_update(&exe, &exe_old, new_placed);
-            relaunch(&exe, app_dir);
-            cleanup();
+            paths.rollback(new_placed, &opts.staging);
             EXIT_NEW_EXITED
         }
         ReadyOutcome::Timeout => {
@@ -343,12 +335,80 @@ pub fn run_apply(opts: &ApplyOptions) -> i32 {
             ));
             let _ = child.kill();
             let _ = child.wait();
-            undo_update(&exe, &exe_old, new_placed);
-            relaunch(&exe, app_dir);
-            cleanup();
+            paths.rollback(new_placed, &opts.staging);
             EXIT_READY_TIMEOUT
         }
     }
+}
+
+/// 同一时间只允许一个替换器；拿不到互斥体返回退出码。
+fn acquire_apply_guard(log: &dyn Fn(&str)) -> Result<NamedMutex, i32> {
+    match NamedMutex::acquire_wait(APPLY_MUTEX_NAME, APPLY_MUTEX_TIMEOUT_MS) {
+        Ok(Some(g)) => Ok(g),
+        Ok(None) => {
+            log("另一个更新进程还没结束，本次放弃（文件未改动）");
+            Err(EXIT_MUTEX_TIMEOUT)
+        }
+        Err(e) => {
+            log(&format!("获取更新互斥体失败：{e}"));
+            Err(EXIT_MUTEX_TIMEOUT)
+        }
+    }
+}
+
+pub fn run_apply(opts: &ApplyOptions) -> i32 {
+    let paths = ApplyPaths::new(opts);
+    let _ = fs::create_dir_all(&paths.log_dir);
+    let log = |msg: &str| append_log(&paths.log_file, msg);
+
+    // 同一时间只允许一个替换器
+    let _guard = match acquire_apply_guard(&log) {
+        Ok(g) => g,
+        Err(code) => return code,
+    };
+    log(&format!(
+        "开始更新到 {}：{}",
+        opts.version,
+        paths.app_dir.display()
+    ));
+
+    // 1) 等旧进程退出；2) exe 能被独占打开 = 没有别的实例还占着它
+    if !wait_old_process(opts.parent_pid, &log) {
+        paths.cleanup(&opts.staging);
+        return EXIT_OLD_STILL_RUNNING;
+    }
+    if !wait_exe_unlocked(&paths.exe, &log) {
+        paths.cleanup(&opts.staging);
+        return EXIT_EXE_BUSY;
+    }
+
+    // 3) 旧文件改名、新文件就位（同一分区内 rename，不搬数据）
+    let (swap_error, new_placed) =
+        swap_exe_files(&paths.exe, &paths.exe_old, &paths.staged_exe, &opts.exe_name);
+    if let Some(err) = swap_error {
+        log(&err);
+        paths.rollback(new_placed, &opts.staging);
+        return EXIT_SWAP_FAILED;
+    }
+
+    // 4) 启动新版本并等显式就绪握手（--update-ready 指向握手文件）
+    let mut child = match spawn_new(&paths.exe, &paths.app_dir, &paths.ready_file) {
+        Ok(c) => c,
+        Err(e) => {
+            log(&format!("新版本无法启动：{e}，回滚"));
+            paths.rollback(new_placed, &opts.staging);
+            return EXIT_SPAWN_FAILED;
+        }
+    };
+    let outcome = wait_update_ready(
+        || paths.ready_file.exists(),
+        || child.try_wait().map(|s| s.is_none()).unwrap_or(false),
+        monotonic_ms,
+        |ms| thread::sleep(Duration::from_millis(ms)),
+        opts.ready_timeout_ms,
+        opts.ready_poll_ms,
+    );
+    finish_apply(opts, &paths, &mut child, outcome, new_placed, &log)
 }
 
 /// 命令行入口：`args` 为 `--apply-update` 之后的参数。

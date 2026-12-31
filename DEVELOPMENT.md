@@ -17,7 +17,7 @@ MonitorBrightness 是一个 Windows 桌面小工具，用于**外接显示器亮
 ```
 MonitorBrightness.exe = mb-ui（bin）
 ├─ cli.rs        CLI 唯一事实源：dispatch(args) -> Exit(i32) / Gui / Unknown(arg)（未知参数 exit 2）
-└─ app.rs        主窗口（原生 Win32 消息循环）+ dialogs.rs 模态弹窗 + ops.rs 后台工作线程
+└─ app/          主窗口（mod·core·actions·update·paint·paint_dock·input）+ dialogs/ 模态弹窗 + ops.rs 后台工作线程
      │  业务能力
      ├─ mb-service   场景抓取/执行、显示器汇总/锚点、Win32Hardware（实现 Hardware trait）
      ├─ mb-config    config.json 的 schema / 迁移 / 原子读写、cache.json
@@ -34,18 +34,18 @@ MonitorBrightness.exe = mb-ui（bin）
 | crate | 位置 | 职责 | 依赖 |
 |---|---|---|---|
 | `mb-domain` | `rust-native/crates/mb-domain` | 纯数据模型与纯逻辑：`model.rs`（`APP_VERSION`、场景 / 计划 / 预设 / 档位）、`timeutil.rs`（`parse_hhmm`、`normalize_days`、星期匹配）、`slots.rs`（档位判定）、`snapshot.rs`（布局位置 / 模板查找）、`result.rs`（`OpResult`） | 仅 `serde` |
-| `mb-platform` | `rust-native/crates/mb-platform` | **唯一 `unsafe` 边界**：`ddc.rs`（dxva2 DDC/CI）、`ccd.rs` / `topology.rs`（CCD 规划 / 断开 / 接回）、`display_mode.rs`（分辨率 / 刷新率）、`geometry.rs`、`task_scheduler.rs`（任务计划 COM：注册 / 回收 / 对账 / 归属校验）、`autostart.rs`、`single_instance.rs`（互斥 + 托盘）、`ui.rs`（窗口 / 消息 / 控件）、`paint.rs`（GDI 绘制）、`http.rs`（WinHTTP）、`filelock.rs`、`process.rs`、`power.rs`、`winfollow.rs` | `mb-domain` |
-| `mb-config` | `rust-native/crates/mb-config` | `schema.rs`（16 个设置键与规整）、`migrate.rs`（旧配置 / 锚点 / 计划迁移）、`store.rs`（`config.json` 原子写、`cache.json`、坏配置备份、目录选择） | `mb-domain`、`mb-platform` |
+| `mb-platform` | `rust-native/crates/mb-platform` | **唯一 `unsafe` 边界**：`ddc.rs`（dxva2 DDC/CI）、`ccd/`（mod + snapshot：CCD 查询与快照编解码）/ `topology/`（mod + plan / off / on：CCD 规划 / 断开 / 接回）、`display_mode.rs`（分辨率 / 刷新率）、`geometry.rs`、`task_scheduler/`（mod + com / client / xml：任务计划 COM 注册 / 回收 / 对账 / 归属校验）、`autostart.rs`、`single_instance.rs`（互斥 + 托盘）、`ui/`（mod + window / controls：窗口 / 消息 / 控件）、`paint.rs`（GDI 绘制）、`http.rs`（WinHTTP）、`filelock.rs`、`process.rs`、`power.rs`、`winfollow.rs` | `mb-domain` |
+| `mb-config` | `rust-native/crates/mb-config` | `schema.rs`（15 个设置键与规整）、`migrate.rs`（旧配置 / 锚点 / 计划迁移）、`store.rs`（`config.json` 原子写、`cache.json`、坏配置备份、目录选择） | `mb-domain`、`mb-platform` |
 | `mb-service` | `rust-native/crates/mb-service` | `lib.rs`（`Hardware` trait、`resolve_targets`）、`win32.rs`（Win32 硬件适配）、`monitors.rs`（显示器行 / 锚点 / 主屏交接候选）、`snapshot.rs`（场景抓取 / 执行编排） | `mb-domain`、`mb-config`、`mb-platform` |
 | `mb-update` | `rust-native/crates/mb-update` | `manifest.rs`（清单解析 / 版本比较）、`online.rs`（拉清单 / 下载 / staging 解压）、`sha256.rs`、`ready.rs`（就绪握手）、`apply.rs` + `bin/mb_apply.rs`（替换器） | `mb-platform` |
-| `mb-ui` | `rust-native/crates/mb-ui` | `cli.rs`（CLI 分派 / `USAGE`）、`app.rs`（主窗口 / 事件 / 计时器 / 场景台）、`dialogs.rs`（设置 / 场景 / 计划 / 主屏交接 / 说明等模态弹窗）、`ops.rs`（后台工作线程与 `Op`）、`present.rs`（纯展示文案）、`kit.rs` / `menu.rs` / `msgbox.rs` / `theme.rs` | 其余全部 |
+| `mb-ui` | `rust-native/crates/mb-ui` | `cli.rs`（CLI 分派 / `USAGE`）、`app/`（mod / core / actions / update / paint / paint_dock / input：主窗口 / 事件 / 计时器 / 场景台）、`dialogs/`（mod / settings / schedule / heir / rename / quick：设置 / 场景 / 计划 / 主屏交接 / 说明等模态弹窗）、`ops.rs`（后台工作线程与 `Op`）、`present.rs`（纯展示文案）、`kit.rs` / `menu.rs` / `msgbox.rs` / `theme.rs` | 其余全部 |
 | `spike-win32` | `rust-native/crates/spike-win32` | 早期探针 / 实验 crate，不参与分发 | `windows` |
 
 ## 架构守卫（`mb-ui/tests/architecture.rs`，5 项）
 
 1. **`unsafe` 与依赖方向**：`mb-domain/mb-config/mb-service/mb-update/mb-ui` 必须 `#![forbid(unsafe_code)]`、不得直接依赖 `windows`、禁止反向依赖；`mb-service` 必须经 `mb-platform`；`mb-platform` 只额外允许依赖 `mb-domain`。
 2. **未使用 `pub` 扫描**：`crates/*/src` 里声明的 `pub` 项若在整个 `src` 语料中没有其它引用即失败（lib 的 pub 不会被 `dead_code` 提醒）。
-3. **规模守门（只减不增）**：文件 ≤ 700 行、函数 ≤ 60 行；存量超标项只能登记在 `FILE_LINE_EXCEPTIONS` / `FN_LINE_EXCEPTIONS` 并逐步收紧，新增超标直接失败。
+3. **规模守门（只减不增）**：文件 ≤ 700 行、函数 ≤ 60 行；例外表 `FILE_LINE_EXCEPTIONS` / `FN_LINE_EXCEPTIONS` 已清零（均为空），任何新增超标直接失败，只能拆分。
 4. **文档 CLI 子集**：`README.md`、`AGENTS.md`、`DEVELOPMENT.md`、`docs/架构.md`、`docs/index.md` 里出现的命令行参数（`--<name>` 形式）必须 ⊆ `mb-ui/src/cli.rs` 生产代码的支持集（构建 / 测试工具参数如 `--release`、`--locked`、`--offline`、`--root` 等在白名单 `TOOL_FLAGS` 中）。
 5. **合同一一对应**：`docs/Rust原生重构合同.md` §1.1 参数清单与 `cli.rs` 支持集双向一致。
 
@@ -61,7 +61,7 @@ MonitorBrightness.exe = mb-ui（bin）
 
 | 文件 | 位置 | 内容 |
 |---|---|---|
-| `config.json` | exe 同目录；不可写回退 `%APPDATA%\MonitorBrightness`（`MB_CONFIG_DIR` 可覆盖） | 16 个设置键（`monitors`、`monitor_ids`、`presets`、`slots`、`snapshot_templates`、`snapshot_schedules`、`restore_seconds`、`enabled`、`catch_up_on_logon`、`tray_enabled`、`monitor_anchors`、`monitor_positions`、`diag_log`、`window_follow`、`keep_awake`、`monitor_names`）+ `version`（当前 12）；原子写，坏配置备份为 `config.json.bad-<时间戳>.json` |
+| `config.json` | exe 同目录；不可写回退 `%APPDATA%\MonitorBrightness`（`MB_CONFIG_DIR` 可覆盖） | 15 个设置键（`monitors`、`monitor_ids`、`presets`、`slots`、`snapshot_templates`、`snapshot_schedules`、`restore_seconds`、`enabled`、`catch_up_on_logon`、`tray_enabled`、`monitor_anchors`、`monitor_positions`、`window_follow`、`keep_awake`、`monitor_names`）+ `version`（当前 12）；原子写，坏配置备份为 `config.json.bad-<时间戳>.json` |
 | `cache.json` | 与 `config.json` 同目录 | 运行期可重建缓存：`models`（型号）+ `caps`（能力串） |
 | `update\apply.log` | exe 同目录 | 替换器运行记录（成功 / 回滚原因） |
 | `update\staging\`、`update\apply.exe`、`update\update-ready.flag` | exe 同目录 | 更新过程中的暂存、替换器副本与就绪握手文件 |

@@ -210,57 +210,10 @@ const MAX_FILE_LINES: usize = 700;
 const MAX_FN_LINES: usize = 60;
 
 /// 超过 700 行的存量文件 → 当前最大允许行数（只能改小或删除，不能新增条目）。
-const FILE_LINE_EXCEPTIONS: &[(&str, usize)] = &[
-    ("crates/mb-platform/src/ccd.rs", 753),
-    ("crates/mb-platform/src/task_scheduler.rs", 1622),
-    ("crates/mb-platform/src/topology.rs", 1182),
-    ("crates/mb-platform/src/ui.rs", 1078),
-    ("crates/mb-ui/src/app.rs", 3038),
-    ("crates/mb-ui/src/dialogs.rs", 1503),
-];
+const FILE_LINE_EXCEPTIONS: &[(&str, usize)] = &[];
 
 /// 超过 60 行的存量函数 → 当前最大允许行数（同名函数按行数从大到小一一对应）。
-const FN_LINE_EXCEPTIONS: &[(&str, &str, usize)] = &[
-    ("crates/mb-config/src/migrate.rs", "migrate_snapshot_tasks", 81),
-    ("crates/mb-config/src/schema.rs", "coerce_snapshot_screen", 78),
-    ("crates/mb-platform/src/autostart.rs", "get_run_value", 66),
-    ("crates/mb-platform/src/ddc.rs", "enumerate_targets", 62),
-    ("crates/mb-platform/src/ddc.rs", "sha256", 83),
-    ("crates/mb-platform/src/display_mode.rs", "set_refresh", 67),
-    ("crates/mb-platform/src/http.rs", "https_get", 106),
-    ("crates/mb-platform/src/task_scheduler.rs", "build_com_definition", 130),
-    ("crates/mb-platform/src/topology.rs", "topology_plan_off", 127),
-    ("crates/mb-platform/src/topology.rs", "topology_plan_on", 88),
-    ("crates/mb-platform/src/topology.rs", "topology_off_with_targets", 122),
-    ("crates/mb-platform/src/topology.rs", "topology_on", 95),
-    ("crates/mb-service/src/snapshot.rs", "active_screen_entry", 86),
-    ("crates/mb-service/src/snapshot.rs", "capture_layout", 75),
-    ("crates/mb-service/src/snapshot.rs", "apply_modes_details", 62),
-    ("crates/mb-service/src/snapshot.rs", "apply_template", 91),
-    ("crates/mb-ui/src/app.rs", "handle_outcome", 161),
-    ("crates/mb-ui/src/app.rs", "on_update_result", 73),
-    ("crates/mb-ui/src/app.rs", "paint_topbar", 78),
-    ("crates/mb-ui/src/app.rs", "paint_sidebar", 118),
-    ("crates/mb-ui/src/app.rs", "paint_canvas", 167),
-    ("crates/mb-ui/src/app.rs", "paint_stage", 177),
-    ("crates/mb-ui/src/app.rs", "paint_stage_status", 69),
-    ("crates/mb-ui/src/app.rs", "paint_dock_bright", 240),
-    ("crates/mb-ui/src/app.rs", "paint_dock_plan", 214),
-    ("crates/mb-ui/src/app.rs", "on_action", 82),
-    ("crates/mb-ui/src/app.rs", "on_message", 96),
-    ("crates/mb-ui/src/dialogs.rs", "paint", 173),
-    ("crates/mb-ui/src/dialogs.rs", "on_message", 66),
-    ("crates/mb-ui/src/dialogs.rs", "paint", 161),
-    ("crates/mb-ui/src/dialogs.rs", "on_message", 63),
-    ("crates/mb-ui/src/dialogs.rs", "paint", 94),
-    ("crates/mb-ui/src/dialogs.rs", "paint", 96),
-    ("crates/mb-ui/src/kit.rs", "button", 116),
-    ("crates/mb-ui/src/menu.rs", "popup", 61),
-    ("crates/mb-ui/src/ops.rs", "run_op", 164),
-    ("crates/mb-update/src/manifest.rs", "parse_manifest_value", 67),
-    ("crates/mb-update/src/apply.rs", "parse_apply_args", 70),
-    ("crates/mb-update/src/apply.rs", "run_apply", 143),
-];
+const FN_LINE_EXCEPTIONS: &[(&str, &str, usize)] = &[];
 
 /// 去掉 `pub[(...) ]` / `async` / `unsafe` / `const` 前缀后，若本行声明了函数则返回函数名。
 fn fn_name_of(line: &str) -> Option<String> {

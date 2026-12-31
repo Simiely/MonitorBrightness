@@ -42,7 +42,7 @@
 - **`unsafe` 只能在 `mb-platform`**：业务 crate 一律 `#![forbid(unsafe_code)]`，且不得直接依赖 `windows`（要系统能力就加到 `mb-platform`）。由 `architecture.rs` 守卫。
 - **CLI 只有一处入口**：所有参数分派在 `rust-native/crates/mb-ui/src/cli.rs::dispatch`；文档里出现的参数必须 ⊆ 支持集（守卫检查），**未知参数打印用法并退出码 2**，不要回退成 GUI；`cli.rs` 以外不要偷偷解析参数。
 - **新增 `pub` 必须有引用**：lib crate 里没人用的 `pub` 项不会被 `dead_code` 提醒，守卫扫描 `crates/*/src`；私有死代码由 `clippy -D warnings` 拦。
-- **规模只减不增**：源文件 ≤ 700 行、函数 ≤ 60 行；存量超标条目登记在 `architecture.rs` 的 `FILE_LINE_EXCEPTIONS` / `FN_LINE_EXCEPTIONS`，只能收紧或移除，**不许加新条目**（请拆分）。
+- **规模只减不增**：源文件 ≤ 700 行、函数 ≤ 60 行；例外表 `FILE_LINE_EXCEPTIONS` / `FN_LINE_EXCEPTIONS` 已清零（均为空），任何新增超标直接失败，**只能拆分，不许加例外**。
 - **🔴 不要用真机屏幕做「熄灭」类破坏性测试，也不要拿真参数试跑**：`--apply-snapshot-schedule` 会真的切换场景 / 改亮度。验证用单测（临时目录 / sandbox 任务名前缀 / 桩硬件）；CLI 无副作用验证只用 `--check-update`（只读）或未知参数（退出码 2）。
 - **计划任务归属**：注册 / 回收快照任务前必须通过归属签名判断，不能删别的安装或别家的同名任务；自检只对账自己的任务（`MonitorBrightness_Snapshot_*` 与 `MonitorBrightness_SelfCheck`）。
 - **模态与异步生命周期**：模态窗打开期间主窗口暂停定时器、延后处理后台完成消息（`is_modal_active`）；工作线程只把结果 `PostMessage` 回 UI 线程，不直接碰窗口状态。

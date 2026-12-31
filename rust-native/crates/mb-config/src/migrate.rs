@@ -65,11 +65,74 @@ fn screens_key(screens: &[Value]) -> String {
     serde_json::to_string(&rows).unwrap_or_default()
 }
 
-pub fn migrate_snapshot_tasks(raw: &mut Map<String, Value>) {
-    let Some(tasks_value) = raw.get("snapshot_tasks").cloned() else {
+fn task_screens(obj: &Map<String, Value>) -> Vec<Value> {
+    match obj.get("screens") {
+        Some(Value::Array(arr)) => arr.iter().filter(|s| s.is_object()).cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn task_text(obj: &Map<String, Value>, key: &str, fallback: &str) -> String {
+    obj.get(key)
+        .filter(|v| value_truthy(v))
+        .map(value_text)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn task_template_id(
+    obj: &Map<String, Value>,
+    screens: &[Value],
+    templates: &mut Vec<Value>,
+    by_key: &mut BTreeMap<String, String>,
+) -> String {
+    let key = screens_key(screens);
+    if let Some(existing) = by_key.get(&key) {
+        return existing.clone();
+    }
+    let id = crate::schema::snapshot_task_id(None);
+    let name: String = task_text(obj, "name", "布局模板").chars().take(40).collect();
+    let mut tpl = Map::new();
+    tpl.insert("id".into(), Value::String(id.clone()));
+    tpl.insert("name".into(), Value::String(name));
+    tpl.insert("screens".into(), Value::Array(screens.to_vec()));
+    templates.push(Value::Object(tpl));
+    by_key.insert(key, id.clone());
+    id
+}
+
+fn migrate_one_task(
+    obj: &Map<String, Value>,
+    templates: &mut Vec<Value>,
+    by_key: &mut BTreeMap<String, String>,
+    schedules: &mut Vec<Value>,
+) {
+    let screens = task_screens(obj);
+    if screens.is_empty() {
         return;
-    };
-    let Value::Array(tasks) = tasks_value else {
+    }
+    let tpl_id = task_template_id(obj, &screens, templates, by_key);
+    let schedule_id = task_text(obj, "id", &crate::schema::snapshot_task_id(None));
+    let time = obj
+        .get("time")
+        .filter(|v| value_truthy(v))
+        .cloned()
+        .unwrap_or_else(|| Value::String("22:00".to_string()));
+    let days = obj
+        .get("days")
+        .filter(|v| value_truthy(v))
+        .cloned()
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    let mut sch = Map::new();
+    sch.insert("id".into(), Value::String(schedule_id));
+    sch.insert("template".into(), Value::String(tpl_id));
+    sch.insert("time".into(), time);
+    sch.insert("days".into(), days);
+    schedules.push(Value::Object(sch));
+}
+
+pub fn migrate_snapshot_tasks(raw: &mut Map<String, Value>) {
+    let Some(Value::Array(tasks)) = raw.get("snapshot_tasks").cloned() else {
         return;
     };
     if tasks.is_empty() {
@@ -84,61 +147,9 @@ pub fn migrate_snapshot_tasks(raw: &mut Map<String, Value>) {
     let mut by_key: BTreeMap<String, String> = BTreeMap::new();
     let mut schedules: Vec<Value> = Vec::new();
     for item in tasks.iter().take(64) {
-        let Some(obj) = item.as_object() else { continue };
-        let screens: Vec<Value> = match obj.get("screens") {
-            Some(Value::Array(arr)) => arr
-                .iter()
-                .filter(|s| s.is_object())
-                .cloned()
-                .collect(),
-            _ => Vec::new(),
-        };
-        if screens.is_empty() {
-            continue;
+        if let Some(obj) = item.as_object() {
+            migrate_one_task(obj, &mut templates, &mut by_key, &mut schedules);
         }
-        let key = screens_key(&screens);
-        let tpl_id = if let Some(existing) = by_key.get(&key) {
-            existing.clone()
-        } else {
-            let id = crate::schema::snapshot_task_id(None);
-            let name: String = obj
-                .get("name")
-                .filter(|v| value_truthy(v))
-                .map(value_text)
-                .unwrap_or_else(|| "布局模板".to_string())
-                .chars()
-                .take(40)
-                .collect();
-            let mut tpl = Map::new();
-            tpl.insert("id".into(), Value::String(id.clone()));
-            tpl.insert("name".into(), Value::String(name));
-            tpl.insert("screens".into(), Value::Array(screens.clone()));
-            templates.push(Value::Object(tpl));
-            by_key.insert(key, id.clone());
-            id
-        };
-        let schedule_id = obj
-            .get("id")
-            .filter(|v| value_truthy(v))
-            .map(value_text)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| crate::schema::snapshot_task_id(None));
-        let time = obj
-            .get("time")
-            .filter(|v| value_truthy(v))
-            .cloned()
-            .unwrap_or_else(|| Value::String("22:00".to_string()));
-        let days = obj
-            .get("days")
-            .filter(|v| value_truthy(v))
-            .cloned()
-            .unwrap_or_else(|| Value::Array(Vec::new()));
-        let mut sch = Map::new();
-        sch.insert("id".into(), Value::String(schedule_id));
-        sch.insert("template".into(), Value::String(tpl_id));
-        sch.insert("time".into(), time);
-        sch.insert("days".into(), days);
-        schedules.push(Value::Object(sch));
     }
     if templates.is_empty() {
         return;

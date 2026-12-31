@@ -50,7 +50,6 @@ fn default_config_and_missing_file() {
     assert!(!cfg.enabled);
     assert!(cfg.catch_up_on_logon);
     assert!(cfg.tray_enabled);
-    assert!(cfg.diag_log);
     assert!(cfg.window_follow);
 
     let tmp = TempDir::new("missing");

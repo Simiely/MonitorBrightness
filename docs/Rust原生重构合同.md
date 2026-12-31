@@ -61,39 +61,38 @@ last_reviewed: 2026-12-30
 
 ## 2. 配置与持久化合同
 
-- `config.json`：`version` 当前为 **12**；键来自现有 `SETTINGS` 声明表，至少覆盖：
-  `monitors`、`monitor_ids`、`presets`、`slots`、`snapshot_templates`、`snapshot_schedules`、`restore_seconds`、`enabled`、`catch_up_on_logon`、`tray_enabled`、`monitor_anchors`、`monitor_positions`、`diag_log`、`window_follow`。
+- `config.json`：`version` 当前为 **12**；键来自现有 `SETTINGS` 声明表（15 个）：
+  `monitors`、`monitor_ids`、`presets`、`slots`、`snapshot_templates`、`snapshot_schedules`、`restore_seconds`、`enabled`、`catch_up_on_logon`、`tray_enabled`、`monitor_anchors`、`monitor_positions`、`window_follow`、`keep_awake`、`monitor_names`。
 - `cache.json`：运行期可重建缓存（`models` / `caps`）；**不得**再写回 `config.json`。
 - 旧版兼容：
   - 旧 `config.json` 内嵌的 `models` / `caps` 在加载时兼容读取，下次保存迁出到 `cache.json`。
   - 旧 `snapshot_tasks` 迁移为 `snapshot_templates` + `snapshot_schedules`；屏幕构成相同的可合并模板。
-  - 已移除的旧键（如 `screen_off_method` / `ddc_allow_undeclared` / `wake_*` / `screen_state*`）加载时丢弃，不报错、不影响行为。
+  - 已移除的旧键（如 `diag_log` / `screen_off_method` / `ddc_allow_undeclared` / `wake_*` / `screen_state*`）加载时丢弃，不报错、不影响行为。
   - 坏配置：备份/恢复语义与现有实现一致，不能静默丢用户设置。
-- 写入路径：优先程序目录；不可写才回退 `%APPDATA%\MonitorBrightness`；日志文件 `events.log` / `error.log` / `diag.log` / `update\apply.log` 语义保留。
+- 写入路径：优先程序目录；不可写才回退 `%APPDATA%\MonitorBrightness`；更新替换器日志 `update\apply.log` 保留；Rust 版不写 `events.log` / `error.log` / `diag.log`。
 - 配置必须原子写；损坏配置必须先备份再回落默认值。
 
 ## 3. 硬件/拓扑行为合同
 
-> 详细算法与护栏以现有 `service.py`、`hw/topology.py`、`hw/ccd.py`、`tests/cases_topology*.py`、`tests/cases_screen.py` 为准；以下为不可丢失的边界。
+> 现行算法与护栏以 `rust-native/` 代码与测试为准（见 `docs/架构.md`）；旧 Python 基线在 tag `v2.16.9`。以下为不可丢失的边界。
 
 - DDC/CI：VCP `0x10` 亮度读写；`0x60` 输入源与 `0xD6` 电源只读探测；v2.04 起**不再写**面板电源、不再发 `SC_MONITORPOWER` 广播。
 - 熄/亮唯一路径：CCD 拓扑断开/接回；点亮时按当前拓扑接回、回读 ACTIVE 后再写亮度。
 - 不持久化“屏幕现在亮/灭”的状态账；需要结论时当场读取，读不到即 `unknown`。
 - 护栏必须保留：主屏保护、活动物理屏护栏、VDD 排除/允许规则、断开前记录位置偏好（不是状态账）、失败回滚与读回验证。
-- 显示模式：模板可分别选分辨率与刷新率；选“不变/旧 `hz=0`”不改该屏模式；`--set-refresh` 只写刷新率；只写系统已枚举档位。
+- 显示模式：场景 / 模板可分别选分辨率与刷新率；选“不变 / 旧 `hz=0`”不改该屏模式；只写系统已枚举档位。
 - 显示器识别用稳定锚点（显卡 LUID + EDID + connector 等），`DISPLAYn` 换号不影响模板匹配；旧设备名可自动更新。
 - 不执行未受控的真机熄灭破坏性测试；验证用只读/沙箱或明确的人工确认场景。
 
 ## 4. 任务计划合同
 
-- 任务名：
-  - 档位主任务：`MonitorBrightness_Schedule`
-  - 登录补跑：`MonitorBrightness_CatchUp`（延迟 PT30S）
+- 任务名（Rust 现行）：
   - 快照计划：`MonitorBrightness_Snapshot_<计划id>`
-  - 历史遗留：`MonitorBrightness_Day` / `MonitorBrightness_Night`，仅在归属/接管校验通过时清理。
-- 触发器：按时间与星期生成；选满 7 天按 Daily，否则按 Weekly；`StartWhenAvailable` 必须开启；任务 action 指向当前 exe（源码运行则带脚本路径）。
+  - 每日自检：`MonitorBrightness_SelfCheck`（`03:10`）
+  - 历史遗留：`MonitorBrightness_Snapshot`、`MonitorBrightness_Day` / `MonitorBrightness_Night`，仅在归属/接管校验通过时清理。
+- 触发器：按周按星期生成（选满 7 天按 Daily）；`StartWhenAvailable` 必须开启；任务 action 指向当前 exe。
 - 归属判据：按 action 的 exe/脚本路径判断“本安装”；别家安装的同名任务不接管、不删除。
-- 注册/更新：已存在优先原地更新（`Set-ScheduledTask`），失败才卸载重注册；登录补跑失败不影响主任务。
+- 注册/更新：已存在优先原地更新，失败才卸载重注册。
 - 启动自检：只检查/修正任务配置，**不主动改亮度、不熄屏**；启动不应因为检查失败阻塞界面。
 - 对账：`--ensure-snapshot-schedule` 补齐本配置任务并回收本安装建过的多余任务；删除前必须过归属/接管判据。
 - Rust 目标：优先 Task Scheduler COM 原生 API（`ITaskService`/`ITaskFolder`/`ITaskDefinition`），保留上述语义；若过渡期暂留 PowerShell，必须在证据里记录原因和移除计划。
@@ -105,21 +104,21 @@ last_reviewed: 2026-12-30
 - 校验：下载 zip 后校验大小与 sha256，再解压；失败给用户可读错误与 Releases 手动下载链接。
 - 替换：当前进程退出后替换 `exe + _internal`；新版本以 `--update-ready <握手文件>` 启动并写就绪文件；
   替换脚本按 **ready / 进程退出 / 超时（30s，100ms 轮询）** 三路判定；失败回滚并保留 `update\apply.log`。
-- 启动 8s 后静默查更新仅打包态且失败只写 dlog；不得阻塞 UI 或引入常驻轮询线程。
-- 若 Rust 版改为单 exe，仍需保留同等失败回滚/就绪握手证据，不允许“直接覆盖运行中 exe”。
+- 启动 8s 后静默查更新仅打包态且失败静默忽略；不得阻塞 UI 或引入常驻轮询线程。
+- Rust 版为单 exe，保留失败回滚/就绪握手（见 §13.1 / §13.4），不允许“直接覆盖运行中 exe”。
 
 ## 6. 用户可见功能清单
 
-- [ ] 主界面：显示器枚举/多选、亮度滑块（松手写回）、`0% / 75% / 100%` 预设、刷新、亮灭状态与亮度读数。
-- [ ] 模板：抓取当前布局新建、编辑名称/每屏亮灭/亮度/主屏/左右上下/分辨率+刷新率、删除、执行。
-- [ ] 计划：新建/编辑/删除、模板+时间+星期、状态行（正常运行/上次结果/下次时间）、`--apply-snapshot-schedule` 手动执行。
-- [ ] 倒计时恢复：秒数可配（0–60，默认 3），重启不丢设置；到期恢复原布局/亮度。
-- [ ] 熄/亮：单屏与整组；主屏交接选择框；忙时排队（只留最后一次）与完成回读。
-- [ ] 托盘：最小化到托盘、悬停摘要、菜单熄/亮/切换快照任务/退出；托盘关闭时点 X 直接退出。
-- [ ] 设置：预设值、恢复秒数、托盘开关、开机自启、诊断日志开关、窗口跟随、关于/更新入口。
-- [ ] 诊断：`--diag`、`--diag-log`、`--diag-export`、事件日志/错误日志可读。
-- [ ] 启动行为：单实例互斥；启动自检只修任务配置；不主动调亮度/熄屏。
-- [ ] 关闭行为：托盘常驻或退出按用户设置执行；不残留子进程。
+- [x] 主界面：显示器行、舞台多选、亮度滑块（松手写回）、三枚预设（默认 `0 / 75 / 100`）、刷新、亮灭状态与亮度读数。
+- [x] 场景簿（模板）：抓取当前布局新建、编辑名称 / 每屏亮灭 / 亮度 / 主屏 / 左右上下 / 分辨率+刷新率、复制、删除、应用（切换场景倒计时）。
+- [x] 计划：新建 / 编辑 / 删除、场景 + 时间 + 星期、状态行（正常运行 / 上次结果 / 下次时间只读系统 `NextRunTime`）、`--apply-snapshot-schedule` 手动执行。
+- [x] 倒计时切换场景：秒数可配（0–60，默认 3），重启不丢设置；到期切换到目标场景，可取消。
+- [x] 熄 / 亮：整组与所选；主屏交接选择框；忙时排队（FIFO 合并只读刷新）与完成回读。
+- [x] 托盘：最小化到托盘、悬停摘要、菜单熄 / 亮 / 启停定时恢复 / 退出；托盘关闭时点 X 直接退出。
+- [x] 设置：预设值、切换场景倒计时秒数、托盘开关、开机自启、不息屏、窗口跟随、更新入口。
+- [x] 诊断：不提供诊断日志与诊断命令行；`--check-update` 只读检查更新。
+- [x] 启动行为：单实例互斥；启动自检只修任务配置；不主动调亮度 / 熄屏。
+- [x] 关闭行为：托盘常驻或退出按用户设置执行；不残留子进程。
 
 ## 7. 资源占用硬门槛（P1 spike 起每个阶段复测）
 
@@ -253,8 +252,8 @@ Stop-Process -Id $p.Id -Force
 
 - `ddc.rs`：dxva2 DDC/CI（枚举物理显示器、句柄 RAII 释放、VCP 0x10 亮度读写、0x60/0xD6 只读、能力串解析、`display_key` 与 SHA-256 短键、`probe_states`、空闲秒数）。保留数值十六进制解析与 0x10 百分比换算语义。
 - `display_mode.rs`：GDI `EnumDisplaySettingsW` / `ChangeDisplaySettingsExW`，分辨率/刷新率枚举、只改刷新率与重试、中文错误码文案。
-- `ccd.rs` / `geometry.rs` / `topology.rs` / `winfollow.rs`：CCD 行查询/折叠、稳定锚点、拓扑计划（主屏拒绝、VDD 排除、活动屏护栏、交接平移、位置记录）、接回声明式计划与有界回读、失败原始字节回滚、窗口跟随。
-- `task_scheduler.rs`：Task Scheduler COM 任务注册/更新/删除/查询、归属判据与本安装接管、档位/登录补跑/快照任务与每日对账、触发器指纹与文本摘要；支持任务名前缀沙箱。
+- `ccd/` / `geometry.rs` / `topology/` / `winfollow.rs`：CCD 行查询/折叠、稳定锚点、拓扑计划（主屏拒绝、VDD 排除、活动屏护栏、交接平移、位置记录）、接回声明式计划与有界回读、失败原始字节回滚、窗口跟随。
+- `task_scheduler/`：Task Scheduler COM 任务注册/更新/删除/查询、归属判据与本安装接管、档位/登录补跑/快照任务与每日对账、触发器指纹与文本摘要；支持任务名前缀沙箱。
 - `autostart.rs`（HKCU Run）、`single_instance.rs`（命名互斥体 + 托盘最小封装）。
 - `mb-service::Win32Hardware` 已接入 DDC/CCD/显示模式与锚点解析，`mb-cli` 默认使用真实硬件适配器；`--screen status`、`--set`、`--set-refresh`、`--screen off/on`、`--apply-schedule` 走平台层。架构守卫测试新增：业务 crate 禁止直接依赖 `windows`，`mb-service` 必须经 `mb-platform` 访问平台层。
 
@@ -272,6 +271,7 @@ Stop-Process -Id $p.Id -Force
 - 本机当前仅有 `Generic Non-PnP Monitor`（P1 已记录无可用物理 DDC 回读），且合同禁止未受控真机熄灭测试；因此未在本机执行真实屏幕断开/接回、亮度写入与 DisplayMode 写入，相关行为以 62 条拓扑纯逻辑测试、DDC/模式纯函数测试和只读真机查询验证。真实物理显示器上的 DDC 读写、拓扑熄灭/接回与失败回滚需在具备物理 DDC 面板的真机上补测后再切换默认分发（P5 验收项）。
 - 任务计划 COM 与 `Win32Hardware` 已实现，但 CLI 其余命令（`--list`/`--probe`/`--diag`、计划任务命令行入口、更新）与原生 UI 仍按计划在 P4–P5 接入；`--selftest --json` 的 `python`/`structs`/`enums` 字段仍待补全。
 - 窗口跟随/托盘完整消息循环与 UI 交互在 P4 验证；更新握手/回滚在 P5 完成。
+- 收口说明（2026-12-31）：默认分发已于 v2.17.0 切到 Rust 单 exe；其余 CLI 命令不在支持面（§1.1）；诊断日志已移除（§12.3）；物理硬件验收限制见 §12.3。
 
 ## 12. P4 原生 UI 落地记录（2026-12-30）
 
@@ -279,10 +279,10 @@ Stop-Process -Id $p.Id -Force
 
 - 交互方案先以三版可交互 HTML Demo 迭代评审（v1 传统左右栏 → v2「场景台」合成屏舞台/场景簿/偏离提示/倒计时恢复 → v3 按反馈去掉「场景签到」与「时间轴」，定时恢复到点由系统计划任务直接执行），最终按 v3 落地到原生 Win32 标准控件。
 - 新增 `mb-ui` crate（`#![forbid(unsafe_code)]`，已加入架构守卫业务 crate 列表与 workspace）：
-  - `app.rs`：主窗口「场景台」——场景簿（抓取当前/更多：重命名·复制·加计划·删除）、场景头部与偏离提示行（还原场景/存入场景）、显示器舞台（多选列表 + 亮灭结论 + 刷新状态）、亮度与熄屏（滑块松手写回、3 枚预设、熄灭所选/点亮所选/整组熄灭/整组点亮、主屏熄灭前接任主屏选择框）、定时恢复（启用开关、下一次提示行、计划列表含真实任务状态、新建/立即执行/编辑/删除）、状态栏；托盘图标与右键菜单（显示主窗口/整组熄灭/整组点亮/启停定时恢复/退出）；关闭按钮按托盘开关决定隐藏或退出；后台操作走短生命周期工作线程并在忙时只排队最后一次；倒计时恢复为「立即生效、N 秒后自动还原原亮度/布局、期间可取消」；启动自检只同步计划任务、不改亮度/拓扑。
+  - `app/`（`mod` / `core` / `actions` / `update` / `paint` / `paint_dock` / `input`）：主窗口「场景台」——场景簿（抓取当前/更多：重命名·复制·加计划·删除）、场景头部与偏离提示行（还原场景/存入场景）、显示器舞台（多选列表 + 亮灭结论 + 刷新状态）、亮度与熄屏（滑块松手写回、3 枚预设、熄灭所选/点亮所选/整组熄灭/整组点亮、主屏熄灭前接任主屏选择框）、定时恢复（启用开关、下一次提示行、计划列表含真实任务状态、新建/立即执行/编辑/删除）、状态栏；托盘图标与右键菜单（显示主窗口/整组熄灭/整组点亮/启停定时恢复/退出）；关闭按钮按托盘开关决定隐藏或退出；后台操作走短生命周期工作线程并在忙时只排队最后一次；倒计时恢复为「立即生效、N 秒后自动还原原亮度/布局、期间可取消」；启动自检只同步计划任务、不改亮度/拓扑。
   - `present.rs`：纯展示逻辑（场景摘要/紧凑行、偏离比较、下一次计划提示、计划状态映射、托盘摘要）及 4 条单元测试。
   - `ops.rs`：硬件与计划任务后台操作（刷新、设亮度、熄灭/点亮、套用/恢复布局、抓取布局、任务同步/启动自检、计划状态查询）。
-  - `dialogs.rs`：设置、模板编辑（调整当前场景）、计划编辑、主屏交接、单行输入（重命名）模态框。
+  - `dialogs/`（`settings` / `schedule` / `heir` / `rename` / `quick`）：设置、模板编辑（调整当前场景）、计划编辑、主屏交接、单行输入（重命名）模态框。
   - `cli.rs` + `main.rs`：计划任务调用的 `--apply-snapshot-schedule [id]`、`--ensure-snapshot-schedule` 无界面分支与退出码；`--minimized` 启动隐藏到托盘。
 - 平台/服务层补充：`mb-platform::ui` 增加暗色主题下列表框/输入框配色与 `show_control`；`mb-service::monitors` 增加 `LiveScreen`/`live_screens()`（只读现场状态，用于偏离提示）；`monitors.rs`/`snapshot.rs` 及 `Win32Hardware::screen_off_with_heir` 纳入版本管理。
 
@@ -307,9 +307,9 @@ Stop-Process -Id $p.Id -Force
 
 ### 12.3 环境限制与待办
 
-- Working Set 中位 25.83 MB 比同机裸窗口基线中位 23.54 MB（P1 记录 23.72 MB）高约 2.11–2.29 MB，略超「基线 +2 MB」约 0.1–0.3 MB；超出部分为原生标准控件与暗色主题所需的系统共享 DLL 页面（comctl32/uxtheme 等），私有驻留仅比裸窗口高约 0.3 MB。已如实记录，后续如需压线可在 P5 评估延迟加载或精简主题调用。
-- 本机仅 `Generic Non-PnP Monitor` 单屏、系统为暗色主题且单 DPI：双屏/不同 DPI/浅色主题走查、真实 DDC 写亮度与拓扑熄灭/接回、主屏交接弹窗的真实设备路径无法在本机完整执行（沿用 P3 限制，属 P5 真机验收项）；对应交互仅通过单元测试与沙箱/种子配置截图走查验证。
-- GUI 暂未实现诊断日志写入（`diag_log` 仅保存配置）、`--list/--probe/--diag/--diag-export/--ensure-schedule/--apply-schedule` 等 CLI 其余命令、更新检查（入口为占位说明）；按计划在 P5 发布切换阶段补齐并做旧配置/任务迁移与 Python 回退演练。
+- Working Set 中位 25.83 MB 比同机裸窗口基线中位 23.54 MB（P1 记录 23.72 MB）高约 2.11–2.29 MB，略超「基线 +2 MB」约 0.1–0.3 MB；超出部分为原生标准控件与暗色主题所需的系统共享 DLL 页面（comctl32/uxtheme 等），私有驻留仅比裸窗口高约 0.3 MB。已如实记录，后续如需压线可在 P5 评估延迟加载或精简主题调用。**已评估（2026-12-31）**：本机（VMware SVGA 虚拟显卡）release 隐藏启动实测空闲 WS 15.5–18.3 MB、Private WS 3.1–3.9 MB、线程 4–10、句柄 198–314，加载模块含 comctl32 / uxtheme / dwmapi / IMM32 / winhttp；comctl32 与 uxtheme 来自 `InitCommonControlsEx` / `SetWindowTheme`（EDIT 输入法与暗色主题所需），dwmapi 用于暗色标题栏，均属功能必需；WinHTTP 仅更新时使用，延迟加载收益仅在测量噪声量级，不做「清空 Working Set」之类假优化。结论：接受现状，不再压线。
+- 本机仅 `Generic Non-PnP Monitor` 单屏（`Win32_VideoController`：VMware SVGA 3D，1920×1080@60，系统暗色主题、单 DPI，2026-12-31 复核）：无物理 DDC 面板与多屏，双屏 / 不同 DPI / 浅色主题走查、真实 DDC 写亮度与拓扑熄灭 / 接回、主屏交接弹窗的真实设备路径**无法在本机执行**，保留为需物理硬件的验收项；对应交互仅通过单元测试与沙箱 / 种子配置截图走查验证。
+- 已收口（2026-12-31）：更新检查已接入（§13.4）；原 Python 版独有的其余命令行命令明确不在支持面（§1.1），`mb-cli` 已删除；诊断日志未实现，v2.17.4 移除假开关，并从配置 schema 移除 `diag_log` 键（旧 `config.json` 中该键按未知键忽略）；旧配置 / 任务迁移与 Python 回退演练见 §13.3。
 
 ### 12.4 自绘 UI 对齐 v3 设计稿（2026-12-30，同日迭代，取代 12.1 的标准控件视图层）
 
@@ -351,7 +351,7 @@ Stop-Process -Id $p.Id -Force
   - `cargo test -p mb-update --offline`：**16 passed / 0 failed**（`ready` 8、`apply` 6、`tests/apply_flow.rs` 4 条沙箱假 exe 验收）。
   - 沙箱假 exe（rustc 现场编译）三路径实测：ready → **exit 0**，新 exe 就位，`.old`/暂存目录/握手文件全清；新版启动即 `exit 1` → **exit 7**，旧 exe 字节恢复、无 `.old` 残留、日志记 `ExitCode=1`；新版长睡不发握手 → **exit 8**（配置 700ms 超时时限内结束、不等假 exe 睡完），旧 exe 字节恢复。另有 `launch()` 自复制 `update\apply.exe` 并跑通全流程的沙箱用例。
   - 真实 release exe 端到端沙箱（`MB_CONFIG_DIR` 独立配置目录，种子配置 `enabled=false`，不碰真实配置/计划任务）：`--stage-update` → 自复制 `update\apply.exe`（727,040 B）→ 等旧进程退出 → 换版 → 新 GUI（PID 变化）启动并写握手 → 日志「更新完成：2.16.9，新进程 PID …」，全程 **303 ms**；结束后应用目录只余 `MonitorBrightness.exe` 与 `update\{apply.exe,apply.log}`，`.old`、暂存目录、握手文件均无残留。
-- 本次未纳入（保持占位，另行排期）：`--list/--probe/--diag/--diag-log/--diag-export/--ensure-schedule` 等 CLI 其余命令与 GUI 诊断日志；真机 DDC 写亮度、多屏/不同 DPI/浅色主题走查仍待真机。（在线拉清单/下载/解压原为占位，已于 13.4 接入。）
+- 后续收口（2026-12-31）：上述 CLI 其余命令已明确不在支持面（§1.1）；GUI 诊断日志与 `diag_log` 键已移除；在线更新已于 §13.4 接入；真机 DDC 写亮度、多屏 / 不同 DPI / 浅色主题走查仍受物理硬件限制（本机为 VMware 虚拟显卡 + 通用非即插即用监视器，见 §12.3）。
 
 ### 13.2 单 exe 发布流程与资源门槛复测
 

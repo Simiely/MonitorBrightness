@@ -70,6 +70,64 @@ fn primary_anchor(active_rows: &[ccd::RawPathRow], anchors: &[String]) -> Option
     None
 }
 
+fn screen_label(anchor: &str, friendly: &str, gdi: &str) -> String {
+    if !friendly.is_empty() {
+        friendly.to_string()
+    } else if !gdi.is_empty() {
+        gdi.to_string()
+    } else {
+        anchor.to_string()
+    }
+}
+
+fn side_align_for(
+    anchor: &str,
+    prim: &str,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    pw: geometry::Rect,
+) -> (Side, Align) {
+    if anchor == prim {
+        return (Side::Right, Align::Top);
+    }
+    let left = (x as f64) + (w as f64) / 2.0 < (pw.0 as f64) + (pw.2 as f64) / 2.0;
+    let side = if left { Side::Left } else { Side::Right };
+    let d_top = (y - pw.1).abs();
+    let d_bottom = ((y + h) - (pw.1 + pw.3)).abs();
+    let align = if d_top <= d_bottom {
+        Align::Top
+    } else {
+        Align::Bottom
+    };
+    (side, align)
+}
+
+fn screen_display_size(dev: &str, vdd: bool, w0: i32, h0: i32) -> (i32, i32, u32) {
+    let (mut w, mut h, mut hz) = (w0, h0, 0u32);
+    if vdd {
+        if let Some(cur) = display_mode::current_mode(dev) {
+            hz = cur.2;
+            if w == 0 || h == 0 {
+                w = cur.0 as i32;
+                h = cur.1 as i32;
+            }
+        } else if w == 0 || h == 0 {
+            if let Some(&(mw, mh, mhz)) = display_mode::list_modes(dev).last() {
+                w = mw as i32;
+                h = mh as i32;
+                hz = mhz;
+            }
+        }
+    } else if !dev.is_empty() {
+        if let Some(cur) = display_mode::current_mode(dev) {
+            hz = cur.2;
+        }
+    }
+    (w, h, hz)
+}
+
 fn active_screen_entry(
     anchor: &str,
     active_rows: &[ccd::RawPathRow],
@@ -78,18 +136,8 @@ fn active_screen_entry(
     pw: geometry::Rect,
     bright: &BTreeMap<String, Option<u32>>,
 ) -> SnapshotScreen {
-    let (x, y, w, h) = layout.get(anchor).copied().unwrap_or((0, 0, 0, 0));
-    let (mut w, mut h) = (w, h);
-    let (side, align) = if anchor == prim {
-        (Side::Right, Align::Top)
-    } else {
-        let left = (x as f64) + (w as f64) / 2.0 < (pw.0 as f64) + (pw.2 as f64) / 2.0;
-        let side = if left { Side::Left } else { Side::Right };
-        let d_top = (y - pw.1).abs();
-        let d_bottom = ((y + h) - (pw.1 + pw.3)).abs();
-        let align = if d_top <= d_bottom { Align::Top } else { Align::Bottom };
-        (side, align)
-    };
+    let (x, y, w0, h0) = layout.get(anchor).copied().unwrap_or((0, 0, 0, 0));
+    let (side, align) = side_align_for(anchor, prim, x, y, w0, h0, pw);
     let Some(row) = row_for(active_rows, anchor) else {
         return SnapshotScreen {
             anchor: anchor.to_string(),
@@ -102,50 +150,22 @@ fn active_screen_entry(
             primary: anchor == prim,
             side,
             align,
-            w: w.max(0) as u32,
-            h: h.max(0) as u32,
+            w: w0.max(0) as u32,
+            h: h0.max(0) as u32,
         };
     };
-    let vdd = row.vdd;
     let dev = row.gdi.clone();
-    let mut hz = 0u32;
-    if vdd {
-        if let Some(cur) = display_mode::current_mode(&dev) {
-            hz = cur.2;
-            if w == 0 || h == 0 {
-                w = cur.0 as i32;
-                h = cur.1 as i32;
-            }
-        } else if w == 0 || h == 0 {
-            if let Some(&(mw, mh, mhz)) = display_mode::list_modes(&dev).last() {
-                w = mw as i32;
-                h = mh as i32;
-                hz = mhz;
-            }
-        }
-    } else if !dev.is_empty() {
-        if let Some(cur) = display_mode::current_mode(&dev) {
-            hz = cur.2;
-        }
-    }
-    let level = if vdd {
+    let (w, h, hz) = screen_display_size(&dev, row.vdd, w0, h0);
+    let level = if row.vdd {
         50
     } else {
         bright.get(anchor).copied().flatten().unwrap_or(50) as u8
     };
     SnapshotScreen {
         anchor: anchor.to_string(),
-        label: if row.friendly.is_empty() {
-            if row.gdi.is_empty() {
-                anchor.to_string()
-            } else {
-                row.gdi.clone()
-            }
-        } else {
-            row.friendly.clone()
-        },
+        label: screen_label(anchor, &row.friendly, &row.gdi),
         dev,
-        vdd,
+        vdd: row.vdd,
         hz,
         active: true,
         level,
@@ -183,8 +203,45 @@ pub fn capture_layout(name: &str) -> Result<SnapshotTemplate, String> {
         .iter()
         .map(|a| active_screen_entry(a, &active_rows, &layout, &prim, pw, &bright))
         .collect();
+    append_disconnected_screens(rows, &mut screens);
+    Ok(SnapshotTemplate {
+        id: mb_config::snapshot_task_id(None),
+        name: name.to_string(),
+        screens,
+    })
+}
 
-    // 断开但连着的屏（含虚拟屏）
+fn disconnected_screen(r: &ccd::RawPathRow) -> SnapshotScreen {
+    let (w, h, hz) = if r.vdd {
+        let cur = display_mode::current_mode(&r.gdi);
+        match cur {
+            Some(m) => (m.0 as i32, m.1 as i32, m.2),
+            None => match display_mode::list_modes(&r.gdi).last() {
+                Some(&(mw, mh, mhz)) => (mw as i32, mh as i32, mhz),
+                None => (0, 0, 0),
+            },
+        }
+    } else {
+        (0, 0, 0)
+    };
+    SnapshotScreen {
+        anchor: r.anchor.clone(),
+        label: screen_label(&r.anchor, &r.friendly, &r.gdi),
+        dev: r.gdi.clone(),
+        vdd: r.vdd,
+        hz,
+        active: false,
+        level: if r.vdd { 0 } else { 50 },
+        primary: false,
+        side: Side::Right,
+        align: Align::Top,
+        w: w.max(0) as u32,
+        h: h.max(0) as u32,
+    }
+}
+
+/// 断开但连着的屏（含虚拟屏）也要写进快照，保证日后能原样接回。
+fn append_disconnected_screens(rows: &[ccd::RawPathRow], screens: &mut Vec<SnapshotScreen>) {
     let mut seen: BTreeSet<String> = screens.iter().map(|s| s.anchor.clone()).collect();
     for r in rows {
         if r.anchor.is_empty() || !r.connected || r.active {
@@ -193,45 +250,50 @@ pub fn capture_layout(name: &str) -> Result<SnapshotTemplate, String> {
         if !seen.insert(r.anchor.clone()) {
             continue;
         }
-        let dev = r.gdi.clone();
-        let mut w = 0i32;
-        let mut h = 0i32;
-        let mut hz = 0u32;
-        if r.vdd {
-            if let Some(cur) = display_mode::current_mode(&dev) {
-                (w, h, hz) = (cur.0 as i32, cur.1 as i32, cur.2);
-            } else if let Some(&(mw, mh, mhz)) = display_mode::list_modes(&dev).last() {
-                (w, h, hz) = (mw as i32, mh as i32, mhz);
-            }
-        }
-        screens.push(SnapshotScreen {
-            anchor: r.anchor.clone(),
-            label: if r.friendly.is_empty() {
-                if r.gdi.is_empty() {
-                    r.anchor.clone()
-                } else {
-                    r.gdi.clone()
-                }
-            } else {
-                r.friendly.clone()
-            },
-            dev,
-            vdd: r.vdd,
-            hz,
-            active: false,
-            level: if r.vdd { 0 } else { 50 },
-            primary: false,
-            side: Side::Right,
-            align: Align::Top,
-            w: w.max(0) as u32,
-            h: h.max(0) as u32,
-        });
+        screens.push(disconnected_screen(r));
     }
-    Ok(SnapshotTemplate {
-        id: mb_config::snapshot_task_id(None),
-        name: name.to_string(),
-        screens,
-    })
+}
+
+fn apply_one_screen_mode(
+    s: &SnapshotScreen,
+    dev: &str,
+    cur: Option<(u32, u32, u32)>,
+) -> Option<(i32, String)> {
+    let label = if s.label.is_empty() {
+        s.anchor.clone()
+    } else {
+        s.label.clone()
+    };
+    let (w, h) = (s.w, s.h);
+    if !s.vdd {
+        if s.hz == 0 {
+            return None;
+        }
+        if w > 0 && h > 0 {
+            if let Some(c) = cur {
+                if c.0 == w && c.1 == h && c.2 == s.hz {
+                    return None;
+                }
+            }
+            let (ok, err) = display_mode::set_mode(dev, w as i32, h as i32, s.hz as i32);
+            return (!ok).then(|| (-1, format!("{label} 模式未写入：{err}")));
+        }
+        let (ok, msg, _actual) = display_mode::set_refresh(dev, s.hz as i32);
+        if !ok {
+            return Some((-1, format!("{label} 刷新率未写入：{msg}")));
+        }
+        return (!msg.is_empty()).then(|| (-1, format!("{label}：{msg}")));
+    }
+    if w == 0 || h == 0 {
+        return None;
+    }
+    if let Some(c) = cur {
+        if c.0 == w && c.1 == h && (s.hz == 0 || c.2 == s.hz) {
+            return None;
+        }
+    }
+    let (ok, err) = display_mode::set_mode(dev, w as i32, h as i32, s.hz as i32);
+    (!ok).then(|| (-1, format!("{label} 分辨率未写入：{err}")))
 }
 
 fn apply_modes_details(screens: &[SnapshotScreen]) -> Vec<(i32, String)> {
@@ -244,54 +306,13 @@ fn apply_modes_details(screens: &[SnapshotScreen]) -> Vec<(i32, String)> {
             .map(|r| r.gdi.clone())
             .filter(|g| !g.is_empty())
             .unwrap_or_else(|| s.dev.clone());
-        let hz = s.hz;
         let cur = if dev.is_empty() {
             None
         } else {
             display_mode::current_mode(&dev)
         };
-        let label = if s.label.is_empty() {
-            s.anchor.clone()
-        } else {
-            s.label.clone()
-        };
-        if !s.vdd {
-            if hz == 0 {
-                continue;
-            }
-            let (w, h) = (s.w, s.h);
-            if w > 0 && h > 0 {
-                if let Some(c) = cur {
-                    if c.0 == w && c.1 == h && c.2 == hz {
-                        continue;
-                    }
-                }
-                let (ok, err) = display_mode::set_mode(&dev, w as i32, h as i32, hz as i32);
-                if !ok {
-                    errs.push((-1, format!("{label} 模式未写入：{err}")));
-                }
-                continue;
-            }
-            let (ok, msg, _actual) = display_mode::set_refresh(&dev, hz as i32);
-            if !ok {
-                errs.push((-1, format!("{label} 刷新率未写入：{msg}")));
-            } else if !msg.is_empty() {
-                errs.push((-1, format!("{label}：{msg}")));
-            }
-            continue;
-        }
-        let (w, h) = (s.w, s.h);
-        if w == 0 || h == 0 {
-            continue;
-        }
-        if let Some(c) = cur {
-            if c.0 == w && c.1 == h && (hz == 0 || c.2 == hz) {
-                continue;
-            }
-        }
-        let (ok, err) = display_mode::set_mode(&dev, w as i32, h as i32, hz as i32);
-        if !ok {
-            errs.push((-1, format!("{label} 分辨率未写入：{err}")));
+        if let Some(e) = apply_one_screen_mode(s, &dev, cur) {
+            errs.push(e);
         }
     }
     errs
@@ -307,6 +328,72 @@ fn cfg_topology(cfg: &Config) -> TopologyConfig {
             .collect(),
         window_follow: cfg.window_follow,
     }
+}
+
+type Positions = BTreeMap<String, (i64, i64, i64, i64)>;
+
+fn pos_rects(positions: &Positions) -> BTreeMap<String, geometry::Rect> {
+    positions
+        .iter()
+        .map(|(k, v)| (k.clone(), (v.0 as i32, v.1 as i32, v.2 as i32, v.3 as i32)))
+        .collect()
+}
+
+fn target_topology(wanted: &[String], positions: &Positions, follow: bool) -> TopologyConfig {
+    TopologyConfig {
+        monitor_anchors: wanted.to_vec(),
+        monitor_positions: pos_rects(positions),
+        window_follow: follow,
+    }
+}
+
+fn extra_screens(rows: &[ccd::TopologyRow], wanted: &[String]) -> Vec<String> {
+    let current: BTreeSet<String> = rows
+        .iter()
+        .filter(|r| r.active && r.connected)
+        .map(|r| r.anchor.clone())
+        .collect();
+    let wanted_set: BTreeSet<&str> = wanted.iter().map(String::as_str).collect();
+    current
+        .into_iter()
+        .filter(|a| !wanted_set.contains(a.as_str()))
+        .collect()
+}
+
+fn disconnect_extra(extra: &[String], cfg: &Config) -> Vec<(i32, String)> {
+    if extra.is_empty() {
+        return Vec::new();
+    }
+    let idxs = topology::topology_indices_for_anchors(extra, true);
+    if idxs.is_empty() {
+        return vec![(
+            -1,
+            format!("多余屏未找到对应显示器：{}（已跳过断开）", extra.join(", ")),
+        )];
+    }
+    let mut tcfg = cfg_topology(cfg);
+    let (_ok, e) = topology::topology_off(&idxs, Some(&mut tcfg), None, true);
+    e
+}
+
+fn apply_brightness(active: &[SnapshotScreen]) -> Vec<(i32, String)> {
+    let mut errs: Vec<(i32, String)> = Vec::new();
+    for s in active {
+        if s.vdd {
+            continue;
+        }
+        let idxs = topology::topology_indices_for_anchors(std::slice::from_ref(&s.anchor), false);
+        if idxs.is_empty() {
+            let label = if s.label.is_empty() { s.anchor.clone() } else { s.label.clone() };
+            errs.push((-1, format!("{label} 未接回，亮度未写")));
+            continue;
+        }
+        match ddc::set_brightness_many(&idxs, s.level) {
+            Ok((_ok, e)) => errs.extend(e.into_iter().map(|(i, msg)| (i as i32, msg))),
+            Err(e) => errs.push((-1, e)),
+        }
+    }
+    errs
 }
 
 /// 执行快照模板：摘掉多余屏 → 接回目标屏 → 写模式 → 写位置 → 写亮度。
@@ -328,75 +415,18 @@ pub fn apply_template(tpl: &SnapshotTemplate, cfg: &Config) -> (Vec<String>, Vec
     let positions = layout_positions(tpl);
     let wanted: Vec<String> = active.iter().map(|s| s.anchor.clone()).collect();
     let rows = ccd::ccd_probe_topology();
-    let current: BTreeSet<String> = rows
-        .iter()
-        .filter(|r| r.active && r.connected)
-        .map(|r| r.anchor.clone())
-        .collect();
-    let wanted_set: BTreeSet<String> = wanted.iter().cloned().collect();
-    let extra: Vec<String> = current
-        .iter()
-        .filter(|a| !wanted_set.contains(*a))
-        .cloned()
-        .collect();
-    let mut errs: Vec<(i32, String)> = Vec::new();
-    if !extra.is_empty() {
-        let idxs = topology::topology_indices_for_anchors(&extra, true);
-        if !idxs.is_empty() {
-            let mut tcfg = cfg_topology(cfg);
-            let (_ok, e) = topology::topology_off(&idxs, Some(&mut tcfg), None, true);
-            errs.extend(e);
-        } else {
-            errs.push((
-                -1,
-                format!("多余屏未找到对应显示器：{}（已跳过断开）", extra.join(", ")),
-            ));
-        }
-    }
-    let tcfg2 = TopologyConfig {
-        monitor_anchors: wanted.clone(),
-        monitor_positions: positions
-            .iter()
-            .map(|(k, v)| (k.clone(), (v.0 as i32, v.1 as i32, v.2 as i32, v.3 as i32)))
-            .collect(),
-        window_follow: cfg.window_follow,
-    };
+    let extra = extra_screens(&rows, &wanted);
+    let mut errs = disconnect_extra(&extra, cfg);
+    let tcfg2 = target_topology(&wanted, &positions, cfg.window_follow);
     let outcome = topology::topology_on(&wanted, Some(&tcfg2), true);
     errs.extend(outcome.errs);
 
     let active_owned: Vec<SnapshotScreen> = active.iter().map(|s| (*s).clone()).collect();
     errs.extend(apply_modes_details(&active_owned));
-
-    let pos_rects: BTreeMap<String, geometry::Rect> = positions
-        .iter()
-        .map(|(k, v)| (k.clone(), (v.0 as i32, v.1 as i32, v.2 as i32, v.3 as i32)))
-        .collect();
-    if let Err(perr) = geometry::ccd_apply_positions(&pos_rects) {
+    if let Err(perr) = geometry::ccd_apply_positions(&pos_rects(&positions)) {
         errs.push((-1, perr));
     }
-
-    for s in &active_owned {
-        if s.vdd {
-            continue;
-        }
-        let idxs = topology::topology_indices_for_anchors(std::slice::from_ref(&s.anchor), false);
-        if idxs.is_empty() {
-            let label = if s.label.is_empty() {
-                s.anchor.clone()
-            } else {
-                s.label.clone()
-            };
-            errs.push((-1, format!("{label} 未接回，亮度未写")));
-            continue;
-        }
-        match ddc::set_brightness_many(&idxs, s.level) {
-            Ok((_ok, e)) => {
-                errs.extend(e.into_iter().map(|(i, msg)| (i as i32, msg)));
-            }
-
-            Err(e) => errs.push((-1, e)),
-        }
-    }
+    errs.extend(apply_brightness(&active_owned));
     if errs.is_empty() {
         (wanted, errs)
     } else {

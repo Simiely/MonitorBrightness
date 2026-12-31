@@ -219,6 +219,40 @@ pub fn list_refresh_rates(dev: &str, width: Option<u32>, height: Option<u32>) ->
 /// - 只写 DM_DISPLAYFREQUENCY，其余字段沿用当前 DEVMODE；
 /// - 个别驱动要求同时带宽高，失败后用当前宽高重试一次（分辨率不变）；
 /// - 写完回读，返回系统实际生效的值；回读与请求不一致时在说明里点明。
+fn apply_refresh(dev: &str, width: u32, height: u32, hz: u32, old_hz: u32) -> (bool, String, u32) {
+    let wide = to_wide(dev);
+    let Some(mut dm) = enum_mode(&wide, ENUM_CURRENT_SETTINGS) else {
+        return (false, "读不到当前显示模式".to_string(), 0);
+    };
+    dm.dmDisplayFrequency = hz;
+    dm.dmFields = DEVMODE_FIELD_FLAGS(DM_DISPLAYFREQUENCY);
+    let mut rc = apply_mode(&wide, &dm);
+    if rc != 0 {
+        // 重试：重新取当前 DEVMODE，补上当前宽高（分辨率本身不变）。
+        let Some(mut retry) = enum_mode(&wide, ENUM_CURRENT_SETTINGS) else {
+            return (false, "读不到当前显示模式".to_string(), 0);
+        };
+        retry.dmPelsWidth = width;
+        retry.dmPelsHeight = height;
+        retry.dmDisplayFrequency = hz;
+        retry.dmFields =
+            DEVMODE_FIELD_FLAGS(DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY);
+        rc = apply_mode(&wide, &retry);
+    }
+    if rc != 0 {
+        return (false, reject_refresh_message(rc), old_hz);
+    }
+    let actual = current_mode(dev).map(|m| m.2).unwrap_or(0);
+    if actual != 0 && actual != hz {
+        return (
+            true,
+            format!("系统实际生效 {actual} Hz（请求 {hz} Hz）"),
+            actual,
+        );
+    }
+    (true, String::new(), if actual != 0 { actual } else { hz })
+}
+
 pub fn set_refresh(dev: &str, hz: i32) -> (bool, String, u32) {
     let dev = dev_name(dev);
     if dev.is_empty() {
@@ -254,35 +288,5 @@ pub fn set_refresh(dev: &str, hz: i32) -> (bool, String, u32) {
     if old_hz == hz {
         return (true, String::new(), old_hz);
     }
-    let wide = to_wide(&dev);
-    let Some(mut dm) = enum_mode(&wide, ENUM_CURRENT_SETTINGS) else {
-        return (false, "读不到当前显示模式".to_string(), 0);
-    };
-    dm.dmDisplayFrequency = hz;
-    dm.dmFields = DEVMODE_FIELD_FLAGS(DM_DISPLAYFREQUENCY);
-    let mut rc = apply_mode(&wide, &dm);
-    if rc != 0 {
-        // 重试：重新取当前 DEVMODE，补上当前宽高（分辨率本身不变）。
-        let Some(mut retry) = enum_mode(&wide, ENUM_CURRENT_SETTINGS) else {
-            return (false, "读不到当前显示模式".to_string(), 0);
-        };
-        retry.dmPelsWidth = width;
-        retry.dmPelsHeight = height;
-        retry.dmDisplayFrequency = hz;
-        retry.dmFields =
-            DEVMODE_FIELD_FLAGS(DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY);
-        rc = apply_mode(&wide, &retry);
-    }
-    if rc != 0 {
-        return (false, reject_refresh_message(rc), old_hz);
-    }
-    let actual = current_mode(&dev).map(|m| m.2).unwrap_or(0);
-    if actual != 0 && actual != hz {
-        return (
-            true,
-            format!("系统实际生效 {actual} Hz（请求 {hz} Hz）"),
-            actual,
-        );
-    }
-    (true, String::new(), if actual != 0 { actual } else { hz })
+    apply_refresh(&dev, width, height, hz, old_hz)
 }

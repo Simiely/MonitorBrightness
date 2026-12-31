@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### 2026-12-31 · 架构收尾：配置清理、合同收口、Working Set 评估与规模守卫零例外
+
+- **配置清理**：`diag_log` 从配置 schema 移除（`SETTING_KEYS` 16 → 15；旧 `config.json` 里的该键按未知键忽略并在下次保存时丢弃），`mb-config` 测试同步收敛。
+- **合同收口**：`docs/Rust原生重构合同.md` §11.3 / §12.3 / §13.1 的陈旧待办条目按现状收口；本机只读硬件核实（`Win32_VideoController` = VMware SVGA 3D，`HKLM\SYSTEM\CurrentControlSet\Enum\DISPLAY` 仅 `Default_Monitor`）记录为物理 DDC / 多屏真机验收无法在本机执行。
+- **Working Set 评估**：release 隐藏启动实测空闲 WS 15.5–18.3 MB、Private WS 3.1–3.9 MB、线程 4–10、句柄 198–314；加载模块（comctl32 / uxtheme / dwmapi / IMM32 / winhttp）均为功能必需，延迟加载收益在测量噪声量级，结论接受现状、不再压线（记录于合同 §12.3）。
+- **规模守卫零例外**：清空 `FILE_LINE_EXCEPTIONS`（6 → 0）与 `FN_LINE_EXCEPTIONS`（39 → 0）：`topology.rs` / `task_scheduler.rs` / `ccd.rs` / `ui.rs` / `app.rs` / `dialogs.rs` 拆为模块目录（`topology/{mod,plan,off,on}`、`task_scheduler/{mod,com,xml,client}`、`ccd/{mod,snapshot}`、`ui/{mod,window,controls}`、`app/{mod,core,actions,update,paint,paint_dock,input}`、`dialogs/{mod,settings,schedule,heir,rename,quick}`），全部超长函数拆成 ≤ 60 行的辅助函数（纯函数抽取，文案与行为不变）。
+- **验证**：`cargo test --workspace --locked --offline` 155 passed / 0 failed / 1 ignored（共 156 条）；`cargo clippy --workspace --all-targets --locked --offline -- -D warnings` 0 警告；`cargo test -p mb-ui --test architecture --locked --offline` 5 passed；`py -3.12 tools/repo-kit/check_repo.py --root .` → `REPO CHECK: PASS`；release exe 890,880 B（≤ 3 MB）。
+
 ### 2026-12-31 · 刷新路径合并为单快照（性能）
 
 - **问题**：一次界面刷新（启动 / 改亮度 / 熄亮屏 / 应用场景后）分别调用 `list_monitors`、`live_screens`、`screen_verdict`，重复触发 4 次 DDC 枚举、4 次 CCD 拓扑探查、2 轮亮度读取。

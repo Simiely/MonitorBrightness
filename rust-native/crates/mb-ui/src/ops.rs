@@ -72,166 +72,182 @@ fn format_errs(errs: &[(i32, String)]) -> Vec<String> {
         .collect()
 }
 
+fn op_refresh(cfg: &Config) -> OpOutcome {
+    let snap = monitors::snapshot(cfg);
+    let message = if snap.monitors.is_empty() {
+        "未检测到支持 DDC/CI 的显示器".to_string()
+    } else {
+        format!("已读取 {} 台显示器", snap.monitors.len())
+    };
+    OpOutcome {
+        message,
+        monitors: Some(snap.monitors),
+        live: Some(snap.live),
+        verdict: Some(snap.verdict),
+        ..Default::default()
+    }
+}
+
+fn op_set_level(indices: &[u32], level: u8) -> OpOutcome {
+    let mut hw = Win32Hardware;
+    let res = hw.set_brightness_many(indices, level);
+    let errors = format_errs(&res.errs);
+    OpOutcome {
+        message: if res.success() {
+            format!("亮度已设置为 {level}%（已写回 {} 台显示器）", res.ok.len())
+        } else {
+            "设置亮度失败".to_string()
+        },
+        errors,
+        needs_refresh: true,
+        ..Default::default()
+    }
+}
+
+fn op_screen_off(cfg: &Config, indices: &[u32], heir: Option<&str>) -> OpOutcome {
+    let mut c2 = cfg.clone();
+    let hw = Win32Hardware;
+    let res = hw.screen_off_with_heir(&mut c2, indices, heir);
+    let errors = format_errs(&res.errs);
+    let new_positions = if c2.monitor_positions != cfg.monitor_positions {
+        Some(c2.monitor_positions.clone())
+    } else {
+        None
+    };
+    let ok = res.success();
+    OpOutcome {
+        message: if ok {
+            "已熄灭所选显示器".to_string()
+        } else {
+            "熄灭失败".to_string()
+        },
+        errors,
+        new_positions,
+        needs_refresh: true,
+        ..Default::default()
+    }
+}
+
+fn op_screen_on(cfg: &Config, indices: &[u32]) -> OpOutcome {
+    let mut hw = Win32Hardware;
+    let res = hw.screen_on(cfg, indices);
+    let errors = format_errs(&res.errs);
+    let ok = res.success();
+    OpOutcome {
+        message: if ok {
+            "已点亮所选显示器".to_string()
+        } else {
+            "点亮失败".to_string()
+        },
+        errors,
+        needs_refresh: true,
+        ..Default::default()
+    }
+}
+
+fn op_apply_template(template: &SnapshotTemplate, cfg: &Config) -> OpOutcome {
+    let (_ok, errs) = snapshot::apply_template(template, cfg);
+    let errors = format_errs(&errs);
+    let ok = errors.is_empty();
+    OpOutcome {
+        message: if ok {
+            format!("已切换到场景「{}」", template.name)
+        } else {
+            "切换场景完成，但有失败项".to_string()
+        },
+        errors,
+        needs_refresh: true,
+        ..Default::default()
+    }
+}
+
+fn op_capture_template() -> OpOutcome {
+    match snapshot::capture_layout("布局模板") {
+        Ok(tpl) => OpOutcome {
+            message: "已抓取当前布局".to_string(),
+            captured: Some(tpl),
+            ..Default::default()
+        },
+        Err(e) => OpOutcome {
+            message: "抓取布局失败".to_string(),
+            errors: vec![e],
+            ..Default::default()
+        },
+    }
+}
+
+fn op_sync_tasks(c: &Config, enabled: bool, allow_disable: bool) -> OpOutcome {
+    let plans = snapshot::task_plans(c);
+    let client = TaskSchedulerClient::new(None);
+    let r = client.apply_snapshots(&plans, enabled, allow_disable);
+    let pruned = r
+        .report
+        .as_ref()
+        .map(|rep| rep.pruned.clone())
+        .unwrap_or_default();
+    let message = if r.ok && r.wrote && enabled && !plans.is_empty() {
+        "计划任务已按当前配置更新".to_string()
+    } else if r.ok && r.wrote {
+        "本安装创建的计划任务已清理".to_string()
+    } else {
+        r.message.clone()
+    };
+    OpOutcome {
+        message,
+        tasks: Some((r.ok, r.wrote, pruned)),
+        errors: if r.ok { Vec::new() } else { vec![r.message] },
+        ..Default::default()
+    }
+}
+
+fn op_startup_sync(c: &Config) -> OpOutcome {
+    let plans = snapshot::task_plans(c);
+    let client = TaskSchedulerClient::new(None);
+    match client.sync_snapshots(&plans, c.enabled) {
+        Ok(r) => OpOutcome {
+            message: r.message.clone(),
+            tasks: Some((r.ok, r.wrote, Vec::new())),
+            errors: if r.ok { Vec::new() } else { vec![r.message] },
+            ..Default::default()
+        },
+        Err(e) => OpOutcome {
+            message: "计划任务自检失败".to_string(),
+            tasks: Some((false, false, Vec::new())),
+            errors: vec![e.to_string()],
+            ..Default::default()
+        },
+    }
+}
+
+fn op_plan_status() -> OpOutcome {
+    let client = TaskSchedulerClient::new(None);
+    match client.query_snapshot_status_entries() {
+        Ok(entries) => OpOutcome {
+            plan_status: Some(entries),
+            ..Default::default()
+        },
+        Err(e) => OpOutcome {
+            errors: vec![e.to_string()],
+            ..Default::default()
+        },
+    }
+}
+
 /// 执行一个操作（无 UI 依赖，可在线程或测试里直接调用）。
 pub fn run_op(op: Op, cfg: &Config) -> OpOutcome {
     match op {
-        Op::Refresh => {
-            let snap = monitors::snapshot(cfg);
-            let message = if snap.monitors.is_empty() {
-                "未检测到支持 DDC/CI 的显示器".to_string()
-            } else {
-                format!("已读取 {} 台显示器", snap.monitors.len())
-            };
-            OpOutcome {
-                message,
-                monitors: Some(snap.monitors),
-                live: Some(snap.live),
-                verdict: Some(snap.verdict),
-                ..Default::default()
-            }
-        }
-        Op::SetLevel { indices, level } => {
-            let mut hw = Win32Hardware;
-            let res = hw.set_brightness_many(&indices, level);
-            let errors = format_errs(&res.errs);
-            OpOutcome {
-                message: if res.success() {
-                    format!("亮度已设置为 {level}%（已写回 {} 台显示器）", res.ok.len())
-                } else {
-                    "设置亮度失败".to_string()
-                },
-                errors,
-                needs_refresh: true,
-                ..Default::default()
-            }
-        }
-        Op::ScreenOff { indices, heir } => {
-            let mut c2 = cfg.clone();
-            let hw = Win32Hardware;
-            let res = hw.screen_off_with_heir(&mut c2, &indices, heir.as_deref());
-            let errors = format_errs(&res.errs);
-            let new_positions = if c2.monitor_positions != cfg.monitor_positions {
-                Some(c2.monitor_positions.clone())
-            } else {
-                None
-            };
-            let ok = res.success();
-            OpOutcome {
-                message: if ok {
-                    "已熄灭所选显示器".to_string()
-                } else {
-                    "熄灭失败".to_string()
-                },
-                errors,
-                new_positions,
-                needs_refresh: true,
-                ..Default::default()
-            }
-        }
-        Op::ScreenOn { indices } => {
-            let mut hw = Win32Hardware;
-            let res = hw.screen_on(cfg, &indices);
-            let errors = format_errs(&res.errs);
-            let ok = res.success();
-            OpOutcome {
-                message: if ok {
-                    "已点亮所选显示器".to_string()
-                } else {
-                    "点亮失败".to_string()
-                },
-                errors,
-                needs_refresh: true,
-                ..Default::default()
-            }
-        }
-        Op::ApplyTemplate { template } => {
-            let (_ok, errs) = snapshot::apply_template(&template, cfg);
-            let errors = format_errs(&errs);
-            let ok = errors.is_empty();
-            OpOutcome {
-                message: if ok {
-                    format!("已切换到场景「{}」", template.name)
-                } else {
-                    "切换场景完成，但有失败项".to_string()
-                },
-                errors,
-                needs_refresh: true,
-                ..Default::default()
-            }
-        }
-        Op::CaptureTemplate => match snapshot::capture_layout("布局模板") {
-            Ok(tpl) => OpOutcome {
-                message: "已抓取当前布局".to_string(),
-                captured: Some(tpl),
-                ..Default::default()
-            },
-            Err(e) => OpOutcome {
-                message: "抓取布局失败".to_string(),
-                errors: vec![e],
-                ..Default::default()
-            },
-        },
+        Op::Refresh => op_refresh(cfg),
+        Op::SetLevel { indices, level } => op_set_level(&indices, level),
+        Op::ScreenOff { indices, heir } => op_screen_off(cfg, &indices, heir.as_deref()),
+        Op::ScreenOn { indices } => op_screen_on(cfg, &indices),
+        Op::ApplyTemplate { template } => op_apply_template(&template, cfg),
+        Op::CaptureTemplate => op_capture_template(),
         Op::SyncTasks {
             cfg: c,
             enabled,
             allow_disable,
-        } => {
-            let plans = snapshot::task_plans(&c);
-            let client = TaskSchedulerClient::new(None);
-            let r = client.apply_snapshots(&plans, enabled, allow_disable);
-            let pruned = r
-                .report
-                .as_ref()
-                .map(|rep| rep.pruned.clone())
-                .unwrap_or_default();
-            let message = if r.ok && r.wrote && enabled && !plans.is_empty() {
-                "计划任务已按当前配置更新".to_string()
-            } else if r.ok && r.wrote {
-                "本安装创建的计划任务已清理".to_string()
-            } else {
-                r.message.clone()
-            };
-            OpOutcome {
-                message,
-                tasks: Some((r.ok, r.wrote, pruned)),
-                errors: if r.ok {
-                    Vec::new()
-                } else {
-                    vec![r.message]
-                },
-                ..Default::default()
-            }
-        }
-        Op::StartupSync { cfg: c } => {
-            let plans = snapshot::task_plans(&c);
-            let client = TaskSchedulerClient::new(None);
-            match client.sync_snapshots(&plans, c.enabled) {
-                Ok(r) => OpOutcome {
-                    message: r.message.clone(),
-                    tasks: Some((r.ok, r.wrote, Vec::new())),
-                    errors: if r.ok { Vec::new() } else { vec![r.message] },
-                    ..Default::default()
-                },
-                Err(e) => OpOutcome {
-                    message: "计划任务自检失败".to_string(),
-                    tasks: Some((false, false, Vec::new())),
-                    errors: vec![e.to_string()],
-                    ..Default::default()
-                },
-            }
-        }
-        Op::PlanStatus => {
-            let client = TaskSchedulerClient::new(None);
-            match client.query_snapshot_status_entries() {
-                Ok(entries) => OpOutcome {
-                    plan_status: Some(entries),
-                    ..Default::default()
-                },
-                Err(e) => OpOutcome {
-                    errors: vec![e.to_string()],
-                    ..Default::default()
-                },
-            }
-        }
+        } => op_sync_tasks(&c, enabled, allow_disable),
+        Op::StartupSync { cfg: c } => op_startup_sync(&c),
+        Op::PlanStatus => op_plan_status(),
     }
 }

@@ -149,8 +149,7 @@ impl WindowHandler for MenuDialog {
     }
 }
 
-/// 在光标处弹出深色菜单，返回选中的命令 id（0 表示取消）。
-pub fn popup(owner: Hwnd, items: &[MenuEntry]) -> u32 {
+fn build_rows(items: &[MenuEntry]) -> (Vec<Row>, i32, i32) {
     let mut rows: Vec<Row> = Vec::new();
     let mut max_w = 150;
     let mut h = PAD * 2;
@@ -173,10 +172,13 @@ pub fn popup(owner: Hwnd, items: &[MenuEntry]) -> u32 {
             }
         }
     }
-    let w = max_w.min(280);
+    (rows, max_w.min(280), h)
+}
+
+fn build_rects(rows: &[Row], w: i32) -> Vec<Rect> {
     let mut rects = Vec::with_capacity(rows.len());
     let mut y = PAD;
-    for row in &rows {
+    for row in rows {
         if row.id.is_some() {
             rects.push(Rect::new(4, y + 1, w - 8, ITEM_BOX_H));
             y += ITEM_H;
@@ -185,6 +187,13 @@ pub fn popup(owner: Hwnd, items: &[MenuEntry]) -> u32 {
             y += SEP_H;
         }
     }
+    rects
+}
+
+/// 在光标处弹出深色菜单，返回选中的命令 id（0 表示取消）。
+pub fn popup(owner: Hwnd, items: &[MenuEntry]) -> u32 {
+    let (rows, w, h) = build_rows(items);
+    let rects = build_rects(&rows, w);
     let dpi = ui::dpi_of(owner).max(96);
     let pw = ui::scale(dpi, w);
     let ph = ui::scale(dpi, h);

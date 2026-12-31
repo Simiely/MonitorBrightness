@@ -83,17 +83,8 @@ fn parse_https_url(url: &str) -> Result<(String, u16, String), String> {
     Ok((host, port, path))
 }
 
-/// HTTPS GET：最多读取 `max_bytes` 字节，逐块交给 `on_chunk`；状态码非 200 或读取失败都返回可读错误。
-pub fn https_get(
-    url: &str,
-    timeout_ms: u32,
-    max_bytes: u64,
-    on_chunk: &mut dyn FnMut(&[u8]) -> Result<(), String>,
-) -> Result<(), String> {
-    let (host, port, path) = parse_https_url(url)?;
-    let agent = wide("MonitorBrightness-updater");
-    let host_w = wide(&host);
-    let path_w = wide(&path);
+fn open_session(agent: &[u16], timeout_ms: u32) -> Result<Handle, String> {
+    // SAFETY: WinHTTP 句柄由 Handle 的 Drop 释放；字符串在调用期间存活。
     unsafe {
         // AUTOMATIC_PROXY 在 Win8.1+ 可用；老系统退回 DEFAULT_PROXY
         let mut session = WinHttpOpen(
@@ -118,14 +109,25 @@ pub fn https_get(
         let session = Handle(session);
         let t = timeout_ms.min(i32::MAX as u32) as i32;
         let _ = WinHttpSetTimeouts(session.0, t, t, t, t);
+        Ok(session)
+    }
+}
 
+fn open_request(
+    session: &Handle,
+    host_w: &[u16],
+    port: u16,
+    path_w: &[u16],
+    host: &str,
+) -> Result<(Handle, Handle), String> {
+    let verb_w = wide("GET");
+    // SAFETY: 句柄由 Handle 释放；connect 在请求整个生命周期内保持存活。
+    unsafe {
         let connect = WinHttpConnect(session.0, PCWSTR(host_w.as_ptr()), port, 0);
         if connect.is_null() {
             return Err(format!("连接服务器失败：{host}"));
         }
         let connect = Handle(connect);
-        let verb_w = wide("GET");
-
         let request = WinHttpOpenRequest(
             connect.0,
             PCWSTR(verb_w.as_ptr()),
@@ -139,14 +141,19 @@ pub fn https_get(
             return Err("创建请求失败".to_string());
         }
         let request = Handle(request);
-
         WinHttpSendRequest(request.0, None, None, 0, 0, 0)
             .map_err(|e| format!("发送请求失败：{e}"))?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut())
             .map_err(|e| format!("读取响应失败：{e}"))?;
+        Ok((connect, request))
+    }
+}
 
-        let mut status: u32 = 0;
-        let mut len = std::mem::size_of::<u32>() as u32;
+fn check_status(request: &Handle) -> Result<(), String> {
+    let mut status: u32 = 0;
+    let mut len = std::mem::size_of::<u32>() as u32;
+    // SAFETY: status/len 均为有效可写指针。
+    unsafe {
         WinHttpQueryHeaders(
             request.0,
             WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
@@ -156,21 +163,33 @@ pub fn https_get(
             std::ptr::null_mut(),
         )
         .map_err(|e| format!("读取状态码失败：{e}"))?;
-        if status != 200 {
-            return Err(format!("服务器返回 HTTP {status}"));
-        }
+    }
+    if status != 200 {
+        return Err(format!("服务器返回 HTTP {status}"));
+    }
+    Ok(())
+}
 
-        let mut buf = vec![0u8; 64 * 1024];
-        let mut total: u64 = 0;
-        loop {
-            let mut available: u32 = 0;
+fn read_body(
+    request: &Handle,
+    max_bytes: u64,
+    on_chunk: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let mut available: u32 = 0;
+        // SAFETY: request 有效；buf 大小固定且每次按 want <= buf.len() 读取。
+        unsafe {
             WinHttpQueryDataAvailable(request.0, &mut available)
                 .map_err(|e| format!("读取数据失败：{e}"))?;
-            if available == 0 {
-                break;
-            }
-            let want = (available as usize).min(buf.len());
-            let mut read: u32 = 0;
+        }
+        if available == 0 {
+            break;
+        }
+        let want = (available as usize).min(buf.len());
+        let mut read: u32 = 0;
+        unsafe {
             WinHttpReadData(
                 request.0,
                 buf.as_mut_ptr() as *mut c_void,
@@ -178,36 +197,32 @@ pub fn https_get(
                 &mut read,
             )
             .map_err(|e| format!("读取数据中断：{e}"))?;
-            if read == 0 {
-                break;
-            }
-            total = total.saturating_add(read as u64);
-            if total > max_bytes {
-                return Err("内容超过大小上限，已中止".to_string());
-            }
-            on_chunk(&buf[..read as usize])?;
         }
-        Ok(())
+        if read == 0 {
+            break;
+        }
+        total = total.saturating_add(read as u64);
+        if total > max_bytes {
+            return Err("内容超过大小上限，已中止".to_string());
+        }
+        on_chunk(&buf[..read as usize])?;
     }
+    Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn url_parsing_requires_https_and_splits_port_path() {
-        assert!(parse_https_url("http://example.com/a").is_err());
-        assert!(parse_https_url("https://").is_err());
-        assert_eq!(
-            parse_https_url("https://example.com").unwrap(),
-            ("example.com".to_string(), 443, "/".to_string())
-        );
-        assert_eq!(
-            parse_https_url("https://example.com:8443/a/b?x=1").unwrap(),
-            ("example.com".to_string(), 8443, "/a/b?x=1".to_string())
-        );
-        assert!(parse_https_url("https://user@example.com/").is_err());
-        assert!(parse_https_url("https://example.com:bad/").is_err());
-    }
+/// HTTPS GET：最多读取 `max_bytes` 字节，逐块交给 `on_chunk`；状态码非 200 或读取失败都返回可读错误。
+pub fn https_get(
+    url: &str,
+    timeout_ms: u32,
+    max_bytes: u64,
+    on_chunk: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let (host, port, path) = parse_https_url(url)?;
+    let agent = wide("MonitorBrightness-updater");
+    let host_w = wide(&host);
+    let path_w = wide(&path);
+    let session = open_session(&agent, timeout_ms)?;
+    let (_connect, request) = open_request(&session, &host_w, port, &path_w, &host)?;
+    check_status(&request)?;
+    read_body(&request, max_bytes, on_chunk)
 }

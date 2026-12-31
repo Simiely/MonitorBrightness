@@ -87,20 +87,14 @@ impl<'a> Ctx<'a> {
             .round_stroke(self.t.input_border, r.x, r.y, r.w, r.h, 4, 1);
     }
 
-    /// 通用按钮（可选左侧图标字形）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn button(
+    fn button_colors(
         &self,
-        r: Rect,
-        label: &str,
-        icon: Option<char>,
         kind: BtnKind,
         enabled: bool,
         hover: bool,
         pressed: bool,
-    ) {
+    ) -> (Color, Color, Color) {
         let t = self.t;
-        let radius = if r.h <= 26 { 4 } else { 5 };
         let (mut bg, mut border, mut fg) = match kind {
             BtnKind::Primary => (t.accent, t.accent, t.accent_fg),
             BtnKind::Normal => (t.btn_bg, t.btn_border, t.text),
@@ -148,6 +142,10 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
+        (bg, border, fg)
+    }
+
+    fn button_backdrop(&self, r: Rect, radius: i32, kind: BtnKind, bg: Color, border: Color) {
         match kind {
             BtnKind::Subtle | BtnKind::Danger => {
                 if bg != self.base || border != self.base {
@@ -162,7 +160,9 @@ impl<'a> Ctx<'a> {
                 self.c.round_stroke(border, r.x, r.y, r.w, r.h, radius, 1);
             }
         }
-        let bold = kind == BtnKind::Primary;
+    }
+
+    fn button_content(&self, r: Rect, label: &str, icon: Option<char>, fg: Color, bold: bool) {
         let fs = 12;
         match icon {
             Some(g) => {
@@ -204,6 +204,25 @@ impl<'a> Ctx<'a> {
                 );
             }
         }
+    }
+
+    /// 通用按钮（可选左侧图标字形）。
+    #[allow(clippy::too_many_arguments)]
+    pub fn button(
+        &self,
+        r: Rect,
+        label: &str,
+        icon: Option<char>,
+        kind: BtnKind,
+        enabled: bool,
+        hover: bool,
+        pressed: bool,
+    ) {
+        let radius = if r.h <= 26 { 4 } else { 5 };
+        let (bg, border, fg) = self.button_colors(kind, enabled, hover, pressed);
+        self.button_backdrop(r, radius, kind, bg, border);
+        let bold = kind == BtnKind::Primary;
+        self.button_content(r, label, icon, fg, bold);
     }
 
     /// 复选框（15px 方框 + 文字），垂直居中于 `y..y+h`。

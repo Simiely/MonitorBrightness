@@ -1,6 +1,6 @@
 //! 更新清单解析、版本比较（纯函数，全部可单测；语义对齐 Python 版 `core/updater.py`）。
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 pub const PLATFORM: &str = "windows-x86_64";
 pub const MAX_ZIP_BYTES: u64 = 200 * 1024 * 1024;
@@ -78,30 +78,22 @@ fn pick_asset<'a>(data: &'a Value, platform: &str) -> Option<&'a Value> {
         .filter(|v| v.is_object())
 }
 
-/// 解析并校验清单；失败返回可直接展示给用户的中文原因。
-pub fn parse_manifest_value(data: &Value, platform: &str) -> Result<Manifest, String> {
-    let obj = data
-        .as_object()
-        .ok_or_else(|| "更新清单格式不对（不是 JSON 对象）".to_string())?;
-    let schema = match obj.get("schema") {
+fn manifest_schema(obj: &Map<String, Value>) -> i64 {
+    match obj.get("schema") {
         Some(Value::Number(n)) => n.as_i64().unwrap_or(1),
         Some(Value::String(s)) => s.trim().parse::<i64>().unwrap_or(1),
         _ => 1,
-    };
-    if schema > 2 {
-        return Err(format!("更新清单版本过新（schema {schema}），请手动下载"));
     }
-    let version = obj
-        .get("version")
+}
+
+fn text_field(obj: &Map<String, Value>, key: &str) -> String {
+    obj.get(key)
         .and_then(|v| v.as_str())
         .unwrap_or("")
-        .trim()
-        .to_string();
-    if version_parts(&version).is_none() {
-        return Err("更新清单缺少可识别的版本号".to_string());
-    }
-    let asset = pick_asset(data, platform)
-        .ok_or_else(|| format!("更新清单里没有 {platform} 的下载地址"))?;
+        .to_string()
+}
+
+fn manifest_url(asset: &Value) -> Result<String, String> {
     let url = asset
         .get("url")
         .or_else(|| asset.get("browser_download_url"))
@@ -112,6 +104,10 @@ pub fn parse_manifest_value(data: &Value, platform: &str) -> Result<Manifest, St
     if !url.starts_with("https://") {
         return Err("下载地址不是 https，已拒绝".to_string());
     }
+    Ok(url)
+}
+
+fn manifest_size(asset: &Value) -> Result<u64, String> {
     let size = match asset.get("size") {
         Some(Value::Number(n)) => n.as_u64().unwrap_or(0),
         Some(Value::String(s)) => s.trim().parse::<u64>().unwrap_or(0),
@@ -120,30 +116,40 @@ pub fn parse_manifest_value(data: &Value, platform: &str) -> Result<Manifest, St
     if size == 0 || size > MAX_ZIP_BYTES {
         return Err(format!("更新包大小异常：{size} 字节"));
     }
+    Ok(size)
+}
+
+fn manifest_sha(asset: &Value) -> Result<String, String> {
     let sha_raw = asset
         .get("sha256")
         .or_else(|| asset.get("digest"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let sha256 = normalize_sha(sha_raw)
-        .ok_or_else(|| "更新清单缺少合法的 sha256，无法校验".to_string())?;
-    let notes = obj
-        .get("notes")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let pub_date = obj
-        .get("pub_date")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+    normalize_sha(sha_raw).ok_or_else(|| "更新清单缺少合法的 sha256，无法校验".to_string())
+}
+
+/// 解析并校验清单；失败返回可直接展示给用户的中文原因。
+pub fn parse_manifest_value(data: &Value, platform: &str) -> Result<Manifest, String> {
+    let obj = data
+        .as_object()
+        .ok_or_else(|| "更新清单格式不对（不是 JSON 对象）".to_string())?;
+    let schema = manifest_schema(obj);
+    if schema > 2 {
+        return Err(format!("更新清单版本过新（schema {schema}），请手动下载"));
+    }
+    let version = text_field(obj, "version").trim().to_string();
+    if version_parts(&version).is_none() {
+        return Err("更新清单缺少可识别的版本号".to_string());
+    }
+    let asset = pick_asset(data, platform)
+        .ok_or_else(|| format!("更新清单里没有 {platform} 的下载地址"))?;
     Ok(Manifest {
         version,
-        notes,
-        pub_date,
-        url,
-        size,
-        sha256,
+        notes: text_field(obj, "notes"),
+        pub_date: text_field(obj, "pub_date"),
+        url: manifest_url(asset)?,
+        size: manifest_size(asset)?,
+        sha256: manifest_sha(asset)?,
     })
 }
 

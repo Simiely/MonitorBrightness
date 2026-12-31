@@ -75,7 +75,7 @@ fn encode_reg_sz(text: &str) -> Vec<u8> {
 }
 
 /// 读取指定值名的 Run 项：`(是否存在, 命令)`。
-pub fn get_run_value(value_name: &str) -> Result<(bool, String), AutostartError> {
+fn open_run_key() -> Result<Option<RegKey>, AutostartError> {
     let subkey = wide(AUTOSTART_RUN_PATH);
     let mut raw_key = HKEY::default();
     let rc = unsafe {
@@ -88,7 +88,7 @@ pub fn get_run_value(value_name: &str) -> Result<(bool, String), AutostartError>
         )
     };
     if rc == ERROR_FILE_NOT_FOUND {
-        return Ok((false, String::new()));
+        return Ok(None);
     }
     if rc != ERROR_SUCCESS {
         return Err(AutostartError {
@@ -96,9 +96,13 @@ pub fn get_run_value(value_name: &str) -> Result<(bool, String), AutostartError>
             code: rc.0,
         });
     }
-    let key = RegKey(raw_key);
+    Ok(Some(RegKey(raw_key)))
+}
 
-    let name_w = wide(value_name);
+fn query_run_value(
+    key: &RegKey,
+    name_w: &[u16],
+) -> Result<Option<(Vec<u8>, REG_VALUE_TYPE)>, AutostartError> {
     let mut value_type = REG_VALUE_TYPE::default();
     let mut size: u32 = 0;
     let rc = unsafe {
@@ -112,7 +116,7 @@ pub fn get_run_value(value_name: &str) -> Result<(bool, String), AutostartError>
         )
     };
     if rc == ERROR_FILE_NOT_FOUND {
-        return Ok((false, String::new()));
+        return Ok(None);
     }
     if rc != ERROR_SUCCESS {
         return Err(AutostartError {
@@ -139,6 +143,17 @@ pub fn get_run_value(value_name: &str) -> Result<(bool, String), AutostartError>
         });
     }
     buffer.truncate(read_size as usize);
+    Ok(Some((buffer, value_type)))
+}
+
+pub fn get_run_value(value_name: &str) -> Result<(bool, String), AutostartError> {
+    let Some(key) = open_run_key()? else {
+        return Ok((false, String::new()));
+    };
+    let name_w = wide(value_name);
+    let Some((buffer, value_type)) = query_run_value(&key, &name_w)? else {
+        return Ok((false, String::new()));
+    };
     Ok((true, decode_reg_string(&buffer, value_type)))
 }
 
