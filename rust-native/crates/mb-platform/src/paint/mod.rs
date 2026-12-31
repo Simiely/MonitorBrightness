@@ -2,8 +2,9 @@
 //! 内部按窗口 DPI 缩放；画完即释放位图，不常驻大块显存/内存。
 //!
 //! 圆角矩形 / 椭圆 / 圆环 / 直线走 GDI+ 浮点抗锯齿（GDI 几何图元不做抗锯齿，
-//! 高 DPI 下取整还会造成粗细不均）；轴对齐矩形与文字仍走 GDI（ClearType 更清晰）。
-//! GDI+ 不可用时自动回退原 GDI 实现。
+//! 高 DPI 下取整还会造成粗细不均）；文字与图标走 DirectWrite（与系统桌面标签同一渲染栈：
+//! 微软雅黑 UI / 常规字重 / ClearType，经 `IDWriteBitmapRenderTarget` 合成回 GDI 画布）；
+//! 轴对齐矩形仍走 GDI。GDI+ / DirectWrite 不可用时自动回退原 GDI 实现。
 //!
 //! 这是平台层的一部分（唯一允许 unsafe 的边界），业务层只调用安全方法。
 
@@ -48,6 +49,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 mod shapes;
+mod text;
 
 const FACE_TEXT: u8 = 0;
 const FACE_ICON: u8 = 1;
@@ -198,135 +200,6 @@ impl Canvas {
         unsafe {
             SetBkMode(self.mem, TRANSPARENT);
             SelectObject(self.mem, HGDIOBJ(f.0))
-        }
-    }
-
-    /// 单行文字（带对齐/垂直居中/省略号）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn text_in(
-        &self,
-        color: Color,
-        px: i32,
-        bold: bool,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        text: &str,
-        align: TextAlign,
-        ellipsis: bool,
-    ) {
-        if text.is_empty() || w <= 0 || h <= 0 {
-            return;
-        }
-        let old = self.select_font(px, bold, FACE_TEXT);
-        unsafe {
-            SetTextColor(self.mem, colorref(color));
-            let mut rc = RECT {
-                left: self.s(x),
-                top: self.s(y),
-                right: self.s(x + w),
-                bottom: self.s(y + h),
-            };
-            let mut buf = wide(text);
-            let mut flags: u32 = DT_SINGLELINE.0 | DT_VCENTER.0 | DT_NOPREFIX.0;
-            flags |= match align {
-                TextAlign::Left => DT_LEFT.0,
-                TextAlign::Center => DT_CENTER.0,
-                TextAlign::Right => DT_RIGHT.0,
-            };
-            if ellipsis {
-                flags |= DT_END_ELLIPSIS.0;
-            }
-            DrawTextW(self.mem, &mut buf, &mut rc, DRAW_TEXT_FORMAT(flags));
-            SelectObject(self.mem, old);
-        }
-    }
-
-    /// 左上角单行文字（快捷方式，高度不足时以文字自然高度绘制）。
-    pub fn text(&self, color: Color, px: i32, bold: bool, x: i32, y: i32, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        let old = self.select_font(px, bold, FACE_TEXT);
-        unsafe {
-            SetTextColor(self.mem, colorref(color));
-            let mut rc = RECT {
-                left: self.s(x),
-                top: self.s(y),
-                right: self.s(x) + self.w_px + 32,
-                bottom: self.s(y) + self.s(px * 2),
-            };
-            let mut buf = wide(text);
-            let flags = DT_SINGLELINE.0 | DT_TOP.0 | DT_LEFT.0 | DT_NOPREFIX.0;
-            DrawTextW(self.mem, &mut buf, &mut rc, DRAW_TEXT_FORMAT(flags));
-            SelectObject(self.mem, old);
-        }
-    }
-
-    /// 多行自动换行文字（左上对齐）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn text_wrap(
-        &self,
-        color: Color,
-        px: i32,
-        bold: bool,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        text: &str,
-    ) {
-        if text.is_empty() || w <= 0 || h <= 0 {
-            return;
-        }
-        let old = self.select_font(px, bold, FACE_TEXT);
-        unsafe {
-            SetTextColor(self.mem, colorref(color));
-            let mut rc = RECT {
-                left: self.s(x),
-                top: self.s(y),
-                right: self.s(x + w),
-                bottom: self.s(y + h),
-            };
-            let mut buf = wide(text);
-            let flags = DT_WORDBREAK.0 | DT_TOP.0 | DT_LEFT.0 | DT_NOPREFIX.0;
-            DrawTextW(self.mem, &mut buf, &mut rc, DRAW_TEXT_FORMAT(flags));
-            SelectObject(self.mem, old);
-        }
-    }
-
-    /// 单行文字的逻辑宽度。
-    pub fn text_width(&self, px: i32, bold: bool, text: &str) -> i32 {
-        if text.is_empty() {
-            return 0;
-        }
-        let old = self.select_font(px, bold, FACE_TEXT);
-        let mut size = windows::Win32::Foundation::SIZE::default();
-        let buf = wide(text);
-        unsafe {
-            let _ = GetTextExtentPoint32W(self.mem, &buf, &mut size);
-            SelectObject(self.mem, old);
-        }
-        (size.cx as f64 * 96.0 / self.dpi as f64).round() as i32
-    }
-
-    /// 图标字形（Segoe MDL2 Assets，系统自带，不内嵌字体）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn icon(&self, color: Color, px: i32, x: i32, y: i32, w: i32, h: i32, glyph: char) {
-        let old = self.select_font(px, false, FACE_ICON);
-        unsafe {
-            SetTextColor(self.mem, colorref(color));
-            let mut rc = RECT {
-                left: self.s(x),
-                top: self.s(y),
-                right: self.s(x + w),
-                bottom: self.s(y + h),
-            };
-            let mut buf: Vec<u16> = vec![glyph as u16];
-            let flags: u32 = DT_SINGLELINE.0 | DT_VCENTER.0 | DT_CENTER.0 | DT_NOPREFIX.0;
-            DrawTextW(self.mem, &mut buf, &mut rc, DRAW_TEXT_FORMAT(flags));
-            SelectObject(self.mem, old);
         }
     }
 
