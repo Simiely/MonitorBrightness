@@ -1,6 +1,6 @@
 # AGENTS.md · 项目规则
 
-> 📌 **文档基线**：2026-12-31（v2.17.6，Rust 主线；最新 commit `de50661`）：main 只保留 Rust 原生实现（`rust-native/`），Python 版退场（回退点 tag `v2.16.9`）；CLI 以 `rust-native/crates/mb-ui/src/cli.rs` 为唯一事实源；死代码清理与架构守卫（`rust-native/crates/mb-ui/tests/architecture.rs`）落地；规模守卫零例外（源文件 ≤ 700 行、函数 ≤ 60 行）。**更早的逐版基线见 CHANGELOG，不再在此累积**（**155 passed + 1 ignored = 156 tests OK**）。
+> 📌 **文档基线**：2026-12-31（v2.17.6，Rust 主线；最新 commit `b47ba53`）：main 只保留 Rust 原生实现（`rust-native/`），Python 版退场（回退点 tag `v2.16.9`）；CLI 以 `rust-native/crates/mb-ui/src/cli.rs` 为唯一事实源；死代码清理与架构守卫（`rust-native/crates/mb-ui/tests/architecture.rs`）落地；规模守卫零例外（源文件 ≤ 700 行、函数 ≤ 60 行）。**更早的逐版基线见 CHANGELOG，不再在此累积**（**155 passed + 1 ignored = 156 tests OK**）。
 > **更新文档/代码后，请更新此行**（日期 + 新 commit hash），并在 CHANGELOG 追加版本
 > 🧠 经验总结：[`docs/经验总结-2026-12-30.md`](docs/经验总结-2026-12-30.md)（Rust v2.17.4 走查根因收口 / 模态异步生命周期 / 系统时间权威 / 事务回滚 / 不可变发版）
 > 🏗 现行结构：[`docs/架构.md`](docs/架构.md)（文首标了核对版本）；文档总索引见 [`docs/index.md`](docs/index.md)。旧 Python 版源码与文档已从 main 移除，随 tag `v2.16.9` 冻结。

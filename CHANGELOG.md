@@ -10,6 +10,7 @@
 - **问题**：自绘全部走 GDI 几何图元（`RoundRect` / `Ellipse`），GDI 不做抗锯齿，96 DPI 下圆角、椭圆、开关滑块与选中描边就已有毛刺；`Canvas::s()` 对坐标/半径/线宽取整，125% / 150% 等高 DPI 下粗细不均；`round_rect` 填充附带 1 物理像素未缩放画笔。
 - **做法**：新增 `mb-platform/src/paint/shapes.rs`（`paint.rs` 拆为 `paint/{mod,shapes}.rs`）：`round_rect` / `round_stroke` / `ellipse` / `ring` / `line` 改走 GDI+ 浮点抗锯齿（`SmoothingModeAntiAlias` + `PixelOffsetModeHighQuality`，`windows` crate 启用 `Win32_Graphics_GdiPlus`，进程级 `GdiplusStartup` 一次，失败自动回退原 GDI 实现）；坐标/半径/线宽按 `dpi/96` 浮点缩放不取整，描边路径内缩线宽一半保持外缘几何一致；轴对齐 `rect` / 文字 / 图标仍走 GDI（ClearType 清晰度不变）；GDI+ 遵循 HDC 裁剪区，侧栏滚动与舞台裁剪无需改动。
 - **高 DPI 兜底**：`ui::fit_client_logical(hwnd, w, h)` 在 `WM_DPICHANGED` 时按新 DPI 把客户区固定为逻辑尺寸（主窗口 + 设置 / 计划 / 调整场景 / 重命名 / 消息框），避免跨显示器拖动时因标题栏高度变化导致客户区逻辑尺寸差 1–2 像素裁边。
+- **发版**：代码提交 `b47ba53` + tag `v2.17.6` → release.yml run `52904800609` success；资产 `MonitorBrightness-2.17.6-win-x64.zip` 497,114 B SHA256 `17f1d3821ad0bd04047a07f0fa6254946951d99a04899068b9839eec1751ef72`（内含 exe 894,464 B）；`Simiely/app-releases` 的 `monitor-brightness/latest.json` / `latest-rust.json` 已更新（提交 `437aea9` / `324a23c`）；桌面 `MonitorBrightness.exe` 替换为 v2.17.6 并截图核对（96 DPI 下圆角/椭圆/开关平滑，设置弹窗显示 v2.17.6），`--check-update` → exit 0「已是最新版本 v2.17.6」。
 - **验证**：离屏原型实测 GDI+ 抗锯齿对比 GDI（圆角/椭圆平滑、文字保持 ClearType、HDC 裁剪生效），60 形状整屏约 0.46–0.50 ms/次重绘（每次新建 Graphics 约 2.4–2.7 µs）；`cargo test --workspace --locked --offline` 155 passed / 0 failed / 1 ignored；`clippy -D warnings` 0；`architecture` 5 passed（零例外）；release exe 894,464 B（≤ 3 MB）。
 
 ### 2026-12-31 · v2.17.5：架构收尾（配置清理 / 合同收口 / Working Set 评估 / 规模守卫零例外）
