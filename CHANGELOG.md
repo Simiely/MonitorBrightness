@@ -10,6 +10,7 @@
 - **问题**：`v2.17.6` 形状已抗锯齿，但文字仍是 GDI `DrawTextW` + ClearType（GDI 光栅器 hinting），与系统桌面标签使用的 DirectWrite 渲染栈不同，小字号观感偏硬、边缘发毛。
 - **做法**：新增 `mb-platform/src/paint/text.rs`：`text_in` / `text` / `text_wrap` / `text_width` / `icon` 改走 DirectWrite（`Win32_Graphics_DirectWrite` + `IDWriteTextFormat`/`IDWriteTextLayout`，微软雅黑 UI / Segoe MDL2 Assets、常规字重、ClearType），通过 `IDWriteBitmapRenderTarget` 把文字区域（先拷入画布背景保证 ClearType 混合正确）绘制后 `BitBlt` 回画布；`windows-core` 直接依赖用于 `#[implement(IDWriteTextRenderer)]` 回调；DirectWrite 不可用时自动回退原 GDI `DrawTextW` 实现。字形尺寸按物理像素 `px * dpi / 96` 传入（与 GDI `lfHeight` 1:1，实测宽度差异 ≤ 2%）；超宽文本按字符二分截断并补 `…`（对齐 GDI `DT_END_ELLIPSIS` 语义）。
 - **性能**：`IDWriteBitmapRenderTarget` 单条文本（含排版 + 2 次 `BitBlt`）约 9.8 µs；`text_width` 排版+度量约 1.8 µs（对比 D2D `ID2D1DCRenderTarget` 每次 `EndDraw` 刷新全画布 6–14 ms 不可用，故不用 D2D）。
+- **发版**：代码提交 `a5f05fe` + tag `v2.17.7` → release.yml run `52919065311` success；资产 `MonitorBrightness-2.17.7-win-x64.zip` 503,179 B SHA256 `2a2d6f5e7df57e8b1d0f9bf49be67c0a42aa5b7d003a638c17b7bdb715208179`（内含 exe 904,704 B）；`Simiely/app-releases` 的 `monitor-brightness/latest.json` / `latest-rust.json` 已更新（提交 `7036566` / `42a301f`）；桌面 `MonitorBrightness.exe` 替换为 v2.17.7，`--check-update` → exit 0「已是最新版本 v2.17.7」。
 - **验证**：`cargo test --workspace --locked --offline` 155 passed / 0 failed / 1 ignored；`clippy -D warnings` 0；`architecture` 5 passed（零例外）；桌面截图核对主窗口 / 设置 / 使用说明换行 / 调整当前场景 / 新建定时恢复，省略号与多行换行正常。
 
 ### 2026-12-31 · v2.17.6：自绘抗锯齿与高 DPI 适配（GDI+ 形状绘制）
