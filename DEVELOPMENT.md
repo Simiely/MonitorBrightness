@@ -1,189 +1,93 @@
 # DEVELOPMENT.md · 开发文档
 
-> 给开发者（自己）看的：**架构总览 + 问题索引**。细节都在 `docs/`，主文件只做门面。
+> 给开发者（自己）看的：**Rust 工作区架构总览 + 守卫 + 数据流**。细节在 `docs/`，本文只做门面。
+> 现行实现只有 Rust（`rust-native/`）；Python 版已退场，回退点为 tag `v2.16.9`。
 
 ## 项目概览
 
 MonitorBrightness 是一个 Windows 桌面小工具，用于**外接显示器亮度的手动 / 定时调节**。
 
-- 通过 **DDC/CI** 直接向显示器下发亮度指令（VCP `0x10`），属**硬件级背光调节**，非软件滤镜，不偏色。
-- 定时**不依赖常驻进程**：程序把「时间点 + 亮度 + 屏幕动作」写入 **Windows 任务计划程序**，
-  由系统到点调用 exe 的命令行模式执行。
-- 源码入口是一个很薄的 `monitor_brightness.py`（DPI 声明 + 兼容再导出 + 调 `main()`），
-  实现按 `core/`、`domain/`、`hw/`、`ui/`、`app/` 分包（v2.03.0 起）；PyInstaller 默认打成 onedir 免安装目录，可切换单文件便携版。
+- 通过 **DDC/CI** 直接向显示器下发亮度指令（VCP `0x10`），属**硬件级背光调节**，非软件滤镜。
+- 定时**不依赖常驻进程**：程序把「时间 + 星期 + 场景」写入 **Windows 任务计划程序**，由系统到点调用 exe 的无界面入口执行。
+- 单一可执行文件 `MonitorBrightness.exe`（原生 Win32 界面，无 Python / WebView / GPU 框架，体积硬门槛 ≤ 3 MB）。
+- 抓取当前显示器布局存为**场景**，场景可被多个计划复用；熄 / 亮屏只走 **CCD 拓扑**（断开 / 按当前拓扑声明式接回）。
 
 ## 架构总览
 
 ```
-GUI(tkinter) ──run_bg(后台线程)──► 亮度/唤醒层：enumerate_targets → dxva2(0x10/0x60/0xD6)
-     │                                                      
-     └──subprocess──► 定时层：PowerShell Register/Set-ScheduledTask
-                                    │ 到点（系统调度）
-                                    ▼
-                        exe --apply-schedule → active_slot_dict() 判档
-                                             → 亮度 + 该档的 screen 动作
+MonitorBrightness.exe = mb-ui（bin）
+├─ cli.rs        CLI 唯一事实源：dispatch(args) -> Exit(i32) / Gui / Unknown(arg)（未知参数 exit 2）
+└─ app.rs        主窗口（原生 Win32 消息循环）+ dialogs.rs 模态弹窗 + ops.rs 后台工作线程
+     │  业务能力
+     ├─ mb-service   场景抓取/执行、显示器汇总/锚点、Win32Hardware（实现 Hardware trait）
+     ├─ mb-config    config.json 的 schema / 迁移 / 原子读写、cache.json
+     ├─ mb-update    更新清单、下载校验、SHA-256、就绪握手、替换器（mb-apply）
+     ├─ mb-platform  ★ 唯一 unsafe 边界：DDC/CI、CCD 拓扑、显示模式、任务计划 COM、
+     │               Win32 窗口/控件/托盘、GDI 绘制、WinHTTP、自启动、单实例、几何
+     └─ mb-domain    纯逻辑：数据模型、时间解析、档位判定、场景布局、OpResult
 ```
 
-分层按包：`domain/`（时间/档位/行决策）→ `core/`（配置/日志/路径/更新）→ `hw/`（DDC、CCD、刷新率、几何）
-→ `service.py`（熄/亮编排）→ `ui/`（自绘控件/面板/弹层）+ `app/`（装配与 Controller 组合）；
-依赖只准向下，由 `tests/test_architecture.py` 用 AST 守着。
+依赖只准向下，由 [`rust-native/crates/mb-ui/tests/architecture.rs`](rust-native/crates/mb-ui/tests/architecture.rs) 机器守卫。
 
-完整分层表、真实模块与函数名、App 的 9 个动作控制器（组合装配）、四条数据流、持久化清单与健康度见
-**[docs/架构.md](docs/架构.md)**（文首标注了最后核对版本，过期一眼可见）。
+## 工作区与分层
+
+| crate | 位置 | 职责 | 依赖 |
+|---|---|---|---|
+| `mb-domain` | `rust-native/crates/mb-domain` | 纯数据模型与纯逻辑：`model.rs`（`APP_VERSION`、场景 / 计划 / 预设 / 档位）、`timeutil.rs`（`parse_hhmm`、`normalize_days`、星期匹配）、`slots.rs`（档位判定）、`snapshot.rs`（布局位置 / 模板查找）、`result.rs`（`OpResult`） | 仅 `serde` |
+| `mb-platform` | `rust-native/crates/mb-platform` | **唯一 `unsafe` 边界**：`ddc.rs`（dxva2 DDC/CI）、`ccd.rs` / `topology.rs`（CCD 规划 / 断开 / 接回）、`display_mode.rs`（分辨率 / 刷新率）、`geometry.rs`、`task_scheduler.rs`（任务计划 COM：注册 / 回收 / 对账 / 归属校验）、`autostart.rs`、`single_instance.rs`（互斥 + 托盘）、`ui.rs`（窗口 / 消息 / 控件）、`paint.rs`（GDI 绘制）、`http.rs`（WinHTTP）、`filelock.rs`、`process.rs`、`power.rs`、`winfollow.rs` | `mb-domain` |
+| `mb-config` | `rust-native/crates/mb-config` | `schema.rs`（16 个设置键与规整）、`migrate.rs`（旧配置 / 锚点 / 计划迁移）、`store.rs`（`config.json` 原子写、`cache.json`、坏配置备份、目录选择） | `mb-domain`、`mb-platform` |
+| `mb-service` | `rust-native/crates/mb-service` | `lib.rs`（`Hardware` trait、`resolve_targets`）、`win32.rs`（Win32 硬件适配）、`monitors.rs`（显示器行 / 锚点 / 主屏交接候选）、`snapshot.rs`（场景抓取 / 执行编排） | `mb-domain`、`mb-config`、`mb-platform` |
+| `mb-update` | `rust-native/crates/mb-update` | `manifest.rs`（清单解析 / 版本比较）、`online.rs`（拉清单 / 下载 / staging 解压）、`sha256.rs`、`ready.rs`（就绪握手）、`apply.rs` + `bin/mb_apply.rs`（替换器） | `mb-platform` |
+| `mb-ui` | `rust-native/crates/mb-ui` | `cli.rs`（CLI 分派 / `USAGE`）、`app.rs`（主窗口 / 事件 / 计时器 / 场景台）、`dialogs.rs`（设置 / 场景 / 计划 / 主屏交接 / 说明等模态弹窗）、`ops.rs`（后台工作线程与 `Op`）、`present.rs`（纯展示文案）、`kit.rs` / `menu.rs` / `msgbox.rs` / `theme.rs` | 其余全部 |
+| `spike-win32` | `rust-native/crates/spike-win32` | 早期探针 / 实验 crate，不参与分发 | `windows` |
+
+## 架构守卫（`mb-ui/tests/architecture.rs`，5 项）
+
+1. **`unsafe` 与依赖方向**：`mb-domain/mb-config/mb-service/mb-update/mb-ui` 必须 `#![forbid(unsafe_code)]`、不得直接依赖 `windows`、禁止反向依赖；`mb-service` 必须经 `mb-platform`；`mb-platform` 只额外允许依赖 `mb-domain`。
+2. **未使用 `pub` 扫描**：`crates/*/src` 里声明的 `pub` 项若在整个 `src` 语料中没有其它引用即失败（lib 的 pub 不会被 `dead_code` 提醒）。
+3. **规模守门（只减不增）**：文件 ≤ 700 行、函数 ≤ 60 行；存量超标项只能登记在 `FILE_LINE_EXCEPTIONS` / `FN_LINE_EXCEPTIONS` 并逐步收紧，新增超标直接失败。
+4. **文档 CLI 子集**：`README.md`、`AGENTS.md`、`DEVELOPMENT.md`、`docs/架构.md`、`docs/index.md` 里出现的命令行参数（`--<name>` 形式）必须 ⊆ `mb-ui/src/cli.rs` 生产代码的支持集（构建 / 测试工具参数如 `--release`、`--locked`、`--offline`、`--root` 等在白名单 `TOOL_FLAGS` 中）。
+5. **合同一一对应**：`docs/Rust原生重构合同.md` §1.1 参数清单与 `cli.rs` 支持集双向一致。
+
+## 数据流
+
+1. **手动亮度**：舞台点选 / 拖选 → UI 派发 `ops::Op::SetLevel` → 工作线程经 `mb_service` / `Win32Hardware` 写 DDC VCP `0x10` → `PostMessage` 回 UI 刷新状态；滑块只在松手时下发。
+2. **整组熄 / 亮**：UI / 托盘 / 计划 → `mb_platform::topology` 规划断开或声明式接回 → 提交 CCD → 有界回读 ACTIVE → 写亮度；读不到就如实报错。
+3. **场景抓取 / 执行**：`mb_service::snapshot`（`capture` 读当前 CCD / DDC / 显示模式生成场景；`apply_template` 按场景设置拓扑、显示模式与亮度，任一失败记入错误列表）。
+4. **定时到点**：任务计划程序触发 `MonitorBrightness.exe --apply-snapshot-schedule <计划id>` → `cli::dispatch` → 读配置与场景 → `snapshot::apply_template`；无 id 时按当前时间与星期匹配。
+5. **在线更新**：`--check-update` 只读比对 `latest.json`；GUI「更新」下载 → 校验大小 / SHA-256 → 解压 staging → `--stage-update` 自复制为 `update\apply.exe` 并退出 → 替换器 `--apply-update` 旧 exe 改名备份、新 exe 就位、以 `--update-ready <握手文件>` 拉起新版 → ready / 进程退出 / 超时三路判定 → 失败按反序回滚。
+
+## 持久化
+
+| 文件 | 位置 | 内容 |
+|---|---|---|
+| `config.json` | exe 同目录；不可写回退 `%APPDATA%\MonitorBrightness`（`MB_CONFIG_DIR` 可覆盖） | 16 个设置键（`monitors`、`monitor_ids`、`presets`、`slots`、`snapshot_templates`、`snapshot_schedules`、`restore_seconds`、`enabled`、`catch_up_on_logon`、`tray_enabled`、`monitor_anchors`、`monitor_positions`、`diag_log`、`window_follow`、`keep_awake`、`monitor_names`）+ `version`（当前 12）；原子写，坏配置备份为 `config.json.bad-<时间戳>.json` |
+| `cache.json` | 与 `config.json` 同目录 | 运行期可重建缓存：`models`（型号）+ `caps`（能力串） |
+| `update\apply.log` | exe 同目录 | 替换器运行记录（成功 / 回滚原因） |
+| `update\staging\`、`update\apply.exe`、`update\update-ready.flag` | exe 同目录 | 更新过程中的暂存、替换器副本与就绪握手文件 |
+
+**不持久化屏幕亮灭状态**：当前状态一律现读 CCD / DDC，读不到如实报错。Rust 版没有 Python 时代的 `events.log` / `diag.log` / `error.log`。
+
+## 构建、测试与发版
+
+```powershell
+cd rust-native
+cargo test --workspace --locked --offline
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo build --release -p mb-ui --locked --offline
+powershell -ExecutionPolicy Bypass -File .\release.ps1 -Offline
+```
+
+- 本地打包 `release.ps1`：测试 → clippy → release 构建 → 校验 exe ≤ 3 MB → 输出 `dist-rust/MonitorBrightness-rust-<版本>-win-x64.zip`（根目录只有 exe）。
+- 正式发布：推 `vX.Y.Z` tag 触发 `.github/workflows/release.yml`（校验 tag 与 `APP_VERSION` 一致 → 测试 / clippy → 构建与 3 MB 校验 → 组装兼容 zip：`MonitorBrightness.exe` + `_internal/placeholder.txt` → 发布不可变 Release，同版本已存在直接失败）。
+- 仓库校验：`.github/workflows/repo-check.yml` 两个 job —— `invariants`（`tools/repo-kit/check_repo.py --root .` + `tools/update-repo-kit.ps1 -Check`）与 `rust / windows`（`cargo test --workspace --locked` + `cargo clippy --workspace --all-targets --locked -- -D warnings`）。
+- 测试分布：`crates/*/tests/*.rs`（配置、领域、DDC 解析、显示模式、拓扑、任务计划、服务、架构、更新替换流程）+ 各 `src` 内 `#[cfg(test)]` 单测；需外网的用例（`online.rs`）标 `#[ignore]`。
+- 任务计划相关测试使用临时 / sandbox 任务名前缀与临时目录，不碰真实用户计划和真实显示器。
 
 ## 三条不能破的约束
 
-1. **独立入口 + 分层分包** —— 入口 `monitor_brightness.py` 独立可运行、无外部资源依赖；逻辑按 `core/`/`domain/`/`hw/`/`ui/`/`app/` 分包（exe 默认 onedir，部署带 `_internal/`）。
-2. **后台线程不碰 Tk** —— 一律 `run_bg(job, on_done, busy)`，由主线程 `after` 轮询取结果。
-3. **不用真机屏幕做破坏性测试** —— 熄灭类验证一律 monkeypatch 命令下发。
+1. **业务 crate 不写 `unsafe`，不直接依赖 `windows`** —— 系统能力只加在 `mb-platform`。
+2. **程序不维护自身状态** —— 不缓存 / 不落盘屏幕亮灭；计划任务的「下一次时间」只信系统返回值。
+3. **不用真机屏幕做破坏性测试** —— 熄灭 / 改亮度类验证走单测与桩，真实参数只在用户确认后手动执行。
 
-## 问题索引（一坑一篇，共 16 篇）
-
-模板与 knowledge-base 完全一致：**TL;DR → 现象/问题 → 根因 → 解决 → 预防**，可直接提炼。
-
-| # | 问题 | 关键词 | 文档 |
-|---|---|---|---|
-| 1 | 深色主题下勾选框看不出勾没勾 | ttk · element_create | [checkbox-invisible-dark-theme](docs/问题记录/checkbox-invisible-dark-theme.md) |
-| 2 | 界面「AI 味」重（满屏饱和蓝） | 配色 · 强调色收敛 | [ui-ai-flavor](docs/问题记录/ui-ai-flavor.md) |
-| 3 | 重建列表后「当前亮度」目标集错乱 | Tk 虚拟事件同步派发 | [monitor-list-rebuild-race](docs/问题记录/monitor-list-rebuild-race.md) |
-| 4 | 任务计划状态一直「读取失败」 | PowerShell 拼行 · 打桩漏测 | [task-status-read-failed](docs/问题记录/task-status-read-failed.md) |
-| 5 | 登录校准任务注册不出来 + 点保存没反应 | `-AtLogOn -User` · `--windowed` 吞异常 | [catchup-task-register-denied](docs/问题记录/catchup-task-register-denied.md) |
-| 6 | 定时任务在「开机时间已过」后不生效 | StartWhenAvailable · 幂等判档 | [schedule-missed-while-off](docs/问题记录/schedule-missed-while-off.md) |
-| 7 | 显示器名称显示成对象 repr | 能力串取 model | [monitor-name-object-repr](docs/问题记录/monitor-name-object-repr.md) |
-| 8 | GUI 卡在「当前亮度: 读取中…」 | 跨线程 Tk · 串行阻塞 | [gui-stuck-reading-brightness](docs/问题记录/gui-stuck-reading-brightness.md) |
-| 9 | CLI 参数写错会静默把屏幕调黑 | 宽恕式解析 · 严格校验 | [cli-arg-silently-black](docs/问题记录/cli-arg-silently-black.md) |
-| 10 | 打包 exe 报 `No module named 'tkinter'` | 精简版 Python | [exe-missing-tkinter](docs/问题记录/exe-missing-tkinter.md) |
-| 11 | `rm -rf dist && pyinstaller` 打包没执行 | safe-delete 短路 | [build-rm-blocked](docs/问题记录/build-rm-blocked.md) |
-| 12 | DDC/CI 枚举不到显示器 | OSD 开关 · 直连 | [ddc-enumeration-empty](docs/问题记录/ddc-enumeration-empty.md) |
-| 13 | 定时任务到点不生效（路径类） | task_target · 启动自愈 | [task-path-invalid](docs/问题记录/task-path-invalid.md) |
-| 14 | CCD 不能直接断开主屏（rc=87） | PATH_ACTIVE · 主屏护栏 | [topology-primary-rc87](docs/问题记录/topology-primary-rc87.md) |
-| 15 | 非 UTF-8 代码页下 CLI 中文输出整行消失 | UnicodeEncodeError · 兜底吞异常 | [cli-output-swallowed-nonutf8](docs/问题记录/cli-output-swallowed-nonutf8.md) |
-| 16 | 启动自检把别的安装的计划任务全删了 | 前缀通配注销 · 启动复用了破坏性路径 | [startup-selfcheck-wipes-other-install](docs/问题记录/startup-selfcheck-wipes-other-install.md) |
-
-## 拓扑后端设计定稿（阶段 D，2026-11-27）
-
-> ⚠️ **历史设计记录**：v2.04.0（2026-11-28）已删除 `ddc` / `system`，拓扑成为唯一路径；
-> 下文的“默认路径 `ddc` 不变”“`ddc` / `system` 零改动”只反映当时阶段 D 的约束。
-
-> 依据：`docs/拓扑探针.md` 的 A/C 阶段真机实测，不是推演。
-> 目标：准确、稳定、跨机器通用；**默认路径 `ddc` 不变**。
-
-### 实测确定的事实
-
-| 事实 | 数字 / 结论 |
-|---|---|
-| `QDC_ALL_PATHS` 的 path 数 | 233 条 ≠ 屏数；只对应 3 块屏（2 物理 + 1 VDD） |
-| `DISPLAYn` | 同一块屏对应 4 个 source（DISPLAY1/2/3/4）→ **不能当标识** |
-| 稳定锚点 | 显卡 LUID + EDID mfr/prod + `connectorInstance`，两块同型号屏靠 1/2 区分 |
-| VDD | `VDD by MTT`，inactive 但 `targetAvailable=1`，可独立识别 |
-| 断开 / 接回 | 副屏 rc=0 / 805ms，接回 986ms；DDC 在 inactive 时读不到、接回后恢复 |
-| 主屏断开 | rc=87 `ERROR_INVALID_PARAMETER`，Windows 不允许直接移除主屏 |
-| 计划任务 | Interactive principal 下 CCD 查询 rc=0 → 定时触发可行 |
-| 回滚 | C5 强制回读失败后，原始字节快照成功恢复，两屏均 ACTIVE |
-
-### 决策
-
-| # | 决策 | 依据 |
-|---|---|---|
-| D1 | 稳定锚点 = LUID + EDID mfr/prod + connectorInstance；EDID 无效退回 SetupAPI `DeviceID` 哈希 | 两块同型号屏唯一区分；`DISPLAYn` 不唯一 |
-| D2 | 新增 `screen_off_method = topology` 作为**选项**，默认仍 `ddc`；提交带 `SDC_SAVE_TO_DATABASE`；已断开则 no-op | 不破坏已验收路径；断开语义跨重启保持 |
-| D3 | 档位顺序：`off` 跳过亮度；`on` = 恢复快照 → 回读 → 有界轮询 ≤2s → 写亮度 | inactive 时 DDC 不可读；接回实测 <1s |
-| D4 | VDD 永不作为目标；主屏直接拒绝；活动物理屏 ≤1 拒绝 | rc=87 实测；Sunshine 依赖 VDD |
-| D5 | 旧 `monitors` / `monitor_ids` 只读兼容，新增 `monitor_anchors`，首次保存时迁移 | 不静默改变用户已验收的勾选 |
-| D6 | 动作前存原始字节快照；回读失败自动回滚；最多 1 次回滚，错误码原样上报 | C5 实测有效；避免 sunshine 那种无限重试卡死 |
-
-### 实现顺序
-
-E1 只读层接入（`screen_verdict` / `--diag`）→ E2 身份层替换 `DISPLAYn` →
-E3 动作层（快照 / 回读 / 回滚 / 护栏）→ E4 配置与 GUI → E5 串流回归（用户执行）。
-每步独立可停；单测全部 monkeypatch，不碰真机屏幕。
-
-**进度**：E1、E2、E3、E4 已完成（2026-11-27）；E5 待用户执行。
-- E1：主脚本内新增 CCD 只读层，`--diag` 可看到每块屏的 ACTIVE / 锚点 / 同源别名；
-  默认熄灭方式的行为由 4 个单测守住。
-- E2：`monitor_anchors` 优先解析，旧的 `monitor_ids` / `monitors` 依次兜底；
-  真机闭环验证过"勾选 → 锚点 → 解析回同一组下标"。旧配置不写盘、继续可用。
-- E3：`topology_off()` / `topology_on()` 进主程序；快照 → 提交 → 回读 → 一次回滚，
-  护栏按 D4（VDD / 主屏 / ≤1 活动物理屏 / 一次一块）；`screen_off_cfg()` /
-  `screen_on_cfg()` 只在 `topology` 模式下分派到新层，`ddc` / `system` 零改动。
-- E4：`OFF_METHODS` 增加 `topology`；设置页、说明页、档位亮度顺序按 D3 同步；
-  默认值仍是 `ddc`。拓扑模式下显示器列表额外列出「断开但设备还在」的物理屏
-  （灰显 + 「启用」按钮，VDD 永不显示），断开/接回后自动重刷。
-- E5：Moonlight 连接—断开 ×3 由用户执行（见下）。
-
-### v2.01.0 设计纠偏：接回不再用历史快照
-
-E3 当初把"接回"实现成"恢复断开前的整份 CCD 字节快照"。用户指出这仍然是
-"程序替用户维护状态"：断开期间用户在 Windows 设置里改过的排布 / 分辨率 / 主屏，
-接回时会被旧快照覆盖。
-
-改为**声明式接回**（E3 的重做，`topology_plan_on` + `_ccd_apply_plan_on`）：
-
-1. 现读当前拓扑（`QDC_ALL_PATHS`）；
-2. 对每个目标锚点，挑一条 `connected && !active` 的 path，
-   **source id 必须未被其它 ACTIVE path 占用**（source 是 adapter 内独占资源）；
-3. 从**当前** modes 数组按 `(infoType, id)` 现算三个下标，
-   按 `(srcMode<<16)|0xFFFF` / `(tgtMode<<16)|desktopMode` 写进 path；
-4. 提交 → 有界回读（要求每个目标锚点都 ACTIVE）；
-5. 现算被拒则降级为 `INVALID` + `SDC_ALLOW_CHANGES`，由 Windows 挑模式。
-
-快照降级为**内存内**的"本次操作失败回滚材料"，绝不落盘。
-落盘/读盘函数（`_ccd_save_snapshot` / `_ccd_load_snapshot` / `topology_snapshot_path`）
-已删除，测试 `test_snapshot_helpers_are_memory_only` 守住。
-
-**真机依据**：`scripts/topo-declarative-probe.py --verify`（2026-11-27）验证
-现算值与 Windows 自己填的值逐位一致（path#0 `0x0001FFFF/0x00000002`、
-path#1 `0x0004FFFF/0x00030005`）。
-
-同时删掉整套屏幕状态账（`screen_state` / `screen_state_at` / `screen_off_tick`）；
-非拓扑模式下的亮灭结论改为 `unknown`，只采信 DDC `0xD6` 的"报了待机"这一个方向。
-测试从 76 → **92**。
-
-跨机器待办按用户要求暂缓；E3 的实现以本机 C2–C5 实测数据为依据，
-其余显卡 / Python 版本 / Windows 版本的行为仍需回传 `topology_probe.py --json` 再确认。
-
-## 临时模块：诊断日志（v2.01.4 引入，问题收敛后删）
-
-用户要求"先加日志方便定位，软件稳定后再去掉"，所以这个模块的唯一额外要求是
-**好删**。它只有两个函数、埋点全是单行 `dlog(...)`。
-
-- 落盘：**程序同目录** `diag.log`（不可写才回退 `%APPDATA%`），JSON Lines，
-  单文件超 512KB 轮转一份 `.1`。见 `_pick_log_dir()`。
-- 开关：配置项 `diag_log`（默认开）。界面在 设置 → 关于；命令行 `--diag-log`
-  直接打印最近 200 行，`--diag` 里显示路径与开关状态。
-- 导出：设置 → 关于 →「导出诊断包」，或 `--diag-export`，生成 zip
-  （日志 + config.json + 环境.txt），放在程序目录。
-- tag 前缀：`app.*` / `screen.*` / `topo.*` / `ccd.*` / `sch.*`。
-  一次接回可以这样串起来看：
-  `findstr /c:"\"tag\": \"topo.on" diag.log`
-
-**删除清单（四步）**
-
-1. 删掉 `monitor_brightness.py` 里 `# ==== 诊断日志（临时模块` 到
-   `# 诊断日志结束` 之间整段；
-2. 删掉 `SETTINGS` 的 `diag_log` 项，以及 `load_config`、`apply_setting`
-   里各一行同步；
-3. 删掉设置页「关于」里的两个 row 与 `App.open_log_dir`；
-4. `grep -n "dlog(" monitor_brightness.py` 逐行删掉埋点，再删 `--diag-log`
-   分支和 `--diag` 里那两行输出。
-
-删完跑 `py -m unittest tests.test_core`：`DiagLogTest` 会红，把它一并删掉即可。
-
-## 待办：跨机器验证（用户指定，稍后执行）
-
-当前所有实测只在**一台**机器（Win11 26100 / RTX 4070 SUPER + Intel 核显 /
-Python 3.14 64bit / 双 R27qe Gen2 + `VDD by MTT`）上完成。进 E3 之前需在其它机器验证：
-
-| # | 场景 | 要验什么 |
-|---|---|---|
-| 1 | 不同显卡厂商（AMD / Intel-only） | CCD `PATH_INFO` 布局、锚点是否仍唯一、`targetAvailable` 语义 |
-| 2 | 无 VDD / 单屏机器 | 护栏是否正确拒绝；单屏拒绝断开 |
-| 3 | Python 3.10 / 3.12、32 位 | `scripts/topology_probe.py` 开头打印的结构体尺寸是否与本机一致（`PATH_INFO=72` / `MODE_INFO=64` / `TARGET_DEVICE_NAME=420`） |
-| 4 | 不同 Windows 版本 | 主屏 `rc=87`、`QDC_DATABASE_CURRENT` 行为是否一致 |
-
-采集方式：在目标机器跑 `python scripts/topology_probe.py --json`，把 JSON 与结构体尺寸回传对比。
-**这项不阻塞 E1/E2**，但进 E3（动作层）前必须有结论。
-
-## 变更记录
-
-见 [CHANGELOG.md](CHANGELOG.md)。
+变更记录见 [CHANGELOG.md](CHANGELOG.md)，完整分层与健康度见 [docs/架构.md](docs/架构.md)。

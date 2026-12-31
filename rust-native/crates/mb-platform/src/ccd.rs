@@ -28,12 +28,6 @@ pub const QDC_ALL_PATHS: u32 = 0x1;
 pub const QDC_VIRTUAL_MODE_AWARE: u32 = 0x10;
 /// DISPLAYCONFIG_PATH_ACTIVE
 pub const CCD_PATH_ACTIVE: u32 = 0x1;
-/// DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
-pub const CCD_GET_SOURCE_NAME: i32 = 1;
-/// DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME
-pub const CCD_GET_TARGET_NAME: i32 = 2;
-/// DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_PREFERRED_MODE
-pub const DC_GET_TARGET_PREFERRED_MODE: i32 = 3;
 /// Windows 给 source mode 填的值（Python 口径为 4；`DISPLAYCONFIG_PIXELFORMAT_NONGDI`
 /// 在头文件枚举里是 5，但实测写 4 才被接受，保持与 Python 一致）。
 pub const CCD_PIXELFORMAT_NONGDI: i32 = 4;
@@ -143,18 +137,6 @@ pub struct CcdSnapshot {
     /// modes 前 `mode_count` 项的原始字节（十六进制）
     pub modes_hex: String,
     pub target_anchors: Vec<String>,
-}
-
-/// rc=5 时记录会话上下文（仅诊断，不参与任何决策）。
-///
-/// Python 的 `console_session` 用字符串 `"none"` 表示无控制台；Rust 用 `None`。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct CcdSessionInfo {
-    pub session: Option<u32>,
-    pub console_session: Option<u32>,
-    pub window_station: String,
-    pub desktop: String,
-    pub probe_error: Option<String>,
 }
 
 /// `ccd_mode_entries` 的一行：(下标, infoType, id, adapterLow)。
@@ -767,96 +749,5 @@ pub fn ccd_restore_from_bytes(snap: &CcdSnapshot) -> i32 {
     match ccd_rebuild_from_snapshot(snap) {
         Ok((paths, modes)) => ccd_apply(&paths, &modes),
         Err(rc) => rc,
-    }
-}
-
-// ---- rc=5 会话诊断 -----------------------------------------------------------
-
-#[cfg(windows)]
-mod session_native {
-    use core::ffi::c_void;
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn WTSGetActiveConsoleSessionId() -> u32;
-        fn ProcessIdToSessionId(dw_process_id: u32, p_session_id: *mut u32) -> i32;
-        fn GetCurrentProcessId() -> u32;
-        fn GetCurrentThreadId() -> u32;
-    }
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetProcessWindowStation() -> *mut c_void;
-        fn GetThreadDesktop(dw_thread_id: u32) -> *mut c_void;
-        fn GetUserObjectInformationW(
-            h_obj: *mut c_void,
-            n_index: i32,
-            pv_info: *mut c_void,
-            n_length: u32,
-            lpn_length_needed: *mut u32,
-        ) -> i32;
-    }
-
-    /// 取窗口站/桌面对象名；取不到返回空串（对应 Python `_ccd_obj_name`）。
-    fn obj_name(handle: *mut c_void) -> String {
-        if handle.is_null() {
-            return String::new();
-        }
-        let mut need = 0u32;
-        // SAFETY: 第一次调用只查询所需字节数（UOI_NAME = 2）。
-        unsafe {
-            GetUserObjectInformationW(handle, 2, core::ptr::null_mut(), 0, &mut need);
-        }
-        let chars = ((need as usize) / 2 + 1).max(2);
-        let mut buf = vec![0u16; chars];
-        // SAFETY: buf 是 chars 个 WCHAR 的可写缓冲区，长度按字节传入。
-        let ok = unsafe {
-            GetUserObjectInformationW(
-                handle,
-                2,
-                buf.as_mut_ptr() as *mut c_void,
-                (chars * 2) as u32,
-                &mut need,
-            )
-        };
-        if ok == 0 {
-            return String::new();
-        }
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        String::from_utf16_lossy(&buf[..len])
-    }
-
-    pub fn session_info() -> super::CcdSessionInfo {
-        let mut info = super::CcdSessionInfo::default();
-        // SAFETY: 全部是无副作用/只读的 Win32 查询，指针都指向栈上局部变量。
-        unsafe {
-            let mut sid = 0u32;
-            if ProcessIdToSessionId(GetCurrentProcessId(), &mut sid) != 0 {
-                info.session = Some(sid);
-            }
-            let console = WTSGetActiveConsoleSessionId();
-            info.console_session = if console == 0xFFFF_FFFF {
-                None
-            } else {
-                Some(console)
-            };
-            info.window_station = obj_name(GetProcessWindowStation());
-            info.desktop = obj_name(GetThreadDesktop(GetCurrentThreadId()));
-        }
-        info
-    }
-}
-
-/// rc=5 时记录会话上下文：进程 session / 窗口站 / 桌面 / 活动控制台 session。
-///
-/// 只用于诊断——说明是锁屏安全桌面还是远程会话，不参与任何决策。
-pub fn ccd_session_info() -> CcdSessionInfo {
-    #[cfg(windows)]
-    {
-        session_native::session_info()
-    }
-    #[cfg(not(windows))]
-    {
-        CcdSessionInfo::default()
     }
 }

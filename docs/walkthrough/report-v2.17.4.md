@@ -1,3 +1,16 @@
+---
+id: docs.walkthrough.report-v2.17.4
+title: 场景走查与根因收口报告 · Rust 原生 v2.17.4（2026-12-30）
+summary: v2.17.3 走查发现的 P-01..P-11 按根因收口，真实桌面构建复验后发布 v2.17.4。
+type: explanation
+kind: report
+status: archived
+owner: "@simiely"
+source_type: code
+source: docs/walkthrough/scenarios.md
+last_reviewed: 2026-12-30
+---
+
 # 场景走查与根因收口报告 · Rust 原生 v2.17.4（2026-12-30）
 
 > 方法：`scenario-walkthrough`（Simiely/workbuddy-skills）。

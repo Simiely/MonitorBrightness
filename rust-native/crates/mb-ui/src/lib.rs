@@ -21,15 +21,18 @@ pub fn begin_paint(hwnd: Hwnd) -> Option<Canvas> {
     mb_platform::paint::begin_paint(hwnd)
 }
 
-/// 进程入口：先摘掉 `--update-ready <握手文件>` 私有参数；其余已知命令行参数走无界面分支，
-/// 否则启动 GUI 并在界面装配完成后写就绪握手。
+/// 进程入口：先摘掉 `--update-ready <握手文件>` 私有参数；其余参数交给 [`cli::dispatch`]：
+/// 已知命令走无界面分支，空参数或 `--minimized` 启动 GUI，未知参数打印用法并以退出码 2 结束。
 pub fn run_gui() -> i32 {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let (ready_file, args) = mb_update::ready::extract_ready_arg(&raw);
-    if !args.is_empty() {
-        if let Some(code) = cli::run(&args) {
-            return code;
+    match cli::dispatch(&args) {
+        cli::Invocation::Exit(code) => code,
+        cli::Invocation::Gui => app::run(&ready_file),
+        cli::Invocation::Unknown(arg) => {
+            eprintln!("未知参数：{arg}");
+            eprintln!("{}", cli::USAGE);
+            2
         }
     }
-    app::run(&ready_file)
 }

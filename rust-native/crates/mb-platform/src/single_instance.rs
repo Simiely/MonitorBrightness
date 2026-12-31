@@ -22,9 +22,6 @@ pub const SINGLE_INSTANCE_MUTEX_NAME: &str = "MonitorBrightness_SingleInstance";
 /// 托盘回调消息号（窗口过程在 `WM_APP + 1` 上收托盘事件）。
 pub const TRAY_CALLBACK_MESSAGE: u32 = WM_APP + 1;
 
-/// 托盘提示文本最大长度（`NOTIFYICONDATAW::szTip` 长度减结尾 NUL）。
-pub const TRAY_TIP_MAX_CHARS: usize = 127;
-
 // windows crate 的 CreateMutexW 绑定被 Win32_Security 特性门控，本 crate 未启用该特性，
 // 因此直接声明 kernel32 原始符号（与 lib.rs 的 GetLocalTime 同一做法）。
 #[link(name = "kernel32")]
@@ -112,10 +109,6 @@ impl SingleInstance {
         &self.name
     }
 
-    /// 当前持有的原始句柄（供诊断/测试）。
-    pub fn raw_handle(&self) -> HANDLE {
-        self.handle
-    }
 }
 
 impl Drop for SingleInstance {
@@ -327,11 +320,6 @@ impl TrayIcon {
         self.update(None, Some(tooltip))
     }
 
-    /// 只更新图标。
-    pub fn update_icon(&mut self, icon: HICON) -> Result<(), TrayError> {
-        self.update(Some(icon), None)
-    }
-
     /// 删除托盘图标（`NIM_DELETE`）；幂等。
     pub fn remove(&mut self) -> Result<(), TrayError> {
         if !self.active {
@@ -348,10 +336,6 @@ impl TrayIcon {
                 message: "Shell_NotifyIconW(NIM_DELETE) 返回失败".to_string(),
             })
         }
-    }
-
-    pub fn is_active(&self) -> bool {
-        self.active
     }
 
     pub fn hwnd(&self) -> HWND {
@@ -374,40 +358,6 @@ impl TrayIcon {
 impl Drop for TrayIcon {
     fn drop(&mut self) {
         let _ = self.remove();
-    }
-}
-
-/// 无状态便捷函数：更新托盘提示（需要调用方自己持有 hwnd/id/icon）。
-pub fn tray_update_tooltip(
-    hwnd: HWND,
-    id: u32,
-    icon: HICON,
-    tooltip: &str,
-    callback_message: u32,
-) -> Result<(), TrayError> {
-    let data = new_notify_data(hwnd, id, icon, tooltip, callback_message);
-    let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool();
-    if ok {
-        Ok(())
-    } else {
-        Err(TrayError {
-            operation: "更新托盘图标",
-            message: "Shell_NotifyIconW(NIM_MODIFY) 返回失败".to_string(),
-        })
-    }
-}
-
-/// 无状态便捷函数：删除托盘图标。
-pub fn tray_remove(hwnd: HWND, id: u32) -> Result<(), TrayError> {
-    let data = delete_notify_data(hwnd, id);
-    let ok = unsafe { Shell_NotifyIconW(NIM_DELETE, &data) }.as_bool();
-    if ok {
-        Ok(())
-    } else {
-        Err(TrayError {
-            operation: "删除托盘图标",
-            message: "Shell_NotifyIconW(NIM_DELETE) 返回失败".to_string(),
-        })
     }
 }
 

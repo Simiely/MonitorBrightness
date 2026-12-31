@@ -1,3 +1,16 @@
+---
+id: docs.walkthrough.report-v2.17.3
+title: 场景走查报告 · Rust 原生 v2.17.3（2026-12-30）
+summary: Rust 原生 v2.17.3 场景走查：8 个功能/状态一致性缺陷与 3 个异步边界问题，随后在 v2.17.4 按根因收口。
+type: explanation
+kind: report
+status: archived
+owner: "@simiely"
+source_type: code
+source: docs/walkthrough/scenarios.md
+last_reviewed: 2026-12-30
+---
+
 # 场景走查报告 · Rust 原生 v2.17.3（2026-12-30）
 
 > 方法：`scenario-walkthrough`（Simiely/workbuddy-skills）。

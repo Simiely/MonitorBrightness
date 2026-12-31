@@ -10,17 +10,15 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Devices::Display::{
-    CapabilitiesRequestAndCapabilitiesReply, DestroyPhysicalMonitor, GetCapabilitiesStringLength,
-    GetNumberOfPhysicalMonitorsFromHMONITOR, GetPhysicalMonitorsFromHMONITOR,
-    GetVCPFeatureAndVCPFeatureReply, SetVCPFeature, PHYSICAL_MONITOR,
+    DestroyPhysicalMonitor, GetNumberOfPhysicalMonitorsFromHMONITOR,
+    GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, SetVCPFeature,
+    PHYSICAL_MONITOR,
 };
 use windows::Win32::Foundation::{HANDLE, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, DISPLAY_DEVICEW, HDC, HMONITOR,
     MONITORINFO, MONITORINFOEXW,
 };
-use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
 /// 未检测到可用的 DDC/CI 显示器时的提示（与 Python 版逐字一致）。
 pub const NO_MONITOR_MSG: &str = "未检测到支持 DDC/CI 的显示器。\n请确认：\n1. 显示器 OSD 菜单已开启 DDC/CI\n2. 使用 HDMI / DP / DVI 直连（避免 KVM / USB 转接）";
@@ -28,8 +26,6 @@ pub const NO_MONITOR_MSG: &str = "未检测到支持 DDC/CI 的显示器。\n请
 // VCP 特性码
 /// 亮度（唯一允许写的 VCP 特性）。
 pub const VCP_BRIGHTNESS: u8 = 0x10;
-/// 输入源（仅只读探测）。
-pub const VCP_INPUT_SOURCE: u8 = 0x60;
 /// 电源模式（仅只读探测，不写）。
 pub const VCP_POWER_MODE: u8 = 0xD6;
 
@@ -273,29 +269,6 @@ pub fn write_vcp(target: &Target, code: u8, value: u32) -> bool {
     unsafe { SetVCPFeature(target.handle, code, value) != 0 }
 }
 
-/// 读 MCCS 能力串（实测约 3 秒/台，调用方应放后台线程）。失败返回 ""。
-pub fn capabilities(target: &Target) -> String {
-    let mut n = 0u32;
-    // SAFETY: n 为有效可写指针。
-    let ok = unsafe { GetCapabilitiesStringLength(target.handle, &mut n) };
-    if ok == 0 || n == 0 {
-        return String::new();
-    }
-    let len = n as usize;
-    let mut buf = vec![0u8; len + 1];
-    // SAFETY: buf 至少 len 字节；协议在 len 字节内写入 NUL 结尾的 ASCII 能力串。
-    let ok = unsafe { CapabilitiesRequestAndCapabilitiesReply(target.handle, &mut buf[..len]) };
-    if ok == 0 {
-        return String::new();
-    }
-    // 等价 Python buf.value.decode("ascii", "replace")：截止到首个 NUL，非 ASCII 字节逐字节替换。
-    let end = buf[..len].iter().position(|&b| b == 0).unwrap_or(len);
-    buf[..end]
-        .iter()
-        .map(|&b| if b < 0x80 { b as char } else { '\u{FFFD}' })
-        .collect()
-}
-
 fn uid_cache() -> &'static Mutex<HashMap<String, String>> {
     static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
@@ -381,104 +354,6 @@ pub fn display_key_for_dev(dev: &str) -> String {
 /// 缓存键：`DISPLAY1#a1b2c3d4`。取不到显示器标识时退回 `DISPLAY1`。
 pub fn display_key(target: &Target) -> String {
     display_key_for_dev(&target.dev)
-}
-
-/// 从能力串里取型号（纯解析，不发 DDC 请求）。取不到返回 None。
-pub fn caps_model(caps: &str) -> Option<String> {
-    // 等价正则 `model\(([^)]*)\)`（忽略大小写）：取第一个能闭合的 model(...)。
-    let bytes = caps.as_bytes();
-    let needle = b"model(";
-    let mut from = 0usize;
-    while from + needle.len() <= bytes.len() {
-        let idx = from
-            + bytes[from..]
-                .windows(needle.len())
-                .position(|w| w.eq_ignore_ascii_case(needle))?;
-        let body_start = idx + needle.len();
-        if let Some(close_rel) = bytes[body_start..].iter().position(|&b| b == b')') {
-            let inner = &caps[body_start..body_start + close_rel];
-            let trimmed = inner.trim();
-            return if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed.to_string())
-            };
-        }
-        from = idx + 1;
-    }
-    None
-}
-
-fn is_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// Python `int(tok, 16)` 的等价实现：接受不带/带 0x 前缀的十六进制、可选前导 '+'。
-fn parse_hex_token(tok: &str) -> Option<u32> {
-    let t = tok
-        .strip_prefix("0x")
-        .or_else(|| tok.strip_prefix("0X"))
-        .unwrap_or(tok);
-    let t = t.strip_prefix('+').unwrap_or(t);
-    u32::from_str_radix(t, 16).ok()
-}
-
-/// 解析能力串里声明的十六进制取值列表（等价 `\bTAG\(([^)]*)\)`，只取第一个匹配）。
-fn parse_declared_values(caps: &str, tag: [u8; 2], min: u32, max: u32) -> Vec<u32> {
-    let bytes = caps.as_bytes();
-    let mut out = Vec::new();
-    let mut from = 0usize;
-    while from + 3 <= bytes.len() {
-        let mut found = None;
-        for i in from..=bytes.len() - 3 {
-            if bytes[i].eq_ignore_ascii_case(&tag[0])
-                && bytes[i + 1].eq_ignore_ascii_case(&tag[1])
-                && bytes[i + 2] == b'('
-                && (i == 0 || !is_word_byte(bytes[i - 1]))
-            {
-                found = Some(i);
-                break;
-            }
-        }
-        let Some(idx) = found else {
-            break;
-        };
-        let body_start = idx + 3;
-        let Some(close_rel) = bytes[body_start..].iter().position(|&b| b == b')') else {
-            // 正则回溯：当前匹配没有右括号，继续找下一个候选。
-            from = idx + 1;
-            continue;
-        };
-        let inner = &caps[body_start..body_start + close_rel];
-        for tok in inner.split_whitespace() {
-            if let Some(code) = parse_hex_token(tok) {
-                if (min..=max).contains(&code) {
-                    out.push(code);
-                }
-            }
-        }
-        break;
-    }
-    out
-}
-
-/// 从能力串里取 0x60 声明支持的输入源列表（纯解析，数值是十六进制）。
-pub fn caps_inputs(caps: &str) -> Vec<u32> {
-    // MCCS 0x60 的有效取值区间 1..=19
-    parse_declared_values(caps, *b"60", 1, 19)
-}
-
-/// 能力串里 0xD6 声明的电源模式取值（十六进制，仅作提示；未声明的值绝不盲写）。
-pub fn caps_power(caps: &str) -> Vec<u32> {
-    // MCCS 0xD6 只有 01~05
-    parse_declared_values(caps, *b"D6", 1, 5)
-}
-
-/// 从能力串里取型号（如 'Legion R27qe Gen2'）。取不到返回 None。
-///
-/// 注意：能力串缓存由配置层维护，本函数只做一次实读（约 3 秒/台，放后台线程调用）。
-pub fn monitor_model(target: &Target) -> Option<String> {
-    caps_model(&capabilities(target))
 }
 
 /// 显示器列表里那一行的文字。model 需要 DDC 往返，由后台线程补齐。
@@ -639,33 +514,6 @@ pub fn probe_states(indices: &[u32]) -> Result<Vec<ProbeState>, String> {
         });
     }
     Ok(out)
-}
-
-/// 距最后一次键鼠输入的秒数；取不到返回 None（排查用）。
-pub fn idle_seconds() -> Option<f64> {
-    let mut info = LASTINPUTINFO {
-        cbSize: size_of::<LASTINPUTINFO>() as u32,
-        dwTime: 0,
-    };
-    // SAFETY: info 为有效可写结构且 cbSize 已填；GetTickCount 无参数无副作用。
-    unsafe {
-        if !GetLastInputInfo(&mut info).as_bool() {
-            return None;
-        }
-        let now = GetTickCount();
-        Some(now.wrapping_sub(info.dwTime) as f64 / 1000.0)
-    }
-}
-
-/// 秒数 -> “3 秒前 / 12 分钟前 / 2 小时前”。
-pub fn human_gap(seconds: f64) -> String {
-    if seconds < 60.0 {
-        format!("{} 秒前", seconds.trunc() as i64)
-    } else if seconds < 3600.0 {
-        format!("{} 分钟前", (seconds / 60.0).floor() as i64)
-    } else {
-        format!("{} 小时前", (seconds / 3600.0).floor() as i64)
-    }
 }
 
 /// 纯 Rust SHA-256（零依赖；对应 Python hashlib.sha256）。

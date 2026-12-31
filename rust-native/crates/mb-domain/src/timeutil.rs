@@ -63,19 +63,6 @@ pub fn normalize_time_input(text: &str) -> Option<String> {
     Some(format!("{h:02}:{m:02}"))
 }
 
-pub fn valid_hhmm(text: &str) -> bool {
-    let Some((hs, ms)) = text.trim().split_once(':') else {
-        return false;
-    };
-    if hs.is_empty() || ms.is_empty() {
-        return false;
-    }
-    let (Ok(h), Ok(m)) = (hs.parse::<i64>(), ms.parse::<i64>()) else {
-        return false;
-    };
-    (0..=23).contains(&h) && (0..=59).contains(&m)
-}
-
 pub fn parse_hhmm(text: &str, default: (u32, u32)) -> u32 {
     let parts: Vec<&str> = text.trim().split(':').collect();
     if parts.len() == 2 {
@@ -86,22 +73,6 @@ pub fn parse_hhmm(text: &str, default: (u32, u32)) -> u32 {
         }
     }
     default.0 * 60 + default.1
-}
-
-pub fn shift_time(text: &str, delta_min: i64) -> String {
-    let base = normalize_time_input(text).unwrap_or_else(|| "12:00".to_string());
-    let h: i64 = base[..2].parse().unwrap_or(12);
-    let m: i64 = base[3..].parse().unwrap_or(0);
-    let total = (h * 60 + m + delta_min).rem_euclid(24 * 60);
-    format!("{:02}:{:02}", total / 60, total % 60)
-}
-
-pub fn clamp_level(value: f64) -> u8 {
-    if !value.is_finite() {
-        return 0;
-    }
-    let v = value.trunc() as i64;
-    v.clamp(0, 100) as u8
 }
 
 /// 空 `days` 表示每天；否则按 ISO 星期（1=周一 … 7=周日）匹配。

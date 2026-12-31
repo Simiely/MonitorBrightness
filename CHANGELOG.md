@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### 2026-12-31 · 单主线收口：main 只留 Rust 原生、CLI 单一事实源、死代码清理与架构守卫
+
+- **主线并轨**：`rust-native` 并入 `main`（结果树与 `rust-native` 一致），`main` 成为 Rust 原生唯一实现；Python 版（源码 / 测试 / 构建脚本 / 旧文档）从 `main` 移除，回退点保留 tag `v2.16.9`。
+- **文档单一事实源**：`README.md` / `AGENTS.md` / `DEVELOPMENT.md` / `docs/架构.md` / `docs/index.md` 按 Rust 现状重写；`docs/` 只保留现行 8 篇文档；`.github/workflows/repo-check.yml` 改为 `invariants`（repo-kit 校验）+ `rust / windows`（`cargo test` + `cargo clippy -D warnings`）两个 job，删除 `release-rust.yml`（统一由 `release.yml` 的 `v*` tag 发布）。
+- **CLI 单一事实源**：`mb-ui/src/cli.rs` 新增 `USAGE` / `Invocation` / `dispatch`；未知参数打印用法并以退出码 `2` 结束（不再静默回退 GUI）；删除未发布、未被依赖的 `mb-cli` crate；`docs/Rust原生重构合同.md` §1.1 命令表裁剪为实际支持的 7 个参数（`--apply-snapshot-schedule`、`--ensure-snapshot-schedule`、`--check-update`、`--minimized`、`--apply-update`、`--stage-update`、`--update-ready`），§1.2 补齐退出码。
+- **死代码与重复实现**：删除 81 个未被引用的 `pub` 项及级联的不可达私有代码（`task_scheduler` 档位族旧实现 557 行，`ddc` / `ccd` / `ui` / `single_instance` / `display_mode` / `geometry` / `timeutil` / `snapshot` / `slots` / `store` / `service` / `present` / `theme` 等）；`normalize_days` / `parse_hhmm` 归并到 `mb-domain`，`mb-platform` 复用而不重复实现；同步重写受影响的测试（`domain_tests` / `service_tests` / `task_scheduler_tests` 等）。
+- **守卫与补测**：新增 `mb-ui/tests/architecture.rs` 5 项守卫（`unsafe` 与依赖方向、未使用 `pub` 扫描、文件 ≤700 / 函数 ≤60 行只减不增例外表、文档 `--flag` ⊆ `cli.rs` 支持集、合同 §1.1 与支持集一一对应）；补 `dispatch` 单测与 `present::tray_tooltip` 单测。
+- **验证**：`cargo test --workspace --locked --offline` 154 passed / 0 failed / 1 ignored；`cargo clippy --workspace --all-targets --locked --offline -- -D warnings` 0 警告；`py -3.12 tools/repo-kit/check_repo.py --root .` → `REPO CHECK: PASS`。
+
 ### 2026-12-30 · v2.17.4：走查根因收口（计划时间/模态异步/事务回滚/显示器身份）
 
 - **定时下一次时间统一为系统事实**：计划表与卡片顶行只显示 Windows Task Scheduler 返回的 `NextRunTime`，删除自行按星期/钟点推算的旧路径与死代码；CLI 无 id 回退按星期匹配并补测重复时间。
@@ -442,7 +451,7 @@ Windows 一直替我们存着这个信息，之前只是没用。
   有计划 → 走注册；接线防呆 —— 启动必须调 `sync`，且 `ensure` 不许被调用。
 - 事故现场已按正式安装的 config 重建（`TASKS=5 / REGISTER_OK`），5 条计划与对账任务
   恢复，`NextRunTime` 正确。
-- 问题记录：[docs/问题记录/startup-selfcheck-wipes-other-install.md](docs/问题记录/startup-selfcheck-wipes-other-install.md)
+- 问题记录：`docs/问题记录/startup-selfcheck-wipes-other-install.md`（旧 Python 文档，随 `v2.16.9` tag 归档）
 
 ### 2026-11-30 · v2.08.0：有图标了（exe / 窗口 / 托盘同一份）
 
@@ -519,7 +528,7 @@ Alt-Tab 是 Tk 的羽毛，托盘是代码里现画的 64px 圆点 —— 三处
 - `PYTHONIOENCODING=cp1252 py monitor_brightness.py --selftest` 可本地复现/验证。
 - 这同时是 GitHub Actions `repo-check` 自 v2.04.6 起一直红的原因（`CliSmokeTest` 两个用例）。
 - 验证：301 tests 全绿（新增 3 条编码回归）；`--selftest`/`--diag` 在 cp1252 下输出完整。
-  问题记录：[cli-output-swallowed-nonutf8](docs/问题记录/cli-output-swallowed-nonutf8.md)。
+  问题记录：`docs/问题记录/cli-output-swallowed-nonutf8.md`（旧 Python 文档，随 `v2.16.9` tag 归档）。
 
 ### 2026-11-30 · v2.06.0：布局模板与计划分开（模板可复用）
 

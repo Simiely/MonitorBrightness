@@ -2,7 +2,7 @@
 # Usage (in rust-native):
 #   powershell -ExecutionPolicy Bypass -File .\release.ps1 [-Offline] [-SkipClippy]
 # Output: dist-rust\MonitorBrightness-rust-<version>-win-x64.zip (root contains only MonitorBrightness.exe)
-# Official release uses .github\workflows\release-rust.yml (rust-v* tag -> prerelease).
+# Official release uses ..\.github\workflows\release.yml (v* tag -> 兼容 zip 正式 Release).
 param(
     [switch]$Offline,
     [switch]$SkipClippy

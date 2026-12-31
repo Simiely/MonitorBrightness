@@ -164,19 +164,6 @@ pub fn ccd_layout_rects(
         .collect()
 }
 
-/// 当前桌面最右边的 x —— 接回时「没记住原位置」的兜底落点。
-pub fn ccd_free_origin(
-    rows: &[RawPathRow],
-    paths: &[DISPLAYCONFIG_PATH_INFO],
-    modes: &[DISPLAYCONFIG_MODE_INFO],
-) -> i32 {
-    ccd_layout_rects(rows, paths, modes)
-        .iter()
-        .map(|r| r.0 + r.2)
-        .max()
-        .unwrap_or(0)
-}
-
 /// 给一块要接回的屏决定桌面位置：优先摆回**原位置**，重叠才退回最右边。
 ///
 /// **重叠必须避免**：实测把新屏放在 (0,0) 与主屏重叠，`SetDisplayConfig` 直接

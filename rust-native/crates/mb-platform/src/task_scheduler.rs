@@ -1,22 +1,21 @@
-//! Windows 任务计划（Task Scheduler COM）等价迁移。
+//! Windows 任务计划（Task Scheduler COM）：快照计划任务、每日对账任务与归属判据。
 //!
-//! 对应 Python 版 `core/task_scheduler.py`、`schedule.py`、`schedule_report.py`、
-//! `snapshot_schedule.py` 中的任务计划逻辑：
-//!   - 任务名：`MonitorBrightness_Schedule`（档位主任务）、`MonitorBrightness_CatchUp`
-//!     （登录补跑，延迟 PT30S）、`MonitorBrightness_Snapshot_<计划id>`（快照计划）、
-//!     `MonitorBrightness_SelfCheck`（每日对账）；
-//!   - 遗留任务 `MonitorBrightness_Day` / `MonitorBrightness_Night` 仅在归属/接管校验通过时清理；
+//! 对应 Python 版 `snapshot_schedule.py` 的任务计划逻辑：
+//!   - 任务名：`MonitorBrightness_Snapshot_<计划id>`（快照计划）、
+//!     `MonitorBrightness_SelfCheck`（每日对账 03:10）；
+//!   - 历史遗留任务名（`MonitorBrightness_Day` / `Night` / 单任务 `Snapshot`）仅在归属/接管校验通过时清理；
 //!   - 归属判据：按 action 的 exe / 源码态脚本路径判断“本安装”，别家安装的同名任务不接管、不删除；
 //!   - 已存在优先原地更新（COM `TASK_UPDATE`），失败才卸载重注册；
 //!   - 触发器按时间与星期生成：选满 7 天或为空按 Daily，否则按 Weekly；
-//!   - `StartWhenAvailable` 必须开启；登录补跑失败不影响主任务；
+//!   - `StartWhenAvailable` 必须开启；每日对账任务失败不影响快照任务；
 //!   - 支持任务名前缀沙箱（`TaskSchedulerClient::new(Some("MBTest_xxx_"))`），
 //!     测试可真实注册/查询/更新/删除自己的任务而不触碰真实 `MonitorBrightness_*` 业务任务。
 //!
 //! 纯逻辑部分（归属判据、触发器指纹、XML/结构生成、报告解析）与 COM 部分分离，便于单测。
 
-use std::collections::BTreeMap;
 use std::fmt;
+
+use mb_domain::timeutil::parse_hhmm;
 
 use windows::core::{init_mta, BSTR, Interface};
 use windows::Win32::Foundation::{VARIANT_BOOL, VARIANT_FALSE, VARIANT_TRUE};
@@ -33,10 +32,6 @@ use windows::Win32::System::Variant::{VariantTimeToSystemTime, VARIANT, VT_I4};
 // 常量（与 mb-schedule / Python 版保持逐字一致）
 // ============================================================
 
-/// 档位主任务名。
-pub const TASK_SCHEDULE: &str = "MonitorBrightness_Schedule";
-/// 登录补跑任务名。
-pub const TASK_CATCHUP: &str = "MonitorBrightness_CatchUp";
 /// v1.2.x 及更早的分档任务名：注册前清掉，避免残留。
 pub const LEGACY_TASKS: [&str; 2] = ["MonitorBrightness_Day", "MonitorBrightness_Night"];
 /// 快照任务名前缀（实际任务名为 `<前缀>_<计划id>`）。
@@ -47,13 +42,9 @@ pub const TASK_SNAPSHOT_LEGACY: &str = "MonitorBrightness_Snapshot";
 pub const TASK_SELF_CHECK: &str = "MonitorBrightness_SelfCheck";
 /// 每日对账任务时间。
 pub const SELF_CHECK_TIME: &str = "03:10";
-/// 登录补跑延迟。
-pub const CATCHUP_DELAY: &str = "PT30S";
 /// 启动自检“零写入”结果前缀。
 pub const SYNC_SKIP_PREFIX: &str = "SKIP ";
 
-/// `--apply-schedule`：档位任务参数。
-pub const ARG_APPLY_SCHEDULE: &str = "--apply-schedule";
 /// `--apply-snapshot-schedule [id]`：快照任务参数。
 pub const ARG_APPLY_SNAPSHOT_SCHEDULE: &str = "--apply-snapshot-schedule";
 /// `--ensure-snapshot-schedule`：每日对账任务参数。
@@ -116,15 +107,11 @@ fn bstr_text(value: &BSTR) -> String {
 // ============================================================
 
 /// 把各种写法规整成 1-7 的有序去重列表；选满 7 天归一成空（=每天）。
-pub fn normalize_days(days: &[u8]) -> Vec<u8> {
-    let mut out: Vec<u8> = days.iter().copied().filter(|d| (1..=7).contains(d)).collect();
-    out.sort_unstable();
-    out.dedup();
-    if out.len() >= 7 {
-        Vec::new()
-    } else {
-        out
-    }
+///
+/// 去重/排序/满 7 天归并的唯一实现在 `mb-domain::timeutil::normalize_days`，
+/// 这里只做 `u8` 星期列到 `i64` 输入的适配。
+fn normalize_days(days: &[u8]) -> Vec<u8> {
+    mb_domain::timeutil::normalize_days(days.iter().map(|d| *d as i64))
 }
 
 /// ISO 星期 → Task Scheduler 的 DaysOfWeek 位掩码（周日=1、周一=2 … 周六=64）。
@@ -140,27 +127,6 @@ pub fn days_bitmask(days: &[u8]) -> i16 {
     normalize_days(days)
         .iter()
         .fold(0i16, |mask, d| mask | weekday_bit(*d))
-}
-
-/// ISO 星期 → XML 星期名；非法返回 `""`。
-pub fn weekday_ps_name(day: u8) -> &'static str {
-    if (1..=7).contains(&day) {
-        WEEKDAY_NAMES_PS[(day - 1) as usize]
-    } else {
-        ""
-    }
-}
-
-/// 'HH:MM' → 当日分钟数；解析失败返回 default。
-pub fn parse_hhmm(text: &str, default: (u32, u32)) -> u32 {
-    if let Some((h, m)) = text.trim().split_once(':') {
-        if let (Ok(h), Ok(m)) = (h.trim().parse::<u32>(), m.trim().parse::<u32>()) {
-            if h <= 23 && m <= 59 {
-                return h * 60 + m;
-            }
-        }
-    }
-    default.0 * 60 + default.1
 }
 
 fn format_minutes(minutes: u32) -> String {
@@ -211,11 +177,6 @@ impl CalendarTrigger {
         normalize_days(&self.days)
     }
 
-    /// 是否按 Daily 注册（空 / 选满 7 天）。
-    pub fn is_daily(&self) -> bool {
-        self.normalized_days().is_empty()
-    }
-
     /// 当日分钟数（解析失败按 00:00）。
     pub fn minute_of_day(&self) -> u32 {
         parse_hhmm(&self.time, (0, 0))
@@ -226,33 +187,6 @@ impl CalendarTrigger {
         format!("{}T{}:00", anchor_date, format_minutes(self.minute_of_day()))
     }
 
-    /// 生成 `<CalendarTrigger>` XML（Daily / Weekly 与 Python 版注册结果一致）。
-    pub fn to_xml(&self, anchor_date: &str) -> String {
-        let days = self.normalized_days();
-        let mut out = String::new();
-        out.push_str("    <CalendarTrigger>\n");
-        out.push_str(&format!(
-            "      <StartBoundary>{}</StartBoundary>\n",
-            self.start_boundary(anchor_date)
-        ));
-        out.push_str("      <Enabled>true</Enabled>\n");
-        if days.is_empty() {
-            out.push_str("      <ScheduleByDay>\n");
-            out.push_str("        <DaysInterval>1</DaysInterval>\n");
-            out.push_str("      </ScheduleByDay>\n");
-        } else {
-            out.push_str("      <ScheduleByWeek>\n");
-            out.push_str("        <DaysOfWeek>\n");
-            for d in &days {
-                out.push_str(&format!("          <{} />\n", weekday_ps_name(*d)));
-            }
-            out.push_str("        </DaysOfWeek>\n");
-            out.push_str("        <WeeksInterval>1</WeeksInterval>\n");
-            out.push_str("      </ScheduleByWeek>\n");
-        }
-        out.push_str("    </CalendarTrigger>\n");
-        out
-    }
 }
 
 /// 登录触发器（登录补跑任务用，Python 版为 `-AtLogOn -User $me` + `Delay = 'PT30S'`）。
@@ -262,33 +196,6 @@ pub struct LogonTrigger {
     pub delay: Option<String>,
 }
 
-impl LogonTrigger {
-    /// 登录补跑默认触发器：延迟 PT30S，指定用户。
-    pub fn catch_up(user: Option<String>) -> Self {
-        Self {
-            user,
-            delay: Some(CATCHUP_DELAY.to_string()),
-        }
-    }
-
-    pub fn to_xml(&self) -> String {
-        let mut out = String::new();
-        out.push_str("    <LogonTrigger>\n");
-        out.push_str("      <Enabled>true</Enabled>\n");
-        if let Some(user) = &self.user {
-            if !user.is_empty() {
-                out.push_str(&format!("      <UserId>{}</UserId>\n", xml_escape(user)));
-            }
-        }
-        if let Some(delay) = &self.delay {
-            if !delay.is_empty() {
-                out.push_str(&format!("      <Delay>{}</Delay>\n", xml_escape(delay)));
-            }
-        }
-        out.push_str("    </LogonTrigger>\n");
-        out
-    }
-}
 
 /// 任务动作（程序路径 + 参数）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,10 +238,6 @@ impl OwnerSignature {
         Self::frozen(exe)
     }
 
-    pub fn is_source(&self) -> bool {
-        !self.script.is_empty()
-    }
-
     /// 当前属主应写进任务的 action。
     pub fn action(&self, arg: &str) -> TaskAction {
         let arg = arg.trim();
@@ -365,11 +268,6 @@ impl OwnerSignature {
     pub fn can_take(&self, command: &str, arguments: &str, path_exists: impl Fn(&str) -> bool) -> bool {
         can_take(&self.exe, &self.script, command, arguments, path_exists)
     }
-}
-
-/// 档位任务参数（`--apply-schedule`）。
-pub fn schedule_action(owner: &OwnerSignature) -> TaskAction {
-    owner.action(ARG_APPLY_SCHEDULE)
 }
 
 /// 快照任务参数：`--apply-snapshot-schedule` + 可选 id。
@@ -435,61 +333,6 @@ impl TaskSettingsSpec {
         format!("PT{}M", self.restart_interval_minutes)
     }
 
-    /// 生成 `<Settings>` XML。
-    pub fn to_xml(&self) -> String {
-        let mut out = String::new();
-        out.push_str("  <Settings>\n");
-        out.push_str(&format!(
-            "    <MultipleInstancesPolicy>{}</MultipleInstancesPolicy>\n",
-            if self.multiple_instances_ignore_new {
-                "IgnoreNew"
-            } else {
-                "Parallel"
-            }
-        ));
-        out.push_str(&format!(
-            "    <DisallowStartIfOnBatteries>{}</DisallowStartIfOnBatteries>\n",
-            bool_xml(!self.allow_start_if_on_batteries)
-        ));
-        out.push_str(&format!(
-            "    <StopIfGoingOnBatteries>{}</StopIfGoingOnBatteries>\n",
-            bool_xml(self.stop_if_going_on_batteries)
-        ));
-        out.push_str("    <AllowHardTerminate>true</AllowHardTerminate>\n");
-        out.push_str(&format!(
-            "    <StartWhenAvailable>{}</StartWhenAvailable>\n",
-            bool_xml(self.start_when_available)
-        ));
-        out.push_str("    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\n");
-        out.push_str("    <IdleSettings>\n");
-        out.push_str("      <StopOnIdleEnd>false</StopOnIdleEnd>\n");
-        out.push_str("      <RestartOnIdle>false</RestartOnIdle>\n");
-        out.push_str("    </IdleSettings>\n");
-        out.push_str("    <AllowStartOnDemand>true</AllowStartOnDemand>\n");
-        out.push_str(&format!(
-            "    <Enabled>{}</Enabled>\n",
-            bool_xml(self.enabled)
-        ));
-        out.push_str("    <Hidden>false</Hidden>\n");
-        out.push_str("    <RunOnlyIfIdle>false</RunOnlyIfIdle>\n");
-        out.push_str("    <WakeToRun>false</WakeToRun>\n");
-        out.push_str(&format!(
-            "    <ExecutionTimeLimit>{}</ExecutionTimeLimit>\n",
-            self.execution_time_limit()
-        ));
-        out.push_str("    <Priority>7</Priority>\n");
-        if self.restart_count > 0 {
-            out.push_str("    <RestartOnFailure>\n");
-            out.push_str(&format!(
-                "      <Interval>{}</Interval>\n",
-                self.restart_interval()
-            ));
-            out.push_str(&format!("      <Count>{}</Count>\n", self.restart_count));
-            out.push_str("    </RestartOnFailure>\n");
-        }
-        out.push_str("  </Settings>\n");
-        out
-    }
 }
 
 impl Default for TaskSettingsSpec {
@@ -509,64 +352,6 @@ pub struct TaskDefinitionSpec {
     pub settings: TaskSettingsSpec,
 }
 
-impl TaskDefinitionSpec {
-    /// 用当前本地日期作为 StartBoundary 的锚定日期生成 XML。
-    pub fn to_xml(&self) -> String {
-        self.to_xml_at(&local_date_string())
-    }
-
-    /// 指定锚定日期生成任务 XML（纯函数，便于测试）。
-    pub fn to_xml_at(&self, anchor_date: &str) -> String {
-        let mut out = String::new();
-        out.push_str("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n");
-        out.push_str(
-            "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n",
-        );
-        out.push_str("  <RegistrationInfo>\n");
-        out.push_str(&format!(
-            "    <Description>{}</Description>\n",
-            xml_escape(&self.description)
-        ));
-        out.push_str("  </RegistrationInfo>\n");
-        out.push_str("  <Triggers>\n");
-        for trigger in &self.calendar_triggers {
-            out.push_str(&trigger.to_xml(anchor_date));
-        }
-        if let Some(logon) = &self.logon_trigger {
-            out.push_str(&logon.to_xml());
-        }
-        out.push_str("  </Triggers>\n");
-        out.push_str("  <Principals>\n");
-        out.push_str("    <Principal id=\"Author\">\n");
-        out.push_str("      <LogonType>InteractiveToken</LogonType>\n");
-        out.push_str("      <RunLevel>LeastPrivilege</RunLevel>\n");
-        out.push_str("    </Principal>\n");
-        out.push_str("  </Principals>\n");
-        out.push_str(&self.settings.to_xml());
-        out.push_str("  <Actions Context=\"Author\">\n");
-        out.push_str("    <Exec>\n");
-        out.push_str(&format!(
-            "      <Command>{}</Command>\n",
-            xml_escape(&self.action.exe)
-        ));
-        out.push_str(&format!(
-            "      <Arguments>{}</Arguments>\n",
-            xml_escape(&self.action.arguments)
-        ));
-        out.push_str("    </Exec>\n");
-        out.push_str("  </Actions>\n");
-        out.push_str("</Task>\n");
-        out
-    }
-}
-
-fn bool_xml(value: bool) -> &'static str {
-    if value {
-        "true"
-    } else {
-        "false"
-    }
-}
 
 fn variant_bool(value: bool) -> VARIANT_BOOL {
     if value {
@@ -579,21 +364,6 @@ fn variant_bool(value: bool) -> VARIANT_BOOL {
 fn local_date_string() -> String {
     let now = crate::local_now();
     format!("{:04}-{:02}-{:02}", now.year, now.month, now.day)
-}
-
-fn xml_escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 fn html_unescape(text: &str) -> String {
@@ -855,14 +625,6 @@ pub fn boundary_to_minutes(boundary: &str) -> Option<u32> {
     Some(hour * 60 + minute)
 }
 
-/// 任务 XML 里全部触发器的 StartBoundary（本地当日分钟列表）。
-pub fn boundary_minutes_all(xml_text: &str) -> Vec<u32> {
-    all_tag_blocks(xml_text, "StartBoundary")
-        .into_iter()
-        .filter_map(boundary_to_minutes)
-        .collect()
-}
-
 /// 配置侧触发器指纹：`[(当日分钟, 星期)]`，全 7 天归成空集。
 pub fn slot_trigger_fingerprint(triggers: &[CalendarTrigger]) -> TriggerFingerprint {
     let mut out: TriggerFingerprint = triggers
@@ -947,61 +709,6 @@ pub fn fp_text(fp: &TriggerFingerprint) -> String {
     parts.join(" ")
 }
 
-/// 档位任务一致性检查：一致返回空串，否则返回人话原因。
-///
-/// 对应 `schedule.task_match_reason`。
-pub fn task_match_reason(xml_text: &str, expected_action: &TaskAction, triggers: &[CalendarTrigger]) -> String {
-    if xml_text.is_empty() {
-        return "任务未注册".to_string();
-    }
-    let (command, arguments) = task_definition(xml_text);
-    if command.is_empty() {
-        return "任务定义里没有 action".to_string();
-    }
-    if !same_path(&command, &expected_action.exe) {
-        return format!("程序路径不一致（任务：{}，当前：{}）", command, expected_action.exe);
-    }
-    if arguments.trim() != expected_action.arguments.trim() {
-        return format!("启动参数不一致（任务：{}，当前：{}）", arguments, expected_action.arguments);
-    }
-    let block = settings_block(xml_text);
-    if xml_flag(block, "Enabled") == Some(false) {
-        return "任务已被禁用".to_string();
-    }
-    if xml_flag(block, "StartWhenAvailable") == Some(false) {
-        return "未开启「错过补跑」(StartWhenAvailable)".to_string();
-    }
-    let mut bounds = boundary_minutes_all(xml_text);
-    bounds.sort_unstable();
-    bounds.dedup();
-    let mut wanted: Vec<u32> = triggers.iter().map(|t| parse_hhmm(&t.time, (0, 0))).collect();
-    wanted.sort_unstable();
-    wanted.dedup();
-    if bounds != wanted {
-        let have = if bounds.is_empty() {
-            "无".to_string()
-        } else {
-            bounds.iter().map(|m| format_minutes(*m)).collect::<Vec<_>>().join(",")
-        };
-        let want = if wanted.is_empty() {
-            "无".to_string()
-        } else {
-            wanted.iter().map(|m| format_minutes(*m)).collect::<Vec<_>>().join(",")
-        };
-        return format!("触发时间不一致（任务：{}，配置：{}）", have, want);
-    }
-    let have_fp = xml_trigger_fingerprint(xml_text);
-    let want_fp = slot_trigger_fingerprint(triggers);
-    if have_fp != want_fp {
-        return format!(
-            "触发星期不一致（任务：{}，配置：{}）",
-            fp_text(&have_fp),
-            fp_text(&want_fp)
-        );
-    }
-    String::new()
-}
-
 fn tag_text_ci<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     tag_block_ci(text, tag).map(str::trim)
 }
@@ -1068,22 +775,6 @@ pub fn snapshot_task_mismatch(
 // 纯逻辑：报告解析（schedule_report / snapshot_schedule）
 // ============================================================
 
-/// 脚本输出的 `PRUNED=<任务名>` → 名单（保序去重）。
-pub fn parse_pruned(text: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("PRUNED=") else {
-            continue;
-        };
-        let name = rest.trim();
-        if !name.is_empty() && !names.iter().any(|n| n == name) {
-            names.push(name.to_string());
-        }
-    }
-    names
-}
-
 /// 单条快照计划任务状态（对应 `parse_status_output` 的条目）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotTaskStatus {
@@ -1092,48 +783,6 @@ pub struct SnapshotTaskStatus {
     pub result: i64,
     pub next_run: String,
     pub state: String,
-}
-
-/// `TASK=名|上次|结果|下次|状态` → `{计划id: 状态}`；坏行跳过。
-pub fn parse_status_output(text: &str) -> BTreeMap<String, SnapshotTaskStatus> {
-    let mut out = BTreeMap::new();
-    let prefix = format!("{TASK_SNAPSHOT_PREFIX}_");
-    for line in text.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("TASK=") else {
-            continue;
-        };
-        let parts: Vec<&str> = rest.split('|').collect();
-        if parts.len() < 5 {
-            continue;
-        }
-        let name = parts[0];
-        let Some(id) = name.strip_prefix(&prefix) else {
-            continue;
-        };
-        let Ok(code) = parts[2].trim().parse::<i64>() else {
-            continue;
-        };
-        out.insert(
-            id.to_string(),
-            SnapshotTaskStatus {
-                name: name.to_string(),
-                last_run: if parts[1] == "NEVER" {
-                    String::new()
-                } else {
-                    parts[1].to_string()
-                },
-                result: code,
-                next_run: if parts[3] == "NONE" {
-                    String::new()
-                } else {
-                    parts[3].to_string()
-                },
-                state: parts[4].to_string(),
-            },
-        );
-    }
-    out
 }
 
 /// 结果码 → 人话（0 = 成功；已知 SCHED_S_* 按语义；其它按失败展示）。
@@ -1190,178 +839,6 @@ pub fn describe_status(entry: Option<&SnapshotTaskStatus>) -> String {
     )
 }
 
-/// 任务结果码文本 → 人话（`0x41303` = 从未运行）。
-pub fn task_result_code_text(code_text: &str) -> String {
-    let trimmed = code_text.trim();
-    let Ok(n) = trimmed.parse::<i64>() else {
-        return code_text.to_string();
-    };
-    match n {
-        0 => "成功".to_string(),
-        0x41303 => "从未运行".to_string(),
-        0x41301 => "正在运行".to_string(),
-        0x41302 => "被用户终止".to_string(),
-        _ => format!("0x{:X}", (n as u64) & 0xFFFF_FFFF),
-    }
-}
-
-/// 从 `register_tasks` 的 `TaskInfo=` 行取下次运行时间；没有返回空串。
-pub fn task_info_next(out: &str) -> String {
-    for line in out.lines() {
-        let stripped = line.trim();
-        let Some(rest) = stripped.strip_prefix("TaskInfo=") else {
-            continue;
-        };
-        let bits: Vec<&str> = rest.split('|').collect();
-        let next = bits.get(2).map(|v| v.trim()).unwrap_or("");
-        if next.is_empty() || matches!(next, "NONE" | "MISSING" | "NEVER") {
-            return String::new();
-        }
-        return next.to_string();
-    }
-    String::new()
-}
-
-fn runtime_fields(text: &str) -> (String, String, String, String) {
-    for line in text.lines() {
-        let stripped = line.trim();
-        if let Some(rest) = stripped.strip_prefix("RUNTIME=") {
-            let mut bits: Vec<String> = rest.split('|').map(str::to_string).collect();
-            while bits.len() < 4 {
-                bits.push(String::new());
-            }
-            bits.truncate(4);
-            return (bits[0].clone(), bits[1].clone(), bits[2].clone(), bits[3].clone());
-        }
-    }
-    (String::new(), String::new(), String::new(), String::new())
-}
-
-/// 界面任务状态结论。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskSummary {
-    /// ok / warn / error / loading
-    pub state: String,
-    pub title: String,
-    pub next: String,
-    pub detail: String,
-}
-
-/// 把任务状态 / 运行时间原始文本变成界面结论（对应 `schedule_report.task_summary`）。
-pub fn task_summary(text: &str, slots_times: &[String], runtime: &str) -> TaskSummary {
-    let mut by_name: BTreeMap<&str, &str> = BTreeMap::new();
-    for line in text.lines() {
-        let stripped = line.trim();
-        if let Some((name, rest)) = stripped.split_once('=') {
-            if name == TASK_SCHEDULE || name == TASK_CATCHUP {
-                by_name.insert(name, rest);
-            }
-        }
-    }
-    let Some(sched) = by_name.get(TASK_SCHEDULE).copied() else {
-        return TaskSummary {
-            state: "error".to_string(),
-            title: "任务计划：读不到状态".to_string(),
-            next: String::new(),
-            detail: "点「检测」重试；仍失败请用 --diag 排查".to_string(),
-        };
-    };
-    if sched == "MISSING" {
-        return TaskSummary {
-            state: "warn".to_string(),
-            title: "任务计划：未注册".to_string(),
-            next: String::new(),
-            detail: "打开「启用每日定时」开关即可注册".to_string(),
-        };
-    }
-    let catch = by_name.get(TASK_CATCHUP).copied();
-    let (last_run, last_code, rt_next, rt_state) = runtime_fields(runtime);
-    let bits: Vec<&str> = sched.split('|').collect();
-    let mut state = if bits[0] == "Ready" {
-        "已启用".to_string()
-    } else {
-        bits[0].to_string()
-    };
-    if !rt_state.is_empty() {
-        state = match rt_state.as_str() {
-            "Ready" => "已启用".to_string(),
-            "Running" => "运行中".to_string(),
-            "Disabled" => "已禁用".to_string(),
-            other => other.to_string(),
-        };
-    }
-    let mut nxt = bits.get(1).map(|v| v.trim()).unwrap_or("").to_string();
-    if !rt_next.is_empty() && !matches!(rt_next.as_str(), "NONE" | "MISSING") {
-        nxt = rt_next;
-    }
-    let swa = if bits.iter().skip(2).any(|b| b.contains("True")) {
-        "补跑已开"
-    } else {
-        "补跑未开"
-    };
-    let mut trig = "";
-    for b in &bits {
-        if let Some(rest) = b.strip_prefix("TRIG=") {
-            trig = rest;
-        }
-    }
-    let mut times: Vec<u32> = trig
-        .split(',')
-        .map(str::trim)
-        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()))
-        .filter_map(|v| v.parse::<u32>().ok())
-        .collect();
-    times.sort_unstable();
-    let extra: Vec<u32> = times
-        .iter()
-        .copied()
-        .filter(|t| {
-            let text = format_minutes(*t);
-            !slots_times.iter().any(|s| s == &text)
-        })
-        .collect();
-    let mut detail = format!(
-        "{} 个触发点 · {} · 登录校准{}",
-        if times.is_empty() { slots_times.len() } else { times.len() },
-        swa,
-        if catch.is_some_and(|c| c != "MISSING") {
-            "已注册"
-        } else {
-            "未注册"
-        }
-    );
-    if !extra.is_empty() {
-        detail.push_str(&format!(" · {} 个触发点不在当前配置", extra.len()));
-    }
-    if !last_run.is_empty() {
-        let last = if last_run == "NEVER" {
-            "从未运行".to_string()
-        } else {
-            format!(
-                "上次 {}（{}）",
-                short_dt(&last_run),
-                task_result_code_text(&last_code)
-            )
-        };
-        detail.push_str(" · ");
-        detail.push_str(&last);
-    }
-    TaskSummary {
-        state: if state == "已启用" && swa == "补跑已开" {
-            "ok".to_string()
-        } else {
-            "warn".to_string()
-        },
-        title: format!("任务计划：{state}"),
-        next: if nxt.is_empty() {
-            String::new()
-        } else {
-            format!("下次 {}", short_dt(&nxt))
-        },
-        detail,
-    }
-}
-
 // ============================================================
 // COM：任务记录与客户端
 // ============================================================
@@ -1396,18 +873,10 @@ impl TaskRecord {
         owner.can_take(&command, &arguments, path_exists)
     }
 
-    pub fn trigger_fingerprint(&self) -> TriggerFingerprint {
-        xml_trigger_fingerprint(&self.xml)
-    }
-
     pub fn start_when_available(&self) -> Option<bool> {
         xml_flag(settings_block(&self.xml), "StartWhenAvailable")
     }
 
-    /// 触发器数量（日历 + 登录；本应用只会注册这两类）。
-    pub fn trigger_count(&self) -> usize {
-        self.xml.matches("<CalendarTrigger").count() + self.xml.matches("<LogonTrigger").count()
-    }
 }
 
 fn is_not_found_error(err: &windows::core::Error) -> bool {
@@ -1517,33 +986,6 @@ pub enum UpsertOutcome {
     SkippedForeign,
 }
 
-/// 登录补跑任务的注册/清理结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CatchUpOutcome {
-    /// 已注册或原地更新成功。
-    Ok,
-    /// 关闭补跑时清理了残留任务。
-    DisabledRemoved,
-    /// 关闭补跑时本来就没有本安装的任务。
-    DisabledNoop,
-    /// 别家安装的任务，未接管（开启时）/未删除（关闭时）。
-    SkippedForeign,
-    /// 注册/更新失败（不影响主任务）。
-    Failed(String),
-}
-
-/// 档位族注册报告。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScheduleRegisterReport {
-    pub main: UpsertOutcome,
-    pub catchup: CatchUpOutcome,
-    pub legacy_removed: Vec<String>,
-    /// 回读的主任务（若存在且可读）。
-    pub task: Option<TaskRecord>,
-    /// 回读的登录补跑任务。
-    pub catchup_task: Option<TaskRecord>,
-}
-
 /// 快照计划输入项。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotTaskSpec {
@@ -1641,14 +1083,6 @@ impl TaskSchedulerClient {
         format!("{}{}", self.prefix, base)
     }
 
-    pub fn schedule_name(&self) -> String {
-        self.prefixed(TASK_SCHEDULE)
-    }
-
-    pub fn catchup_name(&self) -> String {
-        self.prefixed(TASK_CATCHUP)
-    }
-
     /// 快照任务名：`<prefix>MonitorBrightness_Snapshot_<计划id>`。
     pub fn snapshot_name(&self, schedule_id: &str) -> String {
         self.prefixed(&format!("{TASK_SNAPSHOT_PREFIX}_{schedule_id}"))
@@ -1656,57 +1090,6 @@ impl TaskSchedulerClient {
 
     pub fn selfcheck_name(&self) -> String {
         self.prefixed(TASK_SELF_CHECK)
-    }
-
-    /// 历史遗留任务名（Day / Night）。
-    pub fn legacy_names(&self) -> Vec<String> {
-        LEGACY_TASKS.iter().map(|n| self.prefixed(n)).collect()
-    }
-
-    /// 档位族关注的全部任务名：主任务 + 登录补跑 + 历史遗留。
-    pub fn schedule_watch_names(&self) -> Vec<String> {
-        let mut names = vec![self.schedule_name(), self.catchup_name()];
-        names.extend(self.legacy_names());
-        names
-    }
-
-    fn current_username() -> Option<String> {
-        std::env::var("USERNAME")
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .or_else(|| {
-                std::env::var("USERDOMAIN")
-                    .ok()
-                    .zip(std::env::var("USERNAME").ok())
-                    .map(|(d, u)| format!("{d}\\{u}"))
-            })
-    }
-
-    /// 档位主任务定义。
-    pub fn schedule_definition(&self, triggers: &[CalendarTrigger]) -> TaskDefinitionSpec {
-        TaskDefinitionSpec {
-            name: self.schedule_name(),
-            description: format!(
-                "MonitorBrightness · {} 个时间段（到点切换亮度）",
-                triggers.len()
-            ),
-            action: schedule_action(&self.owner),
-            calendar_triggers: triggers.to_vec(),
-            logon_trigger: None,
-            settings: TaskSettingsSpec::schedule_default(),
-        }
-    }
-
-    /// 登录补跑任务定义（登录触发 + PT30S 延迟）。
-    pub fn catchup_definition(&self) -> TaskDefinitionSpec {
-        TaskDefinitionSpec {
-            name: self.catchup_name(),
-            description: "MonitorBrightness: 登录后按当前时间校准亮度（补上错过的切换点）".to_string(),
-            action: schedule_action(&self.owner),
-            calendar_triggers: Vec::new(),
-            logon_trigger: Some(LogonTrigger::catch_up(Self::current_username())),
-            settings: TaskSettingsSpec::schedule_default(),
-        }
     }
 
     /// 单条快照计划任务定义。
@@ -1958,88 +1341,6 @@ impl TaskSchedulerClient {
             self.register_com(def, TASK_CREATE.0)?;
             Ok(UpsertOutcome::New)
         }
-    }
-
-    fn remove_takeable_tasks(&self, names: &[String]) -> Result<Vec<String>, TaskError> {
-        let mut removed = Vec::new();
-        for name in names {
-            let Some(record) = self.get_task(name)? else {
-                continue;
-            };
-            let (command, arguments) = record.command_and_arguments();
-            if !can_take(
-                &self.owner.exe,
-                &self.owner.script,
-                &command,
-                &arguments,
-                real_path_exists,
-            ) {
-                continue;
-            }
-            self.delete_task(name)?;
-            removed.push(name.clone());
-        }
-        Ok(removed)
-    }
-
-    /// 注册/更新档位主任务与登录补跑任务（对应 `schedule.register_tasks`）。
-    pub fn register_schedule(
-        &self,
-        triggers: &[CalendarTrigger],
-        catch_up_on_logon: bool,
-    ) -> Result<ScheduleRegisterReport, TaskError> {
-        // 1) 清理历史遗留任务（只在归属/接管校验通过时）
-        let legacy_removed = self.remove_takeable_tasks(&self.legacy_names())?;
-
-        // 2) 主任务：原地更新优先，失败回退删后建
-        let main_def = self.schedule_definition(triggers);
-        let main = self.register_task(&main_def)?;
-
-        // 3) 登录补跑：独立处理，失败不影响主任务；别家任务不接管
-        let catchup_name = self.catchup_name();
-        let catchup = if catch_up_on_logon {
-            match self.register_task(&self.catchup_definition()) {
-                Ok(UpsertOutcome::New | UpsertOutcome::Updated | UpsertOutcome::Fallback(_)) => {
-                    CatchUpOutcome::Ok
-                }
-                Ok(UpsertOutcome::SkippedForeign) => CatchUpOutcome::SkippedForeign,
-                Err(err) => CatchUpOutcome::Failed(err.to_string()),
-            }
-        } else {
-            match self.get_task(&catchup_name)? {
-                Some(record) => {
-                    let (command, arguments) = record.command_and_arguments();
-                    if can_take(
-                        &self.owner.exe,
-                        &self.owner.script,
-                        &command,
-                        &arguments,
-                        real_path_exists,
-                    ) {
-                        self.delete_task(&catchup_name)?;
-                        CatchUpOutcome::DisabledRemoved
-                    } else {
-                        CatchUpOutcome::SkippedForeign
-                    }
-                }
-                None => CatchUpOutcome::DisabledNoop,
-            }
-        };
-
-        let task = self.get_task(&self.schedule_name())?;
-        let catchup_task = self.get_task(&catchup_name)?;
-        Ok(ScheduleRegisterReport {
-            main,
-            catchup,
-            legacy_removed,
-            task,
-            catchup_task,
-        })
-    }
-
-    /// 归属受限地清理档位族任务（主任务 + 登录补跑 + 历史遗留）。
-    pub fn unregister_schedule(&self) -> Result<Vec<String>, TaskError> {
-        self.remove_takeable_tasks(&self.schedule_watch_names())
     }
 
     fn prune_snapshot_tasks(
@@ -2297,20 +1598,6 @@ impl TaskSchedulerClient {
                     report: None,
                 }
             }
-        }
-    }
-
-    /// 返回一行 `RUNTIME=上次运行|上次结果|下次运行|状态`；任务不存在返回 `RUNTIME=MISSING`。
-    pub fn query_task_runtime(&self, name: &str) -> Result<String, TaskError> {
-        match self.get_task(name)? {
-            None => Ok("RUNTIME=MISSING".to_string()),
-            Some(record) => Ok(format!(
-                "RUNTIME={}|{}|{}|{}",
-                record.last_run_time.as_deref().unwrap_or("NEVER"),
-                record.last_result,
-                record.next_run_time.as_deref().unwrap_or("NONE"),
-                record.state
-            )),
         }
     }
 

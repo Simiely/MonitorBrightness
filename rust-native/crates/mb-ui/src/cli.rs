@@ -1,4 +1,7 @@
 //! 无界面命令行入口：供系统计划任务与脚本调用（快照计划相关）。
+//!
+//! 这是 CLI 的**唯一事实源**：文档（README / AGENTS / 合同）里出现的参数必须在本文件
+//! 的 [`dispatch`] 里有分支，由 `tests/architecture.rs` 机器校验。
 
 use mb_config::ConfigStore;
 use mb_domain::snapshot::find_template;
@@ -7,19 +10,44 @@ use mb_domain::{SnapshotSchedule, APP_VERSION};
 use mb_platform::task_scheduler::TaskSchedulerClient;
 use mb_service::snapshot;
 
-/// 处理已知命令行参数；不是命令行分支返回 None（由 GUI 继续）。
-pub fn run(args: &[String]) -> Option<i32> {
-    let cmd = args.first()?.as_str();
+/// 命令行用法（未知参数时打印到 stderr）。
+pub const USAGE: &str = "\
+用法：MonitorBrightness [命令]
+  --apply-snapshot-schedule [id]  按 id 或当前时间执行快照计划
+  --ensure-snapshot-schedule      按当前配置补齐/回收快照任务
+  --check-update                  只读检查更新（0=最新 3=有新版 1=失败）
+  --minimized                     启动 GUI 且初始最小化
+  --apply-update ...              内部：替换器执行替换
+  --stage-update <目录> <版本>     内部：把暂存目录的新 exe 交给替换器
+  --update-ready <握手文件>        内部：更新后写就绪握手";
+
+/// 一次命令行分派的结果。
+#[derive(Debug, PartialEq, Eq)]
+pub enum Invocation {
+    /// 无界面分支已执行完，直接以该退出码结束进程。
+    Exit(i32),
+    /// 没有命令行参数或只带 GUI 标志：继续启动 GUI。
+    Gui,
+    /// 未知参数：调用方打印用法并以退出码 2 结束。
+    Unknown(String),
+}
+
+/// 把参数分派到对应分支；空参数与 `--minimized` 归 GUI。
+pub fn dispatch(args: &[String]) -> Invocation {
+    let Some(cmd) = args.first().map(String::as_str) else {
+        return Invocation::Gui;
+    };
     match cmd {
+        "--minimized" if args.len() == 1 => Invocation::Gui,
         "--apply-snapshot-schedule" => {
             let id = args.get(1).map(String::as_str);
-            Some(apply_snapshot_schedule(id))
+            Invocation::Exit(apply_snapshot_schedule(id))
         }
-        "--ensure-snapshot-schedule" => Some(ensure_snapshot_schedule()),
-        "--apply-update" => Some(mb_update::apply::cli_entry(&args[1..])),
-        "--stage-update" => Some(stage_update(args)),
-        "--check-update" => Some(check_update()),
-        _ => None,
+        "--ensure-snapshot-schedule" => Invocation::Exit(ensure_snapshot_schedule()),
+        "--apply-update" => Invocation::Exit(mb_update::apply::cli_entry(&args[1..])),
+        "--stage-update" => Invocation::Exit(stage_update(args)),
+        "--check-update" => Invocation::Exit(check_update()),
+        _ => Invocation::Unknown(cmd.to_string()),
     }
 }
 
@@ -152,6 +180,33 @@ mod tests {
             time: time.into(),
             days,
         }
+    }
+
+    #[test]
+    fn dispatch_empty_and_minimized_start_gui() {
+        assert_eq!(dispatch(&[]), Invocation::Gui);
+        assert_eq!(dispatch(&["--minimized".to_string()]), Invocation::Gui);
+    }
+
+    #[test]
+    fn dispatch_rejects_unknown_args_instead_of_falling_back_to_gui() {
+        assert_eq!(
+            dispatch(&["--bogus".to_string()]),
+            Invocation::Unknown("--bogus".to_string())
+        );
+        // GUI 标志后不跟其它参数，避免 `--minimized --check-update` 这类组合被静默吞掉。
+        assert_eq!(
+            dispatch(&["--minimized".to_string(), "--x".to_string()]),
+            Invocation::Unknown("--minimized".to_string())
+        );
+    }
+
+    #[test]
+    fn dispatch_internal_update_commands_report_errors_without_side_effects() {
+        let bad_apply = vec!["--apply-update".to_string(), "--bogus".to_string()];
+        assert_eq!(dispatch(&bad_apply), Invocation::Exit(1));
+        let missing_stage = vec!["--stage-update".to_string()];
+        assert_eq!(dispatch(&missing_stage), Invocation::Exit(1));
     }
 
     #[test]

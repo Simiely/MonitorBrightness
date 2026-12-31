@@ -1,96 +1,103 @@
 # AGENTS.md · 项目规则
 
-> 📌 **文档基线**：2026-12-30（v2.16.9，代码 commit `a000014`）：架构治理完成——`core/config.py` 拆为 `config_schema/config_migrate/config_store/autostart/version` 门面、App 由 mixin 改为 9 个 Controller 组合装配、`service` 动作返回值收口为 `domain/result.py::OpResult`、更新器改就绪握手文件。**更早的逐版基线见 CHANGELOG，不再在此累积**（**487 tests OK**）。
+> 📌 **文档基线**：2026-12-31（v2.17.4，Rust 主线；单主线收口 commit `TODO_HASH`）：main 只保留 Rust 原生实现（`rust-native/`），Python 版退场（回退点 tag `v2.16.9`）；CLI 以 `rust-native/crates/mb-ui/src/cli.rs` 为唯一事实源；死代码清理与架构守卫（`rust-native/crates/mb-ui/tests/architecture.rs`）落地。**更早的逐版基线见 CHANGELOG，不再在此累积**（**154 tests OK**）。
 > **更新文档/代码后，请更新此行**（日期 + 新 commit hash），并在 CHANGELOG 追加版本
-> 🗂 阶段总结：`docs/阶段总结-2026-12-03.md`（v2.11.2 阶段；v2.12.x 为失效提示增量）
-> 🧠 经验总结：`docs/经验总结-2026-12-30.md`（Rust v2.17.4 走查根因收口 / 模态异步生命周期 / 系统时间权威 / 事务回滚 / 不可变发版）；
-> `docs/经验总结-2026-12-15.md`（onedir 分发 / 启动零写入 / 任务归属 / UI 微调与发版节奏，覆盖 2.15.1→2.16.9）；
-> `docs/经验总结-2026-12-03.md`（持久标识 / Tk 布局 / MRO / 部署闭环等）
-> 🏗 现行结构：`docs/架构.md`（文首标了核对版本；历史文档不代表现状，见 `docs/index.md` 的历史归档栏）
+> 🧠 经验总结：[`docs/经验总结-2026-12-30.md`](docs/经验总结-2026-12-30.md)（Rust v2.17.4 走查根因收口 / 模态异步生命周期 / 系统时间权威 / 事务回滚 / 不可变发版）
+> 🏗 现行结构：[`docs/架构.md`](docs/架构.md)（文首标了核对版本）；文档总索引见 [`docs/index.md`](docs/index.md)。旧 Python 版源码与文档已从 main 移除，随 tag `v2.16.9` 冻结。
 
-## 最高优先级硬约束（v1.9.3 起，高于其它一切规则）
+## 最高优先级硬约束（高于其它一切规则）
 
 **只修被复现的 bug、只做用户明确要求的改动。**
 
 - 任何**默认值、操作流程、交互顺序**的变更，必须先向用户说明并得到同意，才能写代码。
 - 不允许把「理论上的风险」当成 bug 顺手修掉。没有用户可复现现象的问题，只能记录，不能改。
 - 改动前先问两句：「这是被用户报告过的 bug 吗？」「这是用户点名要的吗？」两者都不是 → 不动。
-- 用户已验收的路径（尤其是熄灭/唤醒）是**基线**，不是"待优化代码"。要改先说服用户，不许先改后解释。
-- **反例（v1.9.0）**：未经要求把 `screen_off_method` 默认从 `ddc` 改成 `system`、把点亮
-  `mouse_event` 改成 `SetThreadExecutionState`、把句柄生命周期改成"谁用谁销毁"、
-  加"启动补执行"——都不是用户报告的 bug，也不是用户点名的改动，直接改变了用户已经
-  验证过的熄灭/唤醒行为。v1.9.3 已把这些全部回滚。**这就是"没有 bug 却改操作逻辑"的代价。**
+- 用户已验收的路径（尤其是熄灭/唤醒）是**基线**，不是“待优化代码”。要改先说服用户，不许先改后解释。
+- **反例（v1.9.0）**：未经要求改变已验收的熄灭/唤醒行为，直接改操作流程——v1.9.3 全部回滚。**这就是“没有 bug 却改操作逻辑”的代价。**
 
 ## 架构红线（v2.01.0 用户纠偏）
 
 **程序只读取当前状态、调整当前状态；不维护任何自己的状态。**
 
 - 拓扑（CCD）与系统是**唯一事实源**，每次需要结论就现场读，不缓存、不落盘、不记账。
-- 判断一个字段该不该存在，先问：它存的是"系统当前事实"还是"我上次做了什么"？
-  后者一律不能用来回答"现在是什么"。
-- 读不到就如实说 `unknown`。给假结论比说不知道更糟——v1.5.0 的事故就是
-  "程序说亮着、屏幕其实黑着"。
+- 判断一个字段该不该存在，先问：它存的是“系统当前事实”还是“我上次做了什么”？后者一律不能用来回答“现在是什么”。
+- 读不到就如实说 `unknown` / 不可读。给假结论比说不知道更糟。
 - 定时任务 = 到点执行一次动作，**不是**维持一个状态机，因此也不需要跨进程协调运行态。
-- 详见 [docs/walkthrough/pitfalls.md](docs/walkthrough/pitfalls.md) 的 N-01~N-04
-  与三个自问句。
+- 亮灭只走 CCD 拓扑（断开 / 按当前拓扑声明式接回），不写面板电源命令；**不持久化屏幕亮灭状态**。
+- 计划任务经 Windows Task Scheduler COM 管理（`mb-platform::task_scheduler`），不用 PowerShell / `schtasks.exe` 子进程。
+- 细节见 [`docs/架构.md`](docs/架构.md) 与 [`docs/经验总结-2026-12-30.md`](docs/经验总结-2026-12-30.md)。
 
 ## 技术栈
 
-- **Python 3.10+**（打包用**完整版**，**必须含 tkinter**）
-- GUI：**tkinter**（内置，主用）/ **PySide6**（可选变体，体积大）
-- 显示器控制：**Windows `dxva2` 原生 DDC/CI**（VCP `0x10` 亮度 / `0x60` 输入源 /
-  `0xD6` 电源模式）。v1.7.0 起**不再使用 `monitorcontrol`**（它在 Python 3.14 上枚举会崩，
-  且与自己的枚举各排一次序）
-- 打包：**PyInstaller**，`_build.py` 默认 `--onedir --windowed`；`MB_BUILD_ONEFILE=1` 出单文件便携版
-- 定时：Windows **任务计划程序**，v1.1.0 起改用 **PowerShell `Register-ScheduledTask`**
-  （**不再用 `schtasks.exe`**，原因见下方关键坑）
+- **Rust stable**（edition 2021），工作区在 `rust-native/`：`mb-domain`（纯逻辑）→ `mb-platform`（**唯一 `unsafe` 边界**）→ `mb-config` / `mb-service` / `mb-update` → `mb-ui`（单 exe：CLI + 原生 Win32 界面）；`spike-win32` 仅实验、不参与分发
+- GUI：原生 **Win32 + GDI 自绘**（`mb-platform::ui` / `paint`，`mb-ui` 负责布局与交互），无 Python / WebView / GPU 框架
+- 显示器控制：`dxva2` **DDC/CI**（VCP `0x10` 亮度）、**CCD 拓扑**（`QDC_ALL_PATHS` + `SDC_*` 断开 / 接回）、`ChangeDisplaySettingsEx` 分辨率 / 刷新率
+- 定时：**Windows 任务计划程序 COM**（`ITaskService` 等），任务名 `MonitorBrightness_Snapshot_<计划id>`，另有 `MonitorBrightness_SelfCheck` 自检任务；归属签名校验防止误删别的安装或别家任务
+- 更新：WinHTTP 拉 `Simiely/app-releases` 的 `latest.json` → 纯 Rust SHA-256 校验 → zip 安全解压 staging → 自复制替换器 `update\apply.exe`（`--stage-update` / `--apply-update` / `--update-ready`）→ 失败回滚
+- 打包：`cargo build --release -p mb-ui`（`opt-level="z"` + LTO + strip + `panic="abort"`）；`release.ps1` 本地出 `dist-rust/` zip；CI `.github/workflows/release.yml` 出兼容 zip（exe + `_internal/placeholder.txt`）；**单 exe ≤ 3 MB 硬门槛**
+- 仓库校验：`tools/repo-kit/check_repo.py`（link-only profile）+ `.github/workflows/repo-check.yml`（`invariants` + `rust / windows` 两个 job）
 
-## 关键坑（先看这 5 条，其余见 rules/）
+## 关键坑（先看这几条）
 
-- **别给 tkinter 控件赋 `self._w`** → 那是控件路径，覆盖后建子控件会 `TypeError`。存宽度用 `_width`。
-- **Toplevel 弹层必须被持有引用** → 不存变量会在 GC 时连同内容消失，表现是「点了设置没反应」。
-- **打包环境变量必须是「真 unset」** → `TCL_LIBRARY=`（空串）会让 PyInstaller 判 tkinter missing，产出废 exe。
-- **🔴 绝不能用真机屏幕做「熄灭」类破坏性测试** → v1.7.0 干过一次，面板黑了只能按电源键。要验就 monkeypatch 命令下发。
-- **能力串里的数值是不带 0x 的十六进制** → 按十进制解析会切到不存在的口（画面进黑洞），用 `int(tok, 16)`。
-
-其余条目（UI 调度、圆角抗锯齿、截图核验、信号源切换、双线枚举等）见 [rules/坑位.md](rules/坑位.md)。
+- **`unsafe` 只能在 `mb-platform`**：业务 crate 一律 `#![forbid(unsafe_code)]`，且不得直接依赖 `windows`（要系统能力就加到 `mb-platform`）。由 `architecture.rs` 守卫。
+- **CLI 只有一处入口**：所有参数分派在 `rust-native/crates/mb-ui/src/cli.rs::dispatch`；文档里出现的参数必须 ⊆ 支持集（守卫检查），**未知参数打印用法并退出码 2**，不要回退成 GUI；`cli.rs` 以外不要偷偷解析参数。
+- **新增 `pub` 必须有引用**：lib crate 里没人用的 `pub` 项不会被 `dead_code` 提醒，守卫扫描 `crates/*/src`；私有死代码由 `clippy -D warnings` 拦。
+- **规模只减不增**：源文件 ≤ 700 行、函数 ≤ 60 行；存量超标条目登记在 `architecture.rs` 的 `FILE_LINE_EXCEPTIONS` / `FN_LINE_EXCEPTIONS`，只能收紧或移除，**不许加新条目**（请拆分）。
+- **🔴 不要用真机屏幕做「熄灭」类破坏性测试，也不要拿真参数试跑**：`--apply-snapshot-schedule` 会真的切换场景 / 改亮度。验证用单测（临时目录 / sandbox 任务名前缀 / 桩硬件）；CLI 无副作用验证只用 `--check-update`（只读）或未知参数（退出码 2）。
+- **计划任务归属**：注册 / 回收快照任务前必须通过归属签名判断，不能删别的安装或别家的同名任务；自检只对账自己的任务（`MonitorBrightness_Snapshot_*` 与 `MonitorBrightness_SelfCheck`）。
+- **模态与异步生命周期**：模态窗打开期间主窗口暂停定时器、延后处理后台完成消息（`is_modal_active`）；工作线程只把结果 `PostMessage` 回 UI 线程，不直接碰窗口状态。
+- **系统时间是权威**：计划的下一次时间只读任务计划程序返回的 `NextRunTime`，不要按星期 / 钟点自行推算。
 
 ## 约定
 
 - UI 文案、代码注释、文档统一用**中文**
-- 独立入口：主脚本 `monitor_brightness.py` 独立可运行，逻辑按 `core/`/`domain/`/`hw/`/`ui/`/`app/` 分包（exe 默认 onedir，部署需带 `_internal/`）
-- **公开仓库红线**：禁止提交 token / 密码 / API Key / 本地绝对路径 / 个人信息
+- 业务 crate `#![forbid(unsafe_code)]`；系统调用全部收口在 `mb-platform`
+- 公开仓库红线：禁止提交 token / 密码 / API Key / 本地绝对路径 / 个人信息
+- 改文档 / 代码后更新本文件顶部基线行（日期 + 新 commit hash），并在 [`CHANGELOG.md`](CHANGELOG.md) 追加条目
+- 单 exe 体积硬门槛 3 MB（`release.ps1` 与 CI 都校验）
 
 ## 常用命令
 
-```bash
-python monitor_brightness.py                    # 运行 GUI
-python monitor_brightness.py --list             # 列出显示器（含当前输入源）
-python monitor_brightness.py --probe            # 实测每台显示器的亮灭（只读）
-python monitor_brightness.py --diag             # 只读诊断报告（排查点不亮）
-python monitor_brightness.py --selftest         # 打印档位判定自检表（不碰显示器）
-python monitor_brightness.py --check-update     # 只读检查更新（0=最新 3=有新版 1=失败）
-python monitor_brightness.py --apply-schedule   # 按当前时间套用档位
-python monitor_brightness.py --ensure-schedule  # 按当前配置/当前 exe 重建计划任务
-python monitor_brightness.py --set 0,1 50       # 命令行设亮度（all 也可）
-python monitor_brightness.py --set-refresh 0 144  # 只改刷新率（支持档位见 --diag）
-python -m unittest discover -s tests -v         # 不碰硬件的回归测试
+```powershell
+cd rust-native
+cargo test --workspace --locked --offline
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+cargo build --release -p mb-ui --locked --offline     # 产物 target/release/MonitorBrightness.exe
+powershell -ExecutionPolicy Bypass -File .\release.ps1 -Offline   # 产物 dist-rust/MonitorBrightness-rust-<版本>-win-x64.zip
 ```
 
-- 打包：`py _build.py`（默认 onedir，产物 `dist/MonitorBrightness/`；`MB_BUILD_ONEFILE=1` 出单文件）；见 [README](README.md)「从源码运行」
-- 验证 exe（**无副作用**）：`dist/MonitorBrightness/MonitorBrightness.exe --set 0 abc` → 应退出码 `2` 并报参数错误；
-  `--selftest` 应打印档位表且退出码 `0`。
-  ⚠️ **不要**拿真参数试跑（`--set 0 50` 会真的改显示器的亮度）。
+```powershell
+# 根目录：仓库文档 / 链接校验（需 Python 3.12 + PyYAML、markdown-it-py、jsonschema）
+py -3.12 tools/repo-kit/check_repo.py --root .
+pwsh tools/update-repo-kit.ps1 -Check
+```
+
+CLI 支持面（以 `rust-native/crates/mb-ui/src/cli.rs` 为准）：
+
+| 参数 | 作用 |
+|---|---|
+| `--apply-snapshot-schedule [id]` | 按 id 或当前时间执行快照计划（任务计划程序到点调用） |
+| `--ensure-snapshot-schedule` | 按当前配置 / 当前 exe 补齐或回收本安装的快照任务 |
+| `--check-update` | 只读检查更新（0=最新 / 3=有新版 / 1=失败） |
+| `--minimized` | 启动界面并初始最小化（唯一可与空参数一样进 GUI 的标志） |
+| `--stage-update <目录> <版本>` | 内部：把暂存目录的新 exe 交给替换器 |
+| `--apply-update ...` | 内部：替换器执行替换 |
+| `--update-ready <握手文件>` | 内部：更新后写就绪握手 |
+
+验证 CLI 无副作用的方式：未知参数应打印用法到 stderr 并以退出码 `2` 结束。
 
 ## 边界
 
 本仓库采用 repo-kit 的 `link-only` profile：机器层只查**本地链接、锚点与入口**，
 不要求 frontmatter（`schema/taxonomy.json` 已把 `**/*.md` 全部豁免）。
 内容真源由本仓库自己的文档管线保证，**语义正确性靠人审**——
-`REPO CHECK: PASS` 只能证明"结构整齐、链接可达"，不能证明文档说的是真的。
+`REPO CHECK: PASS` 只能证明“结构整齐、链接可达”，不能证明文档说的是真的。
 
-## 详细规则（按需 @引用）
+## 详细规则（按需）
 
-- [rules/坑位.md](rules/坑位.md)：全部关键坑，`AGENTS.md` 只留最该先看的 5 条。
-- 知识台账在 `数据/knowledge-base/知识台账/MonitorBrightness.md`：哪些内容已提炼成知识点、哪些判断不提炼、哪些待提炼——
-  下次迭代先读它，只处理「待提炼」和新增内容，不要从头重扫仓库。单独 clone 本仓时忽略此条。
+- [`docs/index.md`](docs/index.md)：文档总索引（四件套 + 现行文档 + 历史归档说明）
+- [`docs/架构.md`](docs/架构.md)：现行分层、模块职责、五条数据流、持久化与健康度
+- [`docs/Rust原生重构合同.md`](docs/Rust原生重构合同.md)：Rust 版行为基线、命令行合同与退出码
+- [`docs/经验总结-2026-12-30.md`](docs/经验总结-2026-12-30.md)：可复用经验（走查根因归并 / 模态 / 时间权威 / 事务回滚 / 发版）
+- [`docs/walkthrough/report-v2.17.4.md`](docs/walkthrough/report-v2.17.4.md)：v2.17.4 走查与根因收口报告
+- 旧 Python 版（v2.16.9 及更早）的源码、测试与文档：GitHub 上的 `v2.16.9` tag

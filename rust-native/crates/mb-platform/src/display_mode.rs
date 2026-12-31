@@ -94,15 +94,6 @@ pub fn reject_refresh_message(rc: i32) -> String {
     format!("系统拒绝该刷新率：{}（rc={rc}）", disp_change_text(rc))
 }
 
-/// UI 展示用：`2560×1440 @60`（hz 为 0 时不显示刷新率）。
-pub fn mode_label(w: u32, h: u32, hz: u32) -> String {
-    if hz != 0 {
-        format!("{w}×{h} @{hz}")
-    } else {
-        format!("{w}×{h}")
-    }
-}
-
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }

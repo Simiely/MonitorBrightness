@@ -74,30 +74,6 @@ impl ConfigStore {
         self.dir.join("cache.json")
     }
 
-    fn legacy_config_file(&self) -> PathBuf {
-        let base = std::env::var("APPDATA")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        base.join("MonitorBrightness").join("config.json")
-    }
-
-    pub fn old_config_present(&self) -> String {
-        let old = self.legacy_config_file();
-        if old.parent().map(|p| p == self.dir.as_path()).unwrap_or(false) {
-            return String::new();
-        }
-        if self.config_file().exists() {
-            return String::new();
-        }
-        if old.exists() {
-            old.to_string_lossy().to_string()
-        } else {
-            String::new()
-        }
-    }
-
     fn read_cache_map(&self) -> Option<Map<String, Value>> {
         let text = fs::read_to_string(self.cache_file()).ok()?;
         let value: Value = serde_json::from_str(&text).ok()?;

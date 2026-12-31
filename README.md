@@ -6,33 +6,26 @@
 ![exe](https://img.shields.io/badge/download-Windows%20免安装-8A2BE2)
 
 > Windows 外接显示器亮度调节小工具：走 **DDC/CI 硬件协议**真正调背光（非软件滤镜），
-> 既能手动即时调节，也能把“当前显示器布局”存成可复用的**模板**，再安排多个**计划**在不同时间自动恢复——写入 Windows 任务计划程序，**无需常驻后台**。
+> 把“当前显示器布局”存成可复用的**场景**，再安排**计划**在不同时间自动恢复——写入 Windows 任务计划程序，**无需常驻后台**。
+> v2.17.0 起为 **Rust 原生单 exe**（原生 Win32 界面，无 Python / WebView / GPU 框架，单文件 ≤ 3 MB）。
 
 ## 特性
 
-- 🗂️ **布局模板 + 计划**：模板存一组屏幕状态（亮灭、亮度、主屏、左右/上下），可被多个计划复用；计划只管时间和星期
-- 🖥️ **虚拟显示器也能直接控制**：列表里可一键接回/断开，模板里可单独设分辨率与刷新率
-  （如 `3840×2160 @60`）并指定它当主屏，适合串流/远程布局一键切换
-- 🔄 **物理屏模式也能写进模板**：分辨率和刷新率分两个下拉单独选（如 `2560×1440`
-  + `144Hz`），编辑时显示每块屏的「当前模式」，主界面列表也会带上 `@120Hz`；
-  执行模板时真的切换，选「不变」的旧模板不会改物理屏模式。命令行 `--set-refresh 0 144`
-  仍只改刷新率（档位必须系统支持）
-- 🫥 **系统托盘 + 开机自启**：可最小化到托盘常驻（悬停看快照摘要、菜单直接熄/亮屏、切换快照任务）
-- ⬆️ **在线更新**：主界面右上角「更新」；比对 GitHub 上的版本清单，下载后校验
-  sha256，退出程序原地替换 `exe + _internal` 再重启，新版起不来会自动回滚旧版
-- 🖥️ **一键熄屏 / 点亮**：`--screen off` 或界面按钮；熄灭走拓扑断开，点亮走拓扑接回
-- ⚡ **三个快捷预设**：`0% / 75% / 100%` 一键把**全部**显示器切到该亮度（值可改）
-- 🔎 **亮灭状态可读**：点「检测」实测每台屏现在亮还是灭 + 当前亮度
-- 🩺 **`--diag` 一键诊断**：枚举结果、每台的电源 / 输入源 / 亮度回读、能力串支持的口
-- 🪟 **深色界面（Apple 风格）**：状态卡 + 分组卡片 + 自绘开关 / 分段 / 滑块
-- 🖥️ **多显示器勾选**：每台前面一个勾选框，勾上哪几台就一起调；带「刷新」重新枚举
-- 🎚️ **手动调节**：拖亮度滑块**松手即写回**（拖动过程不刷 DDC）
-- ⏰ **计划（每日/每周）**：数量不限，点「新建计划」选模板 + 时间 + 星期；同一模板可挂多个时间
-- ♻️ **自愈 + 启动自检**：每次启动校验任务是否仍指向当前 exe；**只检查配置，不会主动熄屏**
-- 🔌 **拓扑熄灭/点亮**：把选中的屏从 Windows 桌面拓扑断开，点亮时按当前拓扑接回再写亮度；不写面板电源命令
+- 🗂️ **场景簿 + 定时计划**：场景记录一组屏幕状态（亮灭、亮度、主屏、左右/上下位置、分辨率与刷新率），可被多个计划复用；计划只管时间与星期
+- ⏱️ **倒计时切换场景**：双击场景卡或点「应用场景」先按设定秒数倒计时（可取消），到期才切换；设为 0 立即切换
+- 🖥️ **物理屏模式写进场景**：分辨率、刷新率分两项，编辑时显示每块屏的「当前模式」；选「不变」的旧场景不会改动物理屏模式
+- 🫥 **系统托盘 + 开机自启**：可最小化到托盘常驻（悬停看状态摘要、菜单直接整组熄/亮屏、启停定时恢复）
+- ⬆️ **在线更新**：主界面右上角「更新」；比对 GitHub 上的版本清单，下载后校验大小与 sha256，退出程序后由替换器原地替换 exe 再重启，新版起不来会自动回滚旧版
+- 🖥️ **一键熄屏 / 点亮**：界面按钮、托盘或计划；熄灭走拓扑断开，点亮走拓扑接回后回读再写亮度（不写面板电源命令）
+- ⚡ **三个快捷预设**：默认 `0% / 75% / 100%`（设置里可改），一键把**全部**显示器切到该亮度
+- 🎚️ **手动调节**：舞台点选 / 拖选显示器，拖亮度滑块**松手才写回**（拖动过程不刷 DDC）
+- 🔎 **状态可读**：舞台实时显示每台屏的亮灭 / 亮度；读不到如实显示「不可读」，不猜
+- 🪟 **深色原生界面**：GDI 自绘卡片与控件、PerMonitorV2 DPI、应用图标
 - 🔌 **硬件级调光**：DDC/CI（VCP `0x10`），不偏色、不降对比
-- 📦 **免安装、快速启动**：默认 onedir（exe + `_internal`，约 35 MB / 1000 文件，冷启动约 0.1s）；另可出单文件便携版
-- 🧩 **零常驻**：定时由系统调度，程序关掉也照常执行
+- 📦 **单 exe 免安装**：`MonitorBrightness.exe` 一个文件即可运行（体积硬门槛 ≤ 3 MB）
+- 🧩 **零常驻**：定时由 Windows 任务计划程序调度，程序关掉也照常执行
+- ♻️ **启动自检**：每次启动校验 / 对齐本安装的计划任务；**只检查配置，不会主动熄屏**
+- 🔒 **单实例**：命名互斥体；二次启动唤起已有窗口
 
 ## 环境要求
 
@@ -46,110 +39,102 @@
 
 ## 快速开始
 
-### 方式 A：下载免安装版（推荐）
+### 下载免安装版（推荐）
 
-到 [Releases](https://github.com/Simiely/MonitorBrightness/releases) 下载 `MonitorBrightness-v*.zip`
-（内含 `MonitorBrightness.exe` + `_internal/`）→ 整个文件夹解压，双击 exe 运行。
-不要只把 exe 拷出来：缺 `_internal/` 会启动失败，或退回单文件版的慢速启动。
+到 [Releases](https://github.com/Simiely/MonitorBrightness/releases) 下载 `MonitorBrightness-<版本>-win-x64.zip` →
+解压后双击 `MonitorBrightness.exe` 运行。zip 根目录只有 exe 与 `_internal/` 占位目录
+（`_internal/` 仅用于兼容旧 Python onedir 2.16.x 的在线更新器，Rust 版运行不需要它）。
 
 1. **前提**：先在显示器物理菜单（OSD）里把 **DDC/CI** 设为「开」；
-2. 打开程序 → **勾选**要调的显示器（一个都不勾 = 全部）→ 拖滑块**松手即生效**（或点预设）；
-3. 想定时：先点「抓取当前为新模板」→ 编辑名称、每块屏的亮灭/亮度/主屏和左右上下关系 → 保存；
-   再到「计划」卡片点「新建计划」→ 选模板 + 时间 + 星期。一个模板可被多条计划复用，改模板后所有引用它的计划一起生效。
-   **每条计划生成一个独立的 Windows 任务**（`MonitorBrightness_Snapshot_<计划id>`，同分钟也不会互相挤掉）；
-   旧版任务残留会在注册/启动时清理干净。
+2. 打开程序 → 在舞台点选要调的显示器（不选 = 全部）→ 拖滑块**松手即生效**（或点预设）；
+3. 想定时：先在场景簿点「抓取当前」生成场景 → 编辑名称、每块屏的亮灭 / 亮度 / 主屏 / 位置与模式 → 保存；
+   再到定时恢复卡片新建计划（选场景 + 时间 + 星期）。一个场景可被多条计划复用，改场景后所有引用它的计划一起生效。
+   **每条计划对应一个独立的 Windows 任务**（`MonitorBrightness_Snapshot_<计划id>`，同分钟也不会互相挤掉）；
+   旧任务残留会在注册 / 启动自检时清理干净。
 
 > 首次运行若被 SmartScreen 拦截，点「更多信息 → 仍要运行」即可（本机自打包程序）。
 
-> ⬆️ 已装 v2.15.x 或更早：旧版没有更新器，需**手动下载一次最新版**（当前 v2.16.9）；装好后可在
-> 主界面右上角「更新」或「设置 → 关于 → 在线更新」里自助升级（换掉的只是 exe 与 `_internal/`，
-> `config.json`、日志和计划任务都不动）。
+> ⬆️ 已装旧版 Python onedir（v2.15.x / v2.16.x）：没有更新器的版本需手动下载一次最新版；
+> 装有更新器的 2.16.x 可在主界面右上角「更新」里直接升级到 Rust 版（换掉的只是 exe 与 `_internal/`，
+> `config.json` 与计划任务都不动）。
 
-### 方式 B：从源码运行
+### 从源码构建（Rust）
 
-需**完整版 Python 3.10+（含 tkinter）**。亮度 / 枚举直接走 Windows `dxva2` 的 DDC/CI
-接口（v1.7.0 起不再需要 `monitorcontrol`）。
-
-| 用途 | 需要 |
-|---|---|
-| 图形界面 | `pillow`（自绘圆角抗锯齿贴图；exe 已内置） |
-| 系统托盘 | `pystray`（可选；没有就自动不启用托盘） |
-| 纯命令行 | 无第三方依赖，**缺 Pillow 也能跑** |
-
-```bash
-pip install pillow pystray
-python monitor_brightness.py
-```
-
-打包（打包环境必须是**含 tkinter 的完整版 Python**）：
+需要 **Rust stable 工具链（MSVC）**；源码在 `rust-native/` 工作区。
 
 ```powershell
-pip install pyinstaller
-py _build.py                              # 默认 onedir（推荐，冷启动约 0.1s）
-$env:MB_BUILD_ONEFILE=1; py _build.py     # 单文件便携版（约 15MB，冷启动约 2.4s）
+cd rust-native
+cargo build --release -p mb-ui
+# 产物：target/release/MonitorBrightness.exe（单文件）
 ```
 
-> onedir 产物在 `dist/MonitorBrightness/`，部署时把 `MonitorBrightness.exe` 和
-> `_internal/` 一起复制；onefile 产物是 `dist/MonitorBrightness.exe`。
-> CMD 用 `set MB_BUILD_ONEFILE=1`，PowerShell 用 `$env:MB_BUILD_ONEFILE=1`。
+本地打包（先跑测试与 clippy，再校验 exe ≤ 3 MB）：
 
-> `legacy/monitor_brightness_qt.py` 是 v1.0.0 的 PySide6/Qt 旧变体（单选 / 浅色 /
-> 旧定时逻辑），**不随新版分发**；它只读写 `config_qt_legacy.json`，不会覆盖新版
-> `config.json`。仅作历史参考，不建议继续使用。
+```powershell
+cd rust-native
+powershell -ExecutionPolicy Bypass -File .\release.ps1 -Offline
+# 产物：dist-rust/MonitorBrightness-rust-<版本>-win-x64.zip（根目录只有 exe）
+```
 
-### 方式 C：Rust 原生单 exe（v2.17.0 起默认分发）
+正式发布：推 `vX.Y.Z` tag 触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)
+（校验 tag 与 `APP_VERSION` 一致 → 测试 / clippy → 构建单 exe 并校验 3 MB 门槛 → 组装兼容 zip
+根目录 `MonitorBrightness.exe` + `_internal/placeholder.txt` → 发布不可变 Release，同版本已存在直接失败）。
+发布后把资产 size / sha256 / url 写入发版仓库 `Simiely/app-releases` 的 `monitor-brightness/latest.json`。
 
-`rust-native/` 是原生 Win32 重写的单 exe（无 Python / WebView / GPU 框架）；**v2.17.0 起已切为默认分发**，
-旧 Python onedir 2.16.x 可在应用内直接在线升级到 2.17.0。行为基线与验收记录见
-[`docs/Rust原生重构合同.md`](docs/Rust原生重构合同.md)。
+### 命令行
 
-- 本地构建：`cd rust-native` → `cargo build --release -p mb-ui` → 产物 `target/release/MonitorBrightness.exe`（单文件）
-- 本地打包：`powershell -ExecutionPolicy Bypass -File .\release.ps1 -Offline` → `dist-rust/MonitorBrightness-rust-<版本>-win-x64.zip`（根目录只有 exe）
-- 正式发布：推 `vX.Y.Z` tag 触发 `.github/workflows/release.yml`，打兼容 zip（根目录 `MonitorBrightness.exe` + `_internal/` 占位目录，供旧 Python onedir 更新器校验/替换）并发布正式 Release（已存在同版本直接失败，不覆盖）；发布后把资产 size/sha256/url 更新到发版仓库 `Simiely/app-releases` 的 `monitor-brightness/latest.json`（过渡期同步 `latest-rust.json`，供已安装的 `rust-v2.17.0` 过渡客户端使用）
-- 最新版下载：[v2.17.4](https://github.com/Simiely/MonitorBrightness/releases/tag/v2.17.4)（资产 `MonitorBrightness-2.17.4-win-x64.zip`，解压得到 `MonitorBrightness.exe` + `_internal/` 占位目录；旧 onedir 更新器可直接识别替换，Rust 运行不需要 `_internal`）
-- 更新机制：应用内点右上角「更新」→ 后台拉 `latest.json` 比版本 → 确认框 → 下载并校验大小/sha256 → 解压暂存 → 替换器在旧进程退出后换 exe → 新版写就绪握手（`--update-ready`）→ 失败自动回滚；启动 8s 后静默查一次，有新版仅状态栏提示；`--check-update` 可命令行检查（0 最新 / 3 有新版 / 1 失败）
+程序只有以下命令行入口（分派逻辑见 `rust-native/crates/mb-ui/src/cli.rs`，**未知参数打印用法并以退出码 2 结束**）：
 
-## 常见问题（高频 4 条）
+| 参数 | 说明 |
+|---|---|
+| `--apply-snapshot-schedule [id]` | 按计划 id 或当前时间执行一条场景计划（无界面，供任务计划程序调用） |
+| `--ensure-snapshot-schedule` | 按当前配置 / 当前 exe 补齐或回收本安装的快照计划任务 |
+| `--check-update` | 只读检查更新（0=最新 / 3=有新版 / 1=失败） |
+| `--minimized` | 启动界面并初始最小化到托盘（开机自启使用） |
+| `--stage-update <目录> <版本>` | 内部：把暂存目录的新 exe 交给替换器 |
+| `--apply-update ...` | 内部：替换器执行替换 |
+| `--update-ready <握手文件>` | 内部：更新后写就绪握手 |
+
+无参数或只带 `--minimized` 时启动图形界面；GUI 支持调整亮度、熄/亮屏、场景、计划与更新，
+原 Python 版独有的其它命令行命令（亮度设置、刷新率、诊断等）不在支持面内。
+
+## 常见问题（高频）
 
 **调不动 / 提示「未检测到 DDC/CI 显示器」？** ① OSD 里 DDC/CI 是否已开；② 是否 HDMI / DP / DVI
 直连（不走 KVM、USB 转接）；③ 笔记本内置屏不支持。
 
-**计划没执行？** 先看每条计划下面的状态行（正常运行 / 上次结果 / 计划中：下次时间）；
-启用后每条计划在任务计划程序里都有一个 `MonitorBrightness_Snapshot_<计划id>`。
-模板卡「＋ 新建模板」抓取当前布局；右上角选模板 + 秒数，点「倒计时恢复」执行；
-模板行「执行」可直接跑一次；
-命令行跑 `--apply-snapshot-schedule <计划id>` 可按 id 手动执行那一条，
-不带 id 则按当前时间匹配；`--diag` 查结果码。
+**计划没执行？** 先看每条计划下面的状态行（正常运行 / 上次结果 / 下次时间，下一次时间只读 Windows
+任务计划程序返回值）；启用后每条计划在任务计划程序里都有一个 `MonitorBrightness_Snapshot_<计划id>`。
+可点「立即执行」，或在命令行用 `--apply-snapshot-schedule <计划id>` 手动执行那一条
+（不带 id 则按当前时间匹配），`--ensure-snapshot-schedule` 可重建缺失任务。
 
-**点亮没反应？** v2.04 起只走拓扑接回：点「点亮屏幕」会按当前拓扑把断开的屏加回桌面，
-回读 ACTIVE 后再写亮度。如果面板被显示器自己的 Deep Sleep / Eco 置入深度待机，软件侧
-没有可靠的唤醒路径，请按显示器电源键，或在 OSD 里关掉深度睡眠。
+**点亮没反应？** 只走拓扑接回：点「点亮屏幕」会按当前拓扑把断开的屏加回桌面，回读 ACTIVE 后再写亮度。
+如果面板被显示器自己的 Deep Sleep / Eco 置入深度待机，软件侧没有可靠的唤醒路径，请按显示器电源键，
+或在 OSD 里关掉深度睡眠。
 
-**刷新率改不了 / 高刷不生效？** 程序只写系统**已枚举**的档位，不会猜：
-命令行 `--diag` 能看到当前分辨率的可选清单；高刷还受线材（HDMI 2.0 / DP 1.2 带宽）、
-DSC、显示器 OSD 里的 DP 版本影响。Win11 动态刷新率（DRR）开启时也可能接管固定值。
-物理屏模板现在可以选「分辨率 + 刷新率」，选「不变」（旧模板 `hz=0`）则完全不动该屏模式；
-命令行 `--set-refresh` 仍然只改刷新率、不写分辨率。模板按锚点识别显示器，`DISPLAYn`
-换号不影响编辑和执行，打开模板时会自动把旧设备名更新为当前值。
+**刷新率改不了 / 高刷不生效？** 程序只写系统**已枚举**的档位，不会猜：高刷还受线材（HDMI 2.0 / DP 1.2
+带宽）、DSC、显示器 OSD 里的 DP 版本影响；Win11 动态刷新率（DRR）开启时也可能接管固定值。
+物理屏场景可以选「分辨率 + 刷新率」，选「不变」则完全不动该屏模式。场景按稳定锚点识别显示器，
+`DISPLAYn` 换号不影响编辑和执行。
 
-**以前有「单屏待机 / 系统级熄灭」，去哪了？** v2.04 起已移除。前者依赖面板固件正确实现
-`0xD6=2`、兼容性差；后者是整组广播、键鼠会点亮，也不适合串流。现在统一用拓扑断开，
-不会黑掉远程画面。
-
-**界面点了没反应？** v1.9.1 起所有 Tk 回调异常都会写程序目录的 `error.log`（不可写时
-回退 `%APPDATA%\MonitorBrightness`），并在状态栏显示「界面异常：…」。把该日志发回即可定位。
-
-> 完整 FAQ（多屏识别、拓扑接回、远程操作选型、快照模板与计划）
-> 见 **[docs/使用指南.md](docs/使用指南.md)**。
+**以前有「单屏待机 / 系统级熄灭」，去哪了？** 早已移除。前者依赖面板固件正确实现 `0xD6=2`、
+兼容性差；后者是整组广播、键鼠会点亮，也不适合串流。现在统一用拓扑断开，不会黑掉远程画面。
 
 ## 测试
 
-不碰硬件的回归测试（当前 **487 条全绿**；配置原子写、坏配置备份、时间解析、
-快照模板/定时恢复、启动自检只补不删、任务参数拼装、刷新率只写频率字段、
-模板按锚点解析设备、分辨率/刷新率分开选与「不变」语义）：
+不碰硬件的回归测试（配置迁移、时间解析、档位 / 场景判定、CCD 拓扑规划、任务计划 XML 与归属判据、
+更新清单 / 替换流程、架构与规模守卫、CLI 文档守卫等；需外网的用例标 `#[ignore]` 手动运行）：
 
-```bash
-python -m unittest discover -s tests -v
+```powershell
+cd rust-native
+cargo test --workspace --locked --offline
+cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+```
+
+仓库文档 / 链接校验（需 Python 3.12 与 PyYAML、markdown-it-py、jsonschema）：
+
+```powershell
+py -3.12 tools/repo-kit/check_repo.py --root .
 ```
 
 ## 项目文档
@@ -158,8 +143,9 @@ python -m unittest discover -s tests -v
 |---|---|
 | [`docs/index.md`](docs/index.md) | **文档总索引**（先看这个） |
 | [`AGENTS.md`](AGENTS.md) | 给 AI / 未来自己的项目规则、关键坑、常用命令 |
-| [`DEVELOPMENT.md`](DEVELOPMENT.md) | 架构总览 + 13 篇问题记录索引 |
+| [`DEVELOPMENT.md`](DEVELOPMENT.md) | Rust 工作区架构总览、守卫、数据流与构建发版 |
+| [`docs/架构.md`](docs/架构.md) | 现行分层、模块职责、持久化与健康度（文首标核对版本） |
+| [`docs/Rust原生重构合同.md`](docs/Rust原生重构合同.md) | Rust 版行为基线、兼容边界与命令 / 退出码合同 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本变更记录 |
-| [`rules/坑位.md`](rules/坑位.md) | 全部关键坑清单（`AGENTS.md` 只留最该先看的 5 条） |
 
 文档组织遵循 [knowledge-base 单项目规范](https://github.com/Simiely/knowledge-base)。

@@ -56,98 +56,47 @@ impl Drop for SandboxCleanup {
 // ============================================================
 
 #[test]
-fn task_names_and_arguments_follow_contract() {
-    let owner = OwnerSignature::frozen(r"C:\Apps\mb\monitor_brightness.exe");
+fn snapshot_names_and_arguments_follow_contract() {
+    let owner = OwnerSignature::frozen(r"C:\Apps\mb\MonitorBrightness.exe");
     let prod = TaskSchedulerClient::with_owner(None, owner.clone());
-    assert_eq!(prod.schedule_name(), "MonitorBrightness_Schedule");
-    assert_eq!(prod.catchup_name(), "MonitorBrightness_CatchUp");
     assert_eq!(prod.snapshot_name("a1b2c3d4"), "MonitorBrightness_Snapshot_a1b2c3d4");
     assert_eq!(prod.selfcheck_name(), "MonitorBrightness_SelfCheck");
-    assert_eq!(
-        prod.legacy_names(),
-        vec![
-            "MonitorBrightness_Day".to_string(),
-            "MonitorBrightness_Night".to_string()
-        ]
-    );
 
-    let sandbox =
-        TaskSchedulerClient::with_owner(Some("MBTest_x_"), owner.clone());
-    assert_eq!(sandbox.schedule_name(), "MBTest_x_MonitorBrightness_Schedule");
-    assert_eq!(sandbox.catchup_name(), "MBTest_x_MonitorBrightness_CatchUp");
+    let sandbox = TaskSchedulerClient::with_owner(Some("MBTest_x_"), owner.clone());
     assert_eq!(
         sandbox.snapshot_name("a1b2c3d4"),
         "MBTest_x_MonitorBrightness_Snapshot_a1b2c3d4"
     );
     assert_eq!(sandbox.selfcheck_name(), "MBTest_x_MonitorBrightness_SelfCheck");
 
-    let action = schedule_action(&owner);
-    assert_eq!(action.exe, r"C:\Apps\mb\monitor_brightness.exe");
-    assert_eq!(action.arguments, "--apply-schedule");
-    assert_eq!(
-        snapshot_action(&owner, Some("a1b2c3d4")).arguments,
-        "--apply-snapshot-schedule a1b2c3d4"
-    );
-    assert_eq!(
-        snapshot_action(&owner, None).arguments,
-        "--apply-snapshot-schedule"
-    );
+    let action = snapshot_action(&owner, Some("a1b2c3d4"));
+    assert_eq!(action.exe, r"C:\Apps\mb\MonitorBrightness.exe");
+    assert_eq!(action.arguments, "--apply-snapshot-schedule a1b2c3d4");
+    assert_eq!(snapshot_action(&owner, None).arguments, "--apply-snapshot-schedule");
     assert_eq!(snapshot_action_arg(Some("")), "--apply-snapshot-schedule");
+    assert_eq!(snapshot_action_arg(Some("a1b2c3d4")), "--apply-snapshot-schedule a1b2c3d4");
     assert_eq!(
         ensure_snapshot_action(&owner).arguments,
         "--ensure-snapshot-schedule"
     );
-
-    let source = OwnerSignature::source(r"C:\Py\pythonw.exe", r"C:\Src\monitor_brightness.py");
-    let action = schedule_action(&source);
-    assert_eq!(action.exe, r"C:\Py\pythonw.exe");
-    assert_eq!(
-        action.arguments,
-        "\"C:\\Src\\monitor_brightness.py\" --apply-schedule"
-    );
-    assert_eq!(
-        source.action("").arguments,
-        "\"C:\\Src\\monitor_brightness.py\""
-    );
-    assert!(source.is_source());
-    assert!(!owner.is_source());
 }
 
 #[test]
-fn trigger_generation_and_fingerprint_roundtrip() {
+fn trigger_fingerprint_and_boundary_parsing() {
     let daily = CalendarTrigger::new("08:30", &[]);
-    assert!(daily.is_daily());
+    assert_eq!(daily.normalized_days(), Vec::<u8>::new());
     assert_eq!(daily.minute_of_day(), 510);
     assert_eq!(daily.start_boundary("2026-11-27"), "2026-11-27T08:30:00");
 
-    let all_days = CalendarTrigger::new("07:00", &[7, 1, 2, 3, 4, 5, 6]);
-    assert!(all_days.is_daily());
-    assert_eq!(all_days.normalized_days(), Vec::<u8>::new());
-
     let weekly = CalendarTrigger::new("20:00", &[6, 3, 1, 3]);
-    assert!(!weekly.is_daily());
     assert_eq!(weekly.normalized_days(), vec![1, 3, 6]);
+    assert_eq!(weekly.minute_of_day(), 1200);
 
-    assert_eq!(normalize_days(&[0, 8, 2, 2]), vec![2]);
     assert_eq!(weekday_bit(1), 2);
     assert_eq!(weekday_bit(7), 1);
     assert_eq!(weekday_bit(9), 0);
     assert_eq!(days_bitmask(&[1, 7]), 3);
-    assert_eq!(parse_hhmm("08:30", (1, 2)), 510);
-    assert_eq!(parse_hhmm("bad", (1, 2)), 62);
-
-    let weekly_xml = weekly.to_xml("2026-11-27");
-    assert!(weekly_xml.contains("<ScheduleByWeek>"));
-    assert!(weekly_xml.contains("<Monday />"));
-    assert!(weekly_xml.contains("<Wednesday />"));
-    assert!(weekly_xml.contains("<Saturday />"));
-    assert!(!weekly_xml.contains("<Tuesday />"));
-    assert!(weekly_xml.contains("<StartBoundary>2026-11-27T20:00:00</StartBoundary>"));
-
-    let daily_xml = daily.to_xml("2026-11-27");
-    assert!(daily_xml.contains("<ScheduleByDay>"));
-    assert!(daily_xml.contains("<DaysInterval>1</DaysInterval>"));
-    assert_eq!(xml_trigger_fingerprint(&daily_xml), vec![(510, Vec::new())]);
+    assert_eq!(days_bitmask(&[]), 0);
 
     let triggers = vec![daily.clone(), weekly.clone()];
     let fp = slot_trigger_fingerprint(&triggers);
@@ -155,52 +104,38 @@ fn trigger_generation_and_fingerprint_roundtrip() {
     assert_eq!(fp_text(&fp), "08:30(每天) 20:00(周一,三,六)");
     assert_eq!(fp_text(&Vec::new()), "无触发器");
 
-    let def = TaskDefinitionSpec {
-        name: "TestTask".to_string(),
-        description: "测试 & <说明>".to_string(),
-        action: TaskAction {
-            exe: r"C:\a b\tool.exe".to_string(),
-            arguments: "--x \"1\" & --y".to_string(),
-        },
-        calendar_triggers: triggers.clone(),
-        logon_trigger: Some(LogonTrigger::catch_up(Some("alice".to_string()))),
-        settings: TaskSettingsSpec::schedule_default(),
-    };
-    let full_xml = def.to_xml_at("2026-11-27");
-    assert_eq!(xml_trigger_fingerprint(&full_xml), fp);
-    let (cmd, args) = task_definition(&full_xml);
-    assert_eq!(cmd, r"C:\a b\tool.exe");
-    assert_eq!(args, "--x \"1\" & --y");
-    let block = settings_block(&full_xml);
-    assert_eq!(xml_flag(block, "StartWhenAvailable"), Some(true));
-    assert_eq!(xml_flag(block, "Enabled"), Some(true));
-    assert_eq!(xml_flag(block, "DisallowStartIfOnBatteries"), Some(false));
-    assert_eq!(xml_flag(block, "StopIfGoingOnBatteries"), Some(false));
-    assert!(full_xml.contains("<Delay>PT30S</Delay>"));
-    assert!(full_xml.contains("<UserId>alice</UserId>"));
-    assert!(full_xml.contains("&lt;说明&gt;"));
-    assert!(full_xml.contains("&amp;"));
-
-    let snap_settings = TaskSettingsSpec::snapshot_default().to_xml();
-    assert!(snap_settings.contains("<RestartOnFailure>"));
-    assert!(snap_settings.contains("<Interval>PT1M</Interval>"));
-    assert!(snap_settings.contains("<Count>3</Count>"));
-    assert!(snap_settings.contains("<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>"));
-    assert!(!TaskSettingsSpec::schedule_default()
-        .to_xml()
-        .contains("RestartOnFailure"));
-
     assert_eq!(boundary_to_minutes("2026-11-27T08:30:00"), Some(510));
     assert_eq!(boundary_to_minutes("2026-11-27T08:30:00Z"), Some(510));
     assert_eq!(boundary_to_minutes("2026-02-29T08:30:00"), None);
     assert_eq!(boundary_to_minutes("2024-02-29T08:30:00"), Some(510));
     assert_eq!(boundary_to_minutes("bogus"), None);
-    assert_eq!(boundary_minutes_all(&full_xml), vec![510, 1200]);
+
+    // 任务 XML 侧：有 <DaysOfWeek> 按 Weekly，否则 Daily；选满 7 天归成空集（每天）。
+    let weekly_xml = r#"<Triggers><CalendarTrigger>
+        <StartBoundary>2026-11-27T08:30:00</StartBoundary>
+        <ScheduleByWeek><DaysOfWeek><Monday /><Wednesday /></DaysOfWeek></ScheduleByWeek>
+    </CalendarTrigger></Triggers>"#;
+    assert_eq!(
+        xml_trigger_fingerprint(weekly_xml),
+        vec![(510, vec![1, 3])]
+    );
+    let all_days_xml = r#"<Triggers><CalendarTrigger>
+        <StartBoundary>2026-11-27T08:30:00</StartBoundary>
+        <ScheduleByWeek><DaysOfWeek>
+            <Monday /><Tuesday /><Wednesday /><Thursday /><Friday /><Saturday /><Sunday />
+        </DaysOfWeek></ScheduleByWeek>
+    </CalendarTrigger></Triggers>"#;
+    assert_eq!(xml_trigger_fingerprint(all_days_xml), vec![(510, Vec::new())]);
+    let daily_xml = r#"<Triggers><CalendarTrigger>
+        <StartBoundary>2026-11-27T08:30:00</StartBoundary>
+        <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger></Triggers>"#;
+    assert_eq!(xml_trigger_fingerprint(daily_xml), vec![(510, Vec::new())]);
 }
 
 #[test]
 fn ownership_and_takeover_contract() {
-    let exe = r"C:\Program Files\MB\monitor_brightness.exe";
+    let exe = r"C:\Program Files\MB\MonitorBrightness.exe";
     let script = r"C:\Program Files\MB\monitor_brightness.py";
 
     assert!(same_path(r"C:\A\B\Tool.exe", "c:/a/b/tool.exe"));
@@ -210,8 +145,8 @@ fn ownership_and_takeover_contract() {
     assert!(is_owner_match(
         exe,
         "",
-        r"c:\program files\mb\monitor_brightness.exe",
-        "--apply-schedule"
+        r"c:\program files\mb\monitorbrightness.exe",
+        "--apply-snapshot-schedule"
     ));
     assert!(!is_owner_match(exe, "", r"C:\Other\app.exe", ""));
     assert!(!is_owner_match(exe, "", "", ""));
@@ -221,17 +156,17 @@ fn ownership_and_takeover_contract() {
         py,
         script,
         py,
-        "\"c:\\program files\\mb\\monitor_brightness.py\" --apply-schedule"
+        "\"c:\\program files\\mb\\monitor_brightness.py\" --apply-snapshot-schedule"
     ));
     assert!(!is_owner_match(
         py,
         script,
         py,
-        "\"C:\\Other\\x.py\" --apply-schedule"
+        "\"C:\\Other\\x.py\" --apply-snapshot-schedule"
     ));
 
     // 本安装任务可接管；路径已不存在的旧任务可接管；路径仍在的别家任务不碰
-    assert!(can_take(exe, "", exe, "--apply-schedule", |_| true));
+    assert!(can_take(exe, "", exe, "--apply-snapshot-schedule", |_| true));
     assert!(!can_take(exe, "", r"C:\Other\app.exe", "", |_| true));
     assert!(can_take(exe, "", r"C:\Other\gone.exe", "", |_| false));
     assert!(can_take(exe, "", "", "", |_| true));
@@ -241,91 +176,144 @@ fn ownership_and_takeover_contract() {
     assert!(!owner.is_owner_match(r"C:\Other\pythonw.exe", "\"C:\\Program Files\\MB\\monitor_brightness.py\""));
 }
 
+/// 一条与 `build_com_definition` 写入结果同构的快照任务 XML（每周一、三 09:00）。
+const SNAP_XML: &str = r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-11-27T09:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek>
+        <DaysOfWeek><Monday /><Wednesday /></DaysOfWeek>
+        <WeeksInterval>1</WeeksInterval>
+      </ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Actions Context="Author">
+    <Exec>
+      <Command>C:\Apps\mb.exe</Command>
+      <Arguments>--apply-snapshot-schedule a1b2c3d4</Arguments>
+    </Exec>
+  </Actions>
+  <Settings>
+    <Enabled>true</Enabled>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+</Task>"#;
+
 #[test]
-fn xml_matching_helpers_match_python_semantics() {
-    let owner = OwnerSignature::frozen(r"C:\Apps\mb.exe");
-    let action = schedule_action(&owner);
-    let triggers = vec![CalendarTrigger::new("08:30", &[])];
-    let def = TaskDefinitionSpec {
-        name: TASK_SCHEDULE.to_string(),
-        description: String::new(),
-        action: action.clone(),
-        calendar_triggers: triggers.clone(),
-        logon_trigger: None,
-        settings: TaskSettingsSpec::schedule_default(),
+fn snapshot_task_mismatch_passes_and_reports_first_difference() {
+    let action = TaskAction {
+        exe: r"C:\Apps\mb.exe".to_string(),
+        arguments: "--apply-snapshot-schedule a1b2c3d4".to_string(),
     };
-    let xml = def.to_xml_at("2026-11-27");
-    assert_eq!(task_match_reason(&xml, &action, &triggers), "");
-    assert!(task_match_reason("", &action, &triggers).contains("未注册"));
-    assert!(task_match_reason(
-        &xml,
-        &action,
-        &[CalendarTrigger::new("09:00", &[])]
-    )
-    .contains("触发时间不一致"));
-    assert!(task_match_reason(
-        &xml,
-        &action,
-        &[CalendarTrigger::new("08:30", &[1])]
-    )
-    .contains("触发星期不一致"));
-    let other = schedule_action(&OwnerSignature::frozen(r"C:\Other\mb.exe"));
-    assert!(task_match_reason(&xml, &other, &triggers).contains("程序路径不一致"));
-    assert!(task_match_reason(&xml, &owner.action("--other"), &triggers).contains("启动参数不一致"));
-    let swa_off = xml.replace(
+    let fp = slot_trigger_fingerprint(&[CalendarTrigger::new("09:00", &[1, 3])]);
+    assert_eq!(snapshot_task_mismatch(SNAP_XML, &action, &fp), "");
+
+    let (cmd, args) = task_definition(SNAP_XML);
+    assert_eq!(cmd, r"C:\Apps\mb.exe");
+    assert_eq!(args, "--apply-snapshot-schedule a1b2c3d4");
+    let block = settings_block(SNAP_XML);
+    assert_eq!(xml_flag(block, "StartWhenAvailable"), Some(true));
+    assert_eq!(xml_flag(block, "Enabled"), Some(true));
+    assert_eq!(xml_flag(block, "DisallowStartIfOnBatteries"), Some(false));
+    assert_eq!(xml_flag(block, "StopIfGoingOnBatteries"), Some(false));
+
+    let wrong_path = SNAP_XML.replace(r"C:\Apps\mb.exe", r"C:\Other\mb.exe");
+    assert_eq!(snapshot_task_mismatch(&wrong_path, &action, &fp), "程序路径不一致");
+
+    let wrong_args = action_with("-apply-something");
+    assert_eq!(snapshot_task_mismatch(SNAP_XML, &wrong_args, &fp), "启动参数不一致");
+
+    let disabled = SNAP_XML.replace("<Enabled>true</Enabled>", "<Enabled>false</Enabled>");
+    assert_eq!(snapshot_task_mismatch(&disabled, &action, &fp), "任务未启用");
+
+    let no_catchup = SNAP_XML.replace(
         "<StartWhenAvailable>true</StartWhenAvailable>",
         "<StartWhenAvailable>false</StartWhenAvailable>",
     );
-    assert!(task_match_reason(&swa_off, &action, &triggers).contains("StartWhenAvailable"));
-
-    let plan = SnapshotTaskSpec::new("a1b2c3d4", "工作", "09:00", &[]);
-    let snap_def = TaskDefinitionSpec {
-        name: TASK_SNAPSHOT_PREFIX.to_string() + "_a1b2c3d4",
-        description: "快照".to_string(),
-        action: snapshot_action(&owner, Some("a1b2c3d4")),
-        calendar_triggers: vec![plan.trigger.clone()],
-        logon_trigger: None,
-        settings: TaskSettingsSpec::snapshot_default(),
-    };
-    let snap_xml = snap_def.to_xml_at("2026-11-27");
-    let fp = slot_trigger_fingerprint(std::slice::from_ref(&plan.trigger));
-    assert_eq!(snapshot_task_mismatch(&snap_xml, &snap_def.action, &fp), "");
-    let bad_retry = snap_xml.replace("<Count>3</Count>", "<Count>1</Count>");
-    assert!(snapshot_task_mismatch(&bad_retry, &snap_def.action, &fp).contains("失败重试"));
-    let bad_instances = snap_xml.replace(
-        "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
-        "<MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>",
+    assert_eq!(
+        snapshot_task_mismatch(&no_catchup, &action, &fp),
+        "未开启「错过补跑」"
     );
-    assert!(snapshot_task_mismatch(&bad_instances, &snap_def.action, &fp).contains("多实例"));
-    let bad_battery = snap_xml.replace(
+
+    let battery = SNAP_XML.replace(
+        "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+        "<DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>",
+    );
+    assert_eq!(snapshot_task_mismatch(&battery, &action, &fp), "电池启动策略不一致");
+
+    let stop_battery = SNAP_XML.replace(
         "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
         "<StopIfGoingOnBatteries>true</StopIfGoingOnBatteries>",
     );
-    assert!(snapshot_task_mismatch(&bad_battery, &snap_def.action, &fp).contains("电池停止"));
+    assert_eq!(
+        snapshot_task_mismatch(&stop_battery, &action, &fp),
+        "电池停止策略不一致"
+    );
+
+    let parallel = SNAP_XML.replace(
+        "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+        "<MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>",
+    );
+    assert_eq!(snapshot_task_mismatch(&parallel, &action, &fp), "多实例策略不一致");
+
+    let limit = SNAP_XML.replace("<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>", "<ExecutionTimeLimit>PT1H</ExecutionTimeLimit>");
+    assert_eq!(snapshot_task_mismatch(&limit, &action, &fp), "执行时限不一致");
+
+    let no_retry = SNAP_XML.replace(
+        "<RestartOnFailure>\n      <Interval>PT1M</Interval>\n      <Count>3</Count>\n    </RestartOnFailure>",
+        "",
+    );
+    assert_eq!(snapshot_task_mismatch(&no_retry, &action, &fp), "未设置失败重试");
+
+    let bad_retry = SNAP_XML.replace("<Count>3</Count>", "<Count>1</Count>");
+    assert_eq!(
+        snapshot_task_mismatch(&bad_retry, &action, &fp),
+        "失败重试设置不一致"
+    );
+
     let bad_fp = vec![(600, Vec::new())];
-    assert!(snapshot_task_mismatch(&snap_xml, &snap_def.action, &bad_fp).contains("触发时间/星期"));
+    assert!(
+        snapshot_task_mismatch(SNAP_XML, &action, &bad_fp).starts_with("触发时间/星期不一致")
+    );
+}
+
+fn action_with(arguments: &str) -> TaskAction {
+    TaskAction {
+        exe: r"C:\Apps\mb.exe".to_string(),
+        arguments: arguments.to_string(),
+    }
 }
 
 #[test]
-fn report_parsing_and_summary() {
-    let status_text = concat!(
-        "TASK=MonitorBrightness_Snapshot_aaaa1111|NEVER|267011|2026-11-04 08:30|Ready\n",
-        "TASK=MonitorBrightness_Snapshot_bbbb2222|2026-11-03 21:00|0|NONE|Ready\n",
-        "TASK=MonitorBrightness_Snapshot_cccc3333|2026-11-03 21:00|0|2026-11-04 09:00|Disabled\n",
-        "TASK=MonitorBrightness_Snapshot_dddd4444|2026-11-03 21:00|not-int|NONE|Ready\n",
-        "GARBAGE\n"
-    );
-    let map = parse_status_output(status_text);
-    assert_eq!(map.len(), 3);
-    let a = &map["aaaa1111"];
-    assert_eq!(a.last_run, "");
-    assert_eq!(a.result, 267011);
-    assert_eq!(a.next_run, "2026-11-04 08:30");
-    assert!(describe_status(Some(a)).contains("等待首次执行"));
-    let b = &map["bbbb2222"];
-    assert!(describe_status(Some(b)).contains("成功"));
-    assert!(describe_status(Some(&map["cccc3333"])).contains("已禁用"));
+fn status_text_matches_contract() {
+    let status = |last_run: &str, result: i64, next_run: &str, state: &str| SnapshotTaskStatus {
+        name: "t".to_string(),
+        last_run: last_run.to_string(),
+        result,
+        next_run: next_run.to_string(),
+        state: state.to_string(),
+    };
+
     assert!(describe_status(None).contains("未注册"));
+    assert!(describe_status(Some(&status("", 267011, "2026-11-04 08:30", "Ready")))
+        .contains("等待首次执行"));
+    assert!(describe_status(Some(&status("2026-11-04 08:30", 0, "2026-11-05 08:30", "Ready")))
+        .contains("正常运行 · 上次 11-04 08:30 成功"));
+    assert!(describe_status(Some(&status("2026-11-04 08:30", 0, "", "Disabled")))
+        .contains("已禁用"));
+    assert!(describe_status(Some(&status("2026-11-04 08:30", 1, "2026-11-05 08:30", "Ready")))
+        .contains("失败（程序返回 1）"));
+    assert!(describe_status(Some(&status("", 0, "", "Ready"))).contains("没有后续计划"));
 
     assert_eq!(result_text(0), "成功");
     assert_eq!(result_text(0x41301), "正在运行");
@@ -335,114 +323,13 @@ fn report_parsing_and_summary() {
     assert_eq!(result_text(1), "失败（程序返回 1）");
     assert_eq!(result_text(0x80070002), "失败（0x80070002）");
 
-    assert_eq!(task_result_code_text("267011"), "从未运行");
-    assert_eq!(task_result_code_text("0"), "成功");
-    assert_eq!(task_result_code_text("5"), "0x5");
-    assert_eq!(task_result_code_text("abc"), "abc");
-
-    assert_eq!(
-        parse_pruned("noise\nPRUNED=A\nPRUNED= B \nPRUNED=A\nPRUNED=\n"),
-        vec!["A".to_string(), "B".to_string()]
-    );
-    assert_eq!(
-        task_info_next("TaskInfo=Foo|Ready|2026-11-04 08:30\n"),
-        "2026-11-04 08:30"
-    );
-    assert_eq!(task_info_next("TaskInfo=Foo|MISSING|NONE\n"), "");
-
     assert_eq!(short_dt("2026-11-04 08:30"), "11-04 08:30");
     assert_eq!(short_dt("raw"), "raw");
-
-    let slots = vec!["08:30".to_string(), "20:00".to_string()];
-    let s = task_summary(
-        "MonitorBrightness_Schedule=Ready|2026-11-04 08:30|SWA=True|TRIG=510,1200\n\
-         MonitorBrightness_CatchUp=Ready|NONE\n",
-        &slots,
-        "",
-    );
-    assert_eq!(s.state, "ok");
-    assert_eq!(s.title, "任务计划：已启用");
-    assert_eq!(s.next, "下次 11-04 08:30");
-    assert!(s.detail.contains("2 个触发点"));
-    assert!(s.detail.contains("补跑已开"));
-    assert!(s.detail.contains("登录校准已注册"));
-
-    let missing = task_summary("MonitorBrightness_Schedule=MISSING\n", &slots, "");
-    assert_eq!(missing.state, "warn");
-    assert!(missing.title.contains("未注册"));
-    let broken = task_summary("", &slots, "");
-    assert_eq!(broken.state, "error");
-
-    let extra = task_summary(
-        "MonitorBrightness_Schedule=Ready|NONE|SWA=True|TRIG=510,540,1200\n",
-        &slots,
-        "RUNTIME=2026-11-03 20:00|0|2026-11-04 08:30|Ready\n",
-    );
-    assert_eq!(extra.state, "ok");
-    assert_eq!(extra.next, "下次 11-04 08:30");
-    assert!(extra.detail.contains("1 个触发点不在当前配置"));
-    assert!(extra.detail.contains("上次 11-03 20:00（成功）"));
 }
 
 // ============================================================
 // 真实 Task Scheduler 沙箱测试（前缀隔离 + Drop 兜底清理）
 // ============================================================
-
-#[test]
-fn sandbox_schedule_register_update_and_unregister() {
-    let _lock = com_guard();
-    let sb = SandboxCleanup::new("sched");
-    let client = &sb.client;
-
-    let triggers = vec![
-        CalendarTrigger::new("08:30", &[]),
-        CalendarTrigger::new("21:00", &[1, 3, 5]),
-    ];
-    let report = client
-        .register_schedule(&triggers, true)
-        .expect("沙箱注册档位任务失败（真实 Task Scheduler）");
-    assert_eq!(report.main, UpsertOutcome::New);
-    assert_eq!(report.catchup, CatchUpOutcome::Ok);
-
-    let main = client
-        .get_task(&client.schedule_name())
-        .expect("查询主任务失败")
-        .expect("主任务未创建");
-    let (cmd, args) = main.command_and_arguments();
-    assert!(
-        same_path(&cmd, &OwnerSignature::current_process().exe),
-        "主任务 action exe 应为当前测试进程：{cmd}"
-    );
-    assert_eq!(args, "--apply-schedule");
-    assert_eq!(task_match_reason(&main.xml, &schedule_action(client.owner()), &triggers), "");
-    assert_eq!(main.start_when_available(), Some(true));
-    assert_eq!(main.trigger_count(), 2);
-    assert_eq!(main.trigger_fingerprint(), slot_trigger_fingerprint(&triggers));
-
-    let catchup = client
-        .get_task(&client.catchup_name())
-        .expect("查询补跑任务失败")
-        .expect("登录补跑任务未创建");
-    assert!(catchup.xml.contains("<LogonTrigger"));
-    assert!(catchup.xml.contains("<Delay>PT30S</Delay>"));
-    assert_eq!(catchup.command_and_arguments().1, "--apply-schedule");
-
-    // 原地更新：改触发点 + 关闭登录补跑
-    let new_triggers = vec![CalendarTrigger::new("09:15", &[])];
-    let report = client
-        .register_schedule(&new_triggers, false)
-        .expect("沙箱更新档位任务失败");
-    assert_eq!(report.main, UpsertOutcome::Updated);
-    assert_eq!(report.catchup, CatchUpOutcome::DisabledRemoved);
-    let main = client.get_task(&client.schedule_name()).unwrap().unwrap();
-    assert_eq!(main.trigger_fingerprint(), vec![(9 * 60 + 15, Vec::new())]);
-    assert_eq!(main.start_when_available(), Some(true));
-    assert!(client.get_task(&client.catchup_name()).unwrap().is_none());
-
-    let removed = client.unregister_schedule().expect("沙箱清理档位任务失败");
-    assert!(removed.contains(&client.schedule_name()));
-    assert!(client.get_task(&client.schedule_name()).unwrap().is_none());
-}
 
 #[test]
 fn sandbox_snapshots_register_prune_unregister() {
@@ -485,7 +372,7 @@ fn sandbox_snapshots_register_prune_unregister() {
         .expect("查询对账任务失败")
         .expect("每日对账任务未创建");
     assert_eq!(selfcheck.command_and_arguments().1, "--ensure-snapshot-schedule");
-    assert_eq!(selfcheck.trigger_fingerprint(), vec![(3 * 60 + 10, Vec::new())]);
+    assert_eq!(xml_trigger_fingerprint(&selfcheck.xml), vec![(3 * 60 + 10, Vec::new())]);
 
     // 只保留 B：A 被回收，B 原地更新
     let report = client
@@ -515,59 +402,44 @@ fn sandbox_foreign_task_is_not_taken_over_or_deleted() {
     );
     let foreign_owner = OwnerSignature::frozen(foreign_exe);
     let foreign_client = TaskSchedulerClient::with_owner(Some(&sb.prefix), foreign_owner.clone());
-    let report = foreign_client
-        .register_schedule(&[CalendarTrigger::new("08:00", &[])], false)
-        .expect("注册别家测试任务失败");
-    assert_eq!(report.main, UpsertOutcome::New);
+    let foreign_def = TaskDefinitionSpec {
+        name: sb.client.snapshot_name("f0f0f0f0"),
+        description: "别家快照任务".to_string(),
+        action: snapshot_action(&foreign_owner, Some("f0f0f0f0")),
+        calendar_triggers: vec![CalendarTrigger::new("08:00", &[])],
+        logon_trigger: None,
+        settings: TaskSettingsSpec::snapshot_default(),
+    };
+    assert_eq!(
+        foreign_client.register_task(&foreign_def).unwrap(),
+        UpsertOutcome::New
+    );
 
-    // 本安装客户端不接管别家的同名任务，但可新建本安装的补跑任务
+    // 本安装客户端不接管别家的同名任务，但仍会新建自己的快照任务
+    let mine = SnapshotTaskSpec::new("f0f0f0f0", "撞名", "09:00", &[]);
+    let other = SnapshotTaskSpec::new("11112222", "本安装", "10:00", &[]);
     let report = sb
         .client
-        .register_schedule(&[CalendarTrigger::new("09:00", &[])], true)
+        .register_snapshots(&[mine, other], true)
         .expect("本安装沙箱注册失败");
-    assert_eq!(report.main, UpsertOutcome::SkippedForeign);
-    assert_eq!(report.catchup, CatchUpOutcome::Ok);
+    assert_eq!(report.tasks[0].outcome, UpsertOutcome::SkippedForeign);
+    assert_eq!(report.tasks[1].outcome, UpsertOutcome::New);
     let remaining = sb
         .client
-        .get_task(&sb.client.schedule_name())
+        .get_task(&sb.client.snapshot_name("f0f0f0f0"))
         .unwrap()
         .expect("别家任务被误删");
     assert!(same_path(&remaining.command_and_arguments().0, foreign_exe));
 
     // 清理也不碰别家任务
-    let removed = sb.client.unregister_schedule().expect("沙箱清理失败");
-    assert!(!removed.contains(&sb.client.schedule_name()));
-    assert!(sb.client.get_task(&sb.client.schedule_name()).unwrap().is_some());
-
-    // 遗留任务：只清理本安装的，别家遗留保留
-    let legacy_own = TaskDefinitionSpec {
-        name: sb.client.legacy_names()[0].clone(),
-        description: "本安装遗留".to_string(),
-        action: schedule_action(sb.client.owner()),
-        calendar_triggers: vec![CalendarTrigger::new("07:00", &[])],
-        logon_trigger: None,
-        settings: TaskSettingsSpec::schedule_default(),
-    };
-    assert_eq!(sb.client.register_task(&legacy_own).unwrap(), UpsertOutcome::New);
-    let legacy_foreign = TaskDefinitionSpec {
-        name: sb.client.legacy_names()[1].clone(),
-        description: "别家遗留".to_string(),
-        action: schedule_action(&foreign_owner),
-        calendar_triggers: vec![CalendarTrigger::new("07:00", &[])],
-        logon_trigger: None,
-        settings: TaskSettingsSpec::schedule_default(),
-    };
-    assert_eq!(
-        foreign_client.register_task(&legacy_foreign).unwrap(),
-        UpsertOutcome::New
-    );
-    let report = sb
+    let pruned = sb.client.unregister_snapshots().expect("沙箱清理失败");
+    assert!(pruned.contains(&sb.client.snapshot_name("11112222")));
+    assert!(!pruned.contains(&sb.client.snapshot_name("f0f0f0f0")));
+    assert!(sb
         .client
-        .register_schedule(&[CalendarTrigger::new("10:00", &[])], false)
-        .expect("再次注册失败");
-    assert!(report.legacy_removed.contains(&legacy_own.name));
-    assert!(!report.legacy_removed.contains(&legacy_foreign.name));
-    assert!(sb.client.get_task(&legacy_foreign.name).unwrap().is_some());
+        .get_task(&sb.client.snapshot_name("f0f0f0f0"))
+        .unwrap()
+        .is_some());
 }
 
 #[test]

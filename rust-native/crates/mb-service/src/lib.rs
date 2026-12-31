@@ -1,9 +1,7 @@
 #![forbid(unsafe_code)]
 
 use mb_config::Config;
-use mb_domain::slots::active_slot_dict;
-use mb_domain::timeutil::slots_for_weekday;
-use mb_domain::{OpResult, ScreenAction};
+use mb_domain::OpResult;
 
 pub mod monitors;
 pub mod snapshot;
@@ -76,54 +74,7 @@ impl Hardware for UnsupportedHardware {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScheduleRun {
-    pub level: u8,
-    pub screen: ScreenAction,
-    pub result: OpResult,
-}
-
 pub fn resolve_targets(cfg: &Config) -> Vec<u32> {
     cfg.monitors.clone()
 }
 
-pub fn apply_schedule_at(
-    cfg: &mut Config,
-    now_min: u32,
-    weekday: u8,
-    hw: &mut dyn Hardware,
-) -> ScheduleRun {
-    let slots = slots_for_weekday(&cfg.slots, weekday);
-    let slot = active_slot_dict(&slots, now_min);
-    let (level, screen) = match slot {
-        Some(s) => (s.level, s.screen),
-        None => (50, ScreenAction::None),
-    };
-    let targets = hw.resolve_targets(cfg);
-    let mut result = OpResult::default();
-
-    if !matches!(screen, ScreenAction::Off | ScreenAction::On) {
-        let r = hw.set_brightness_many(&targets, level);
-        result.ok.extend(r.ok);
-        result.errs.extend(r.errs);
-        result.restored.extend(r.restored);
-    }
-
-    let sres = match screen {
-        ScreenAction::Off => hw.screen_off(cfg, &targets),
-        ScreenAction::On => hw.screen_on(cfg, &targets),
-        ScreenAction::None => OpResult::default(),
-    };
-    result.ok.extend(sres.ok);
-    result.restored.extend(sres.restored);
-    for (i, e) in sres.errs {
-        result
-            .errs
-            .push((-1, format!("屏幕 {i}: {e}")));
-    }
-    ScheduleRun {
-        level,
-        screen,
-        result,
-    }
-}

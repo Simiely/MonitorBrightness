@@ -33,11 +33,11 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, ReleaseCapture, SetCapture, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetMessageW,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsDialogMessageW, IsWindow, IsWindowVisible, LoadCursorW, LoadIconW,
+    IsDialogMessageW, IsWindow, LoadCursorW, LoadIconW,
     MessageBoxW, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TrackPopupMenu, TranslateMessage, CREATESTRUCTW, CS_DBLCLKS, CS_HREDRAW,
     CS_VREDRAW, HICON, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, MB_ICONERROR, MB_ICONINFORMATION, MB_OK,
     MF_SEPARATOR, MF_STRING, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE,
@@ -54,8 +54,6 @@ const S_POPUP: u32 = 0x8000_0000;
 const S_CAPTION: u32 = 0x00C0_0000;
 const S_SYSMENU: u32 = 0x0008_0000;
 const S_MINIMIZEBOX: u32 = 0x0002_0000;
-const S_BORDER: u32 = 0x0080_0000;
-const S_VSCROLL: u32 = 0x0020_0000;
 const S_EX_CLIENTEDGE: u32 = 0x0000_0200;
 const S_CLIPCHILDREN: u32 = 0x0200_0000;
 
@@ -68,7 +66,6 @@ pub type Hwnd = isize;
 
 pub const WM_CLOSE: u32 = 0x0010;
 pub const WM_TIMER: u32 = 0x0113;
-pub const WM_HSCROLL: u32 = 0x0114;
 pub const WM_COMMAND: u32 = 0x0111;
 pub const WM_DESTROY_MSG: u32 = WM_DESTROY;
 pub const WM_DPICHANGED_MSG: u32 = WM_DPICHANGED;
@@ -78,15 +75,6 @@ pub const WM_APP_OP_DONE: u32 = WM_APP + 10;
 /// 托盘回调消息（`lparam` 为鼠标事件）。
 pub const WM_TRAY_CALLBACK: u32 = TRAY_CALLBACK_MESSAGE;
 
-pub const BN_CLICKED: u16 = 0;
-pub const LBN_SELCHANGE: u16 = 1;
-pub const LBN_DBLCLK: u16 = 2;
-pub const CBN_SELCHANGE: u16 = 1;
-pub const EN_CHANGE: u16 = 0x0300;
-pub const TB_THUMBPOSITION: u16 = 4;
-pub const TB_THUMBTRACK: u16 = 5;
-pub const TB_ENDTRACK: u16 = 8;
-
 pub const WM_LBUTTONDBLCLK_EVT: usize = 0x0203;
 pub const WM_RBUTTONUP_EVT: usize = 0x0205;
 pub const WM_CONTEXTMENU_EVT: usize = 0x007B;
@@ -94,7 +82,6 @@ pub const WM_CONTEXTMENU_EVT: usize = 0x007B;
 // 自绘窗口需要直接处理的消息（业务层自行匹配这些原始消息号）。
 pub const WM_PAINT_MSG: u32 = 0x000F;
 pub const WM_ERASEBKGND_MSG: u32 = 0x0014;
-pub const WM_SETCURSOR_MSG: u32 = 0x0020;
 pub const WM_KEYDOWN_MSG: u32 = 0x0100;
 pub const WM_MOUSEMOVE_MSG: u32 = 0x0200;
 pub const WM_LBUTTONDOWN_MSG: u32 = 0x0201;
@@ -729,11 +716,6 @@ pub fn work_area() -> (i32, i32, i32, i32) {
     (r.left, r.top, r.right, r.bottom)
 }
 
-/// 把逻辑像素按属主窗口 DPI 换算成物理像素。
-pub fn scale_logical(owner: Hwnd, v: i32) -> i32 {
-    scale(dpi_of(owner).max(96), v)
-}
-
 /// 退出主消息循环。
 pub fn quit_post(code: i32) {
     unsafe {
@@ -761,39 +743,10 @@ pub fn hide_window(hwnd: Hwnd) {
     }
 }
 
-/// 显示或隐藏窗口/子控件（SW_SHOW / SW_HIDE）。
-pub fn show_control(hwnd: Hwnd, visible: bool) {
-    unsafe {
-        let _ = ShowWindow(hwnd_hwnd(hwnd), if visible { SW_SHOW } else { SW_HIDE });
-    }
-}
-
-pub fn is_window_visible(hwnd: Hwnd) -> bool {
-    unsafe { IsWindowVisible(hwnd_hwnd(hwnd)).as_bool() }
-}
-
-pub fn is_window(hwnd: Hwnd) -> bool {
-    unsafe { IsWindow(Some(hwnd_hwnd(hwnd))).as_bool() }
-}
-
-pub fn set_foreground(hwnd: Hwnd) {
-    unsafe {
-        let _ = SetForegroundWindow(hwnd_hwnd(hwnd));
-    }
-}
-
 pub fn move_window(hwnd: Hwnd, x: i32, y: i32, w: i32, h: i32) {
     unsafe {
         let _ = MoveWindow(hwnd_hwnd(hwnd), x, y, w, h, true);
     }
-}
-
-pub fn client_size(hwnd: Hwnd) -> (i32, i32) {
-    let mut rect = RECT::default();
-    unsafe {
-        let _ = GetClientRect(hwnd_hwnd(hwnd), &mut rect);
-    }
-    (rect.right - rect.left, rect.bottom - rect.top)
 }
 
 /// 取窗口 DPI（失败回退 96）。
@@ -833,19 +786,6 @@ pub fn invalidate(hwnd: Hwnd) {
     unsafe {
         let _ = InvalidateRect(Some(hwnd_hwnd(hwnd)), None, false);
     }
-}
-
-pub fn screen_work_area() -> (i32, i32, i32, i32) {
-    let mut work = RECT::default();
-    unsafe {
-        let _ = SystemParametersInfoW(
-            windows::Win32::UI::WindowsAndMessaging::SPI_GETWORKAREA,
-            0,
-            Some(&mut work as *mut _ as *mut c_void),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-    }
-    (work.left, work.top, work.right, work.bottom)
 }
 
 /// 查找并激活已存在的同标题主窗口（单实例二次启动时）。
@@ -1050,30 +990,6 @@ pub fn checkbox(
     )
 }
 
-/// 分组框（BS_GROUPBOX）。
-pub fn groupbox(
-    parent: Hwnd,
-    id: u32,
-    text: &str,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-) -> Result<Hwnd, String> {
-    create_control_raw(
-        parent,
-        "BUTTON",
-        text,
-        S_CHILD_VISIBLE | 0x0000_0007,
-        0,
-        id,
-        x,
-        y,
-        w,
-        h,
-    )
-}
-
 /// 单行编辑框（ES_AUTOHSCROLL）。
 pub fn edit(
     parent: Hwnd,
@@ -1134,110 +1050,7 @@ pub fn edit_flat(
     Ok(ctrl)
 }
 
-/// 列表框；`multi=true` 支持扩展多选。
-pub fn listbox(
-    parent: Hwnd,
-    id: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    multi: bool,
-) -> Result<Hwnd, String> {
-    let style = S_CHILD_VISIBLE
-        | S_TABSTOP
-        | S_BORDER
-        | S_VSCROLL
-        | 0x0000_0001 // LBS_NOTIFY
-        | if multi { 0x0000_0800 } else { 0 }; // LBS_EXTENDEDSEL
-    create_control_raw(
-        parent,
-        "LISTBOX",
-        "",
-        style,
-        S_EX_CLIENTEDGE,
-        id,
-        x,
-        y,
-        w,
-        h,
-    )
-}
-
-/// 下拉框（CBS_DROPDOWNLIST）。
-pub fn combobox(parent: Hwnd, id: u32, x: i32, y: i32, w: i32, h: i32) -> Result<Hwnd, String> {
-    create_control_raw(
-        parent,
-        "COMBOBOX",
-        "",
-        S_CHILD_VISIBLE | S_TABSTOP | 0x0000_0003 | S_VSCROLL,
-        0,
-        id,
-        x,
-        y,
-        w,
-        h,
-    )
-}
-
-/// 水平滑块（TBS_HORZ | TBS_NOTICKS）。
-#[allow(clippy::too_many_arguments)]
-pub fn trackbar(
-    parent: Hwnd,
-    id: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    min: i32,
-    max: i32,
-) -> Result<Hwnd, String> {
-    let h_ctl = create_control_raw(
-        parent,
-        "msctls_trackbar32",
-        "",
-        S_CHILD_VISIBLE | S_TABSTOP | 0x0000_0010,
-        0,
-        id,
-        x,
-        y,
-        w,
-        h,
-    )?;
-    // TBM_SETRANGEMIN=0x0401, TBM_SETRANGEMAX=0x0402（wparam=0 表示按原值）
-    unsafe {
-        SendMessageW(
-            hwnd_hwnd(h_ctl),
-            0x0401,
-            Some(WPARAM(0)),
-            Some(LPARAM(min as isize)),
-        );
-        SendMessageW(
-            hwnd_hwnd(h_ctl),
-            0x0402,
-            Some(WPARAM(0)),
-            Some(LPARAM(max as isize)),
-        );
-    }
-    Ok(h_ctl)
-}
-
 // ---- 控件消息辅助 -----------------------------------------------------------
-
-/// `WM_COMMAND` 的控件 id。
-pub fn ctrl_id(wparam: usize) -> u32 {
-    (wparam & 0xFFFF) as u32
-}
-
-/// `WM_COMMAND` 的通知码。
-pub fn ctrl_code(wparam: usize) -> u16 {
-    ((wparam >> 16) & 0xFFFF) as u16
-}
-
-/// `WM_HSCROLL`/`WM_VSCROLL` 的滚动码。
-pub fn scroll_code(wparam: usize) -> u16 {
-    (wparam & 0xFFFF) as u16
-}
 
 pub fn get_text(hwnd: Hwnd) -> String {
     unsafe {
@@ -1251,196 +1064,15 @@ pub fn get_text(hwnd: Hwnd) -> String {
     }
 }
 
-pub fn set_text(hwnd: Hwnd, text: &str) {
-    let w = wide(text);
-    unsafe {
-        let _ = SetWindowTextW(hwnd_hwnd(hwnd), PCWSTR(w.as_ptr()));
-    }
-}
-
-pub fn enable_window(hwnd: Hwnd, enabled: bool) {
-    unsafe {
-        let _ = EnableWindow(hwnd_hwnd(hwnd), enabled);
-    }
-}
-
 pub fn set_focus(hwnd: Hwnd) {
     unsafe {
         let _ = SetFocus(Some(hwnd_hwnd(hwnd)));
     }
 }
 
-pub fn get_window_process_id(hwnd: Hwnd) -> u32 {
-    let mut pid = 0u32;
-    unsafe {
-        let _ = GetWindowThreadProcessId(hwnd_hwnd(hwnd), Some(&mut pid));
-    }
-    pid
-}
-
-/// 取窗口类名（用于激活已存在窗口时校验；避免调用 CallWindowProcW 触发 unused 警告）。
-pub fn class_name_of(hwnd: Hwnd) -> String {
-    let mut buf = [0u16; 128];
-    let n = unsafe {
-        windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd_hwnd(hwnd), &mut buf)
-    };
-    wide_to_string(&buf[..n as usize])
-}
-
-pub fn send_message(hwnd: Hwnd, msg: u32, wparam: usize, lparam: isize) -> isize {
-    unsafe {
-        SendMessageW(
-            hwnd_hwnd(hwnd),
-            msg,
-            Some(WPARAM(wparam)),
-            Some(LPARAM(lparam)),
-        )
-        .0
-    }
-}
-
 // ---- 列表框 ----------------------------------------------------------------
-
-pub fn listbox_clear(hwnd: Hwnd) {
-    send_message(hwnd, 0x0184, 0, 0); // LB_RESETCONTENT
-}
-
-pub fn listbox_add(hwnd: Hwnd, text: &str) -> usize {
-    let t = wide(text);
-    unsafe {
-        SendMessageW(
-            hwnd_hwnd(hwnd),
-            0x0180, // LB_ADDSTRING
-            Some(WPARAM(0)),
-            Some(LPARAM(t.as_ptr() as isize)),
-        )
-        .0 as usize
-    }
-}
-
-pub fn listbox_count(hwnd: Hwnd) -> usize {
-    send_message(hwnd, 0x018B, 0, 0) as usize // LB_GETCOUNT
-}
-
-pub fn listbox_selected(hwnd: Hwnd) -> Option<usize> {
-    let r = send_message(hwnd, 0x0188, 0, 0); // LB_GETCURSEL
-    if r < 0 {
-        None
-    } else {
-        Some(r as usize)
-    }
-}
-
-pub fn listbox_set_selected(hwnd: Hwnd, index: usize) {
-    send_message(hwnd, 0x0186, index, 0); // LB_SETCURSEL
-    send_message(hwnd, 0x0285, 0, 0); // LB_SETANCHORINDEX(default not needed)
-}
-
-pub fn listbox_selected_items(hwnd: Hwnd) -> Vec<usize> {
-    let count = send_message(hwnd, 0x0190, 0, 0); // LB_GETSELCOUNT
-    if count <= 0 {
-        return Vec::new();
-    }
-    let mut buf = vec![0i32; count as usize];
-    let got = unsafe {
-        SendMessageW(
-            hwnd_hwnd(hwnd),
-            0x0191, // LB_GETSELITEMS
-            Some(WPARAM(count as usize)),
-            Some(LPARAM(buf.as_mut_ptr() as isize)),
-        )
-    };
-    let n = got.0.max(0) as usize;
-    buf[..n].iter().map(|v| *v as usize).collect()
-}
-
-pub fn listbox_set_multi_selection(hwnd: Hwnd, indices: &[usize]) {
-    send_message(hwnd, 0x0185, 0, -1); // LB_SETSEL false all
-    for &i in indices {
-        send_message(hwnd, 0x0185, 1, i as isize);
-    }
-}
-
-pub fn listbox_text(hwnd: Hwnd, index: usize) -> String {
-    let len = send_message(hwnd, 0x018A, index, 0); // LB_GETTEXTLEN
-    if len <= 0 {
-        return String::new();
-    }
-    let mut buf = vec![0u16; len as usize + 1];
-    unsafe {
-        SendMessageW(
-            hwnd_hwnd(hwnd),
-            0x0189, // LB_GETTEXT
-            Some(WPARAM(index)),
-            Some(LPARAM(buf.as_mut_ptr() as isize)),
-        );
-    }
-    wide_to_string(&buf[..len as usize])
-}
 
 // ---- 下拉框 ----------------------------------------------------------------
 
-pub fn combobox_clear(hwnd: Hwnd) {
-    send_message(hwnd, 0x014B, 0, 0); // CB_RESETCONTENT
-}
-
-pub fn combobox_add(hwnd: Hwnd, text: &str) -> usize {
-    let t = wide(text);
-    unsafe {
-        SendMessageW(
-            hwnd_hwnd(hwnd),
-            0x0143, // CB_ADDSTRING
-            Some(WPARAM(0)),
-            Some(LPARAM(t.as_ptr() as isize)),
-        )
-        .0 as usize
-    }
-}
-
-pub fn combobox_selected(hwnd: Hwnd) -> Option<usize> {
-    let r = send_message(hwnd, 0x0147, 0, 0); // CB_GETCURSEL
-    if r < 0 {
-        None
-    } else {
-        Some(r as usize)
-    }
-}
-
-pub fn combobox_set_selected(hwnd: Hwnd, index: usize) {
-    send_message(hwnd, 0x014E, index, 0); // CB_SETCURSEL
-}
-
-pub fn combobox_text(hwnd: Hwnd, index: usize) -> String {
-    let len = send_message(hwnd, 0x0149, index, 0); // CB_GETLBTEXTLEN
-    if len < 0 {
-        return String::new();
-    }
-    let mut buf = vec![0u16; len as usize + 1];
-    unsafe {
-        SendMessageW(
-            hwnd_hwnd(hwnd),
-            0x0148, // CB_GETLBTEXT
-            Some(WPARAM(index)),
-            Some(LPARAM(buf.as_mut_ptr() as isize)),
-        );
-    }
-    wide_to_string(&buf[..len as usize])
-}
-
 // ---- 复选框 / 滑块 ----------------------------------------------------------
 
-pub fn checkbox_checked(hwnd: Hwnd) -> bool {
-    send_message(hwnd, 0x00F0, 0, 0) == 1 // BM_GETCHECK
-}
-
-pub fn checkbox_set_checked(hwnd: Hwnd, checked: bool) {
-    send_message(hwnd, 0x00F1, if checked { 1 } else { 0 }, 0); // BM_SETCHECK
-}
-
-pub fn trackbar_pos(hwnd: Hwnd) -> i32 {
-    send_message(hwnd, 0x0400, 0, 0) as i32 // TBM_GETPOS
-}
-
-pub fn trackbar_set_pos(hwnd: Hwnd, pos: i32) {
-    send_message(hwnd, 0x0405, 1, pos as isize); // TBM_SETPOS(redraw=true)
-}

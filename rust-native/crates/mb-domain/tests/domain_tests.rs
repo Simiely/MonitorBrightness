@@ -1,17 +1,9 @@
 use mb_domain::model::{
-    default_slots, Align, ScreenAction, Side, Slot, SnapshotSchedule, SnapshotScreen,
-    SnapshotTemplate,
+    Align, Side, SnapshotScreen, SnapshotTemplate,
 };
-use mb_domain::slots::{
-    active_slot, active_slot_dict, minutes_of_day, slot_minutes_from_slots,
-};
-use mb_domain::snapshot::{
-    find_due_schedule, find_schedule, find_template, layout_positions, schedule_template,
-    task_matches_at,
-};
+use mb_domain::snapshot::{find_template, layout_positions};
 use mb_domain::timeutil::{
-    days_label, normalize_days, normalize_time_input, parse_hhmm, shift_time, slots_for_weekday,
-    valid_hhmm,
+    days_label, normalize_days, normalize_time_input, parse_hhmm,
 };
 
 #[test]
@@ -32,50 +24,12 @@ fn normalize_and_parse_time() {
     assert_eq!(normalize_time_input("905").as_deref(), Some("09:05"));
     assert_eq!(normalize_time_input("24:00"), None);
     assert_eq!(normalize_time_input("abc"), None);
-    assert!(valid_hhmm("23:59"));
-    assert!(!valid_hhmm("24:00"));
     assert_eq!(parse_hhmm("08:30", (0, 0)), 510);
     assert_eq!(parse_hhmm("bad", (9, 0)), 540);
-    assert_eq!(shift_time("23:55", 10), "00:05");
-    assert_eq!(shift_time("00:05", -10), "23:55");
-}
-
-fn slot(time: &str, level: u8, screen: ScreenAction, days: Vec<u8>) -> Slot {
-    Slot {
-        time: time.to_string(),
-        level,
-        screen,
-        days,
-    }
 }
 
 #[test]
-fn slot_selection_and_weekday_filter() {
-    let slots = default_slots();
-    let mins = slot_minutes_from_slots(&slots);
-    assert_eq!(mins, vec![(510, 80), (1260, 0)]);
-    assert_eq!(active_slot(&mins, 0), Some((1260, 0)));
-    assert_eq!(active_slot(&mins, 510), Some((510, 80)));
-    assert_eq!(active_slot(&mins, 800), Some((510, 80)));
-    assert_eq!(active_slot(&mins, 1300), Some((1260, 0)));
-    assert_eq!(minutes_of_day(8, 30), 510);
-
-    let custom = vec![
-        slot("08:30", 80, ScreenAction::None, vec![1]),
-        slot("21:00", 0, ScreenAction::Off, vec![3]),
-    ];
-    let day1 = slots_for_weekday(&custom, 1);
-    assert_eq!(day1.len(), 1);
-    assert_eq!(active_slot_dict(&day1, 9 * 60).unwrap().time, "08:30");
-    let day3 = slots_for_weekday(&custom, 3);
-    assert_eq!(day3.len(), 1);
-    assert_eq!(active_slot_dict(&day3, 9 * 60).unwrap().screen, ScreenAction::Off);
-    let fallback = slots_for_weekday(&[slot("08:00", 80, ScreenAction::None, vec![1])], 2);
-    assert_eq!(fallback.len(), 1);
-}
-
-#[test]
-fn snapshot_layout_and_matching() {
+fn snapshot_layout_and_template_lookup() {
     let make = |anchor: &str, w: u32, h: u32, active: bool, primary: bool, side: Side, align: Align| {
         SnapshotScreen {
             anchor: anchor.to_string(),
@@ -126,22 +80,6 @@ fn snapshot_layout_and_matching() {
     })
     .is_empty());
 
-    let sched = SnapshotSchedule {
-        id: "01020304".to_string(),
-        template: "DEADBEEF".to_string(),
-        time: "22:00".to_string(),
-        days: vec![1, 3],
-    };
-    assert!(task_matches_at("22:00", &[1, 3], 1, "22:00"));
-    assert!(!task_matches_at("22:00", &[1, 3], 2, "22:00"));
-    assert!(!task_matches_at("22:00", &[], 2, "22:01"));
-    assert!(find_due_schedule(std::slice::from_ref(&sched), 3, "22:00").is_some());
-    assert!(find_schedule(std::slice::from_ref(&sched), "01020304").is_some());
     assert!(find_template(std::slice::from_ref(&tpl), "DEADBEEF").is_some());
-    assert!(schedule_template(&[tpl], &sched).is_ok());
-    let broken = SnapshotSchedule {
-        template: "ffffffff".to_string(),
-        ..sched
-    };
-    assert!(schedule_template(&[], &broken).is_err());
+    assert!(find_template(std::slice::from_ref(&tpl), "nope").is_none());
 }

@@ -121,11 +121,6 @@ impl Theme {
         blend(self.card, self.dialog_bg, 55)
     }
 
-    /// 半透明软色（叠在窗口底色上）。
-    pub fn soft_over(self, color: Color, bg: Color, pct: u32) -> Color {
-        blend(color, bg, pct)
-    }
-
     /// hover 底色：`rgba(127,127,127,.1)` 叠在 `bg` 上。
     pub fn hover_on(&self, bg: Color) -> Color {
         blend(0x7f7f7f, bg, 10)

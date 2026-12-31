@@ -1,11 +1,11 @@
 //! mb-platform 显示模式纯逻辑单元测试。
 //!
 //! 不调用 set_mode / set_refresh 的真机写路径；只覆盖参数校验、枚举结果规整、
-//! 刷新率过滤、错误码中文文案与标签格式化。
+//! 刷新率过滤与错误码中文文案。
 
 use mb_platform::display_mode::{
-    current_mode, dev_name, disp_change_text, list_modes, list_refresh_rates, mode_label,
-    normalize_modes, refresh_rates_for, reject_mode_message, reject_refresh_message, set_mode,
+    current_mode, dev_name, disp_change_text, list_modes, list_refresh_rates, normalize_modes,
+    refresh_rates_for, reject_mode_message, reject_refresh_message, set_mode,
     set_refresh, CDS_UPDATEREGISTRY, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH,
     ENUM_CURRENT_SETTINGS,
 };
@@ -78,13 +78,6 @@ fn reject_messages_match_python_format() {
         reject_refresh_message(99),
         "系统拒绝该刷新率：未知原因（rc=99）"
     );
-}
-
-#[test]
-fn mode_label_matches_python() {
-    assert_eq!(mode_label(2560, 1440, 60), "2560×1440 @60");
-    assert_eq!(mode_label(2560, 1440, 0), "2560×1440");
-    assert_eq!(mode_label(1920, 1080, 144), "1920×1080 @144");
 }
 
 #[test]

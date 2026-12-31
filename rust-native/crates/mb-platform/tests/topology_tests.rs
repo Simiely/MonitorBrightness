@@ -746,9 +746,8 @@ fn active_layout_fixture() -> (Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_M
 }
 
 #[test]
-fn free_origin_and_live_size() {
+fn live_size() {
     let (paths, modes, rows) = active_layout_fixture();
-    assert_eq!(ccd_free_origin(&rows, &paths, &modes), 2560);
     assert_eq!(ccd_live_size(&rows, &paths, &modes), (2560, 1440));
 
     // 没有活动屏 → 退回 1920x1080

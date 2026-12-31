@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::model::{Align, Side, SnapshotSchedule, SnapshotScreen, SnapshotTemplate};
+use crate::model::{Align, Side, SnapshotScreen, SnapshotTemplate};
 
 pub fn layout_positions(task: &SnapshotTemplate) -> BTreeMap<String, (i64, i64, i64, i64)> {
     let active: Vec<&SnapshotScreen> = task.screens.iter().filter(|s| s.active).collect();
@@ -41,23 +41,6 @@ pub fn layout_positions(task: &SnapshotTemplate) -> BTreeMap<String, (i64, i64, 
     out
 }
 
-pub fn task_matches_at(time: &str, days: &[u8], weekday: u8, hhmm: &str) -> bool {
-    if !days.is_empty() && !days.contains(&weekday) {
-        return false;
-    }
-    time == hhmm
-}
-
-pub fn find_due_schedule<'a>(
-    schedules: &'a [SnapshotSchedule],
-    weekday: u8,
-    hhmm: &str,
-) -> Option<&'a SnapshotSchedule> {
-    schedules
-        .iter()
-        .find(|s| task_matches_at(&s.time, &s.days, weekday, hhmm))
-}
-
 pub fn find_template<'a>(templates: &'a [SnapshotTemplate], id: &str) -> Option<&'a SnapshotTemplate> {
     let tid = id.trim().to_lowercase();
     if tid.is_empty() {
@@ -66,18 +49,3 @@ pub fn find_template<'a>(templates: &'a [SnapshotTemplate], id: &str) -> Option<
     templates.iter().find(|t| t.id.to_lowercase() == tid)
 }
 
-pub fn find_schedule<'a>(schedules: &'a [SnapshotSchedule], id: &str) -> Option<&'a SnapshotSchedule> {
-    let sid = id.trim().to_lowercase();
-    if sid.is_empty() {
-        return None;
-    }
-    schedules.iter().find(|s| s.id.to_lowercase() == sid)
-}
-
-pub fn schedule_template<'a>(
-    templates: &'a [SnapshotTemplate],
-    schedule: &SnapshotSchedule,
-) -> Result<&'a SnapshotTemplate, &'static str> {
-    find_template(templates, &schedule.template)
-        .ok_or("计划引用的布局模板已不存在（可能被删了）")
-}

@@ -3,8 +3,7 @@
 use std::collections::BTreeMap;
 
 use mb_config::Config;
-use mb_domain::timeutil::days_label;
-use mb_domain::{SnapshotSchedule, SnapshotTemplate};
+use mb_domain::SnapshotTemplate;
 use mb_platform::task_scheduler::{
     describe_status, short_dt, SnapshotTaskStatus, TASK_SNAPSHOT_PREFIX,
 };
@@ -63,14 +62,6 @@ pub fn monitor_name(cfg: &Config, anchor: &str, label: &str) -> String {
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .unwrap_or(base)
-}
-
-/// 显示器列表行。
-pub fn monitor_row(m: &MonitorRow) -> String {
-    match m.brightness {
-        Some(b) => format!("● {} · 亮度 {b}%", m.label),
-        None => format!("○ {} · 亮度不可读", m.label),
-    }
 }
 
 /// 当前画面是否与模板一致（模板里出现的屏才比较；虚拟屏不比亮度）。
@@ -158,17 +149,6 @@ pub fn plan_next_runs(entries: &[SnapshotTaskStatus]) -> BTreeMap<String, String
     out
 }
 
-/// 计划列表行。
-pub fn plan_row(sch: &SnapshotSchedule, tpl_name: Option<&str>, status: Option<&str>) -> String {
-    format!(
-        "{}  {}  →  {}  ·  {}",
-        sch.time,
-        days_label(&sch.days),
-        tpl_name.unwrap_or("（模板已丢失）"),
-        status.unwrap_or("状态读取中")
-    )
-}
-
 /// 把系统任务名里的计划 id 取出来；不是快照任务返回 None。
 pub fn schedule_id_from_task_name(name: &str) -> Option<String> {
     let prefix = format!("{TASK_SNAPSHOT_PREFIX}_");
@@ -211,7 +191,7 @@ pub fn tray_tooltip(verdict_text: &str, monitors: &[MonitorRow]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mb_domain::model::{Align, Side, SnapshotScreen};
+    use mb_domain::model::{Align, Side, SnapshotSchedule, SnapshotScreen};
 
     fn screen(anchor: &str, active: bool, level: u8, vdd: bool) -> SnapshotScreen {
         SnapshotScreen {
@@ -344,5 +324,37 @@ mod tests {
             next.get("bbbbbbbb").map(String::as_str),
             Some("2026-12-31 08:30:00")
         );
+        // 非快照任务（每日对账）不映射成计划 id
+        assert_eq!(schedule_id_from_task_name("MonitorBrightness_SelfCheck"), None);
+        assert_eq!(schedule_id_from_task_name("Other_task"), None);
+    }
+
+    fn row(primary: bool, brightness: Option<u32>) -> MonitorRow {
+        MonitorRow {
+            index: 0,
+            anchor: "A".into(),
+            label: "A".into(),
+            w: 1920,
+            h: 1080,
+            primary,
+            brightness,
+        }
+    }
+
+    #[test]
+    fn tray_tooltip_uses_primary_brightness_and_caps_length() {
+        assert_eq!(
+            tray_tooltip("", &[]),
+            "MonitorBrightness · 正在读取显示器状态"
+        );
+        let two = vec![row(false, Some(10)), row(true, Some(72))];
+        assert_eq!(tray_tooltip("2 屏亮", &two), "MonitorBrightness · 2 屏亮 · 主屏亮度 72%");
+        // 没有主屏时退回第一台；读不到亮度就不写亮度段
+        assert_eq!(
+            tray_tooltip("1 屏亮", &[row(false, None)]),
+            "MonitorBrightness · 1 屏亮"
+        );
+        let long = tray_tooltip(&"很".repeat(200), &two);
+        assert_eq!(long.chars().count(), 120);
     }
 }

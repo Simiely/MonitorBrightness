@@ -3,17 +3,15 @@
 //! 全部喂固定数据，不枚举真实显示器、不读写任何 DDC 寄存器、不触碰硬件。
 
 use mb_platform::ddc::{
-    caps_inputs, caps_model, caps_power, classify_probe_state, display_key_for_dev,
-    format_display_key, human_gap, monitor_label, percent_from_raw, power_label, raw_from_percent,
-    select_indices, select_targets, uid_from_device_id, ERR_INDEX_OUT_OF_RANGE, NO_MONITOR_MSG,
-    POWER_OFF, POWER_ON, POWER_SOFT_OFF, POWER_STANDBY, POWER_SUSPEND, VCP_BRIGHTNESS,
-    VCP_INPUT_SOURCE, VCP_POWER_MODE,
+    classify_probe_state, display_key_for_dev, format_display_key, monitor_label,
+    percent_from_raw, power_label, raw_from_percent, select_indices, select_targets,
+    uid_from_device_id, ERR_INDEX_OUT_OF_RANGE, NO_MONITOR_MSG, POWER_OFF, POWER_ON,
+    POWER_SOFT_OFF, POWER_STANDBY, POWER_SUSPEND, VCP_BRIGHTNESS, VCP_POWER_MODE,
 };
 
 #[test]
 fn constants_and_no_monitor_message_match_python() {
     assert_eq!(VCP_BRIGHTNESS, 0x10);
-    assert_eq!(VCP_INPUT_SOURCE, 0x60);
     assert_eq!(VCP_POWER_MODE, 0xD6);
     assert_eq!(POWER_ON, 1);
     assert_eq!(POWER_STANDBY, 2);
@@ -36,55 +34,6 @@ fn power_label_matches_python_dict() {
     assert_eq!(power_label(POWER_OFF), Some("硬关"));
     assert_eq!(power_label(0), None);
     assert_eq!(power_label(6), None);
-}
-
-#[test]
-fn caps_parsers_match_python_fixture() {
-    let caps = "model( MODEL-X ) 60(11 12 0F ZZ) D6(01 04 05 09)";
-    assert_eq!(caps_model(caps), Some("MODEL-X".to_string()));
-    assert_eq!(caps_inputs(caps), vec![17, 18, 15]);
-    assert_eq!(caps_power(caps), vec![1, 4, 5]);
-
-    assert_eq!(caps_model("无型号"), None);
-    assert_eq!(caps_inputs(""), Vec::<u32>::new());
-    assert_eq!(caps_power(""), Vec::<u32>::new());
-}
-
-#[test]
-fn caps_model_is_case_insensitive_and_trims() {
-    assert_eq!(
-        caps_model("MODEL( Legion R27qe Gen2 )"),
-        Some("Legion R27qe Gen2".to_string())
-    );
-    // 与 Python 一致：空白型号返回 None；第一个可闭合匹配无效也不会被后续覆盖。
-    assert_eq!(caps_model("model(   )"), None);
-    assert_eq!(caps_model("model(   ) model(OTHER)"), None);
-    // 前面没有右括号的 model( 会被正则回溯跳过。
-    assert_eq!(
-        caps_model("model(broken model(OK)"),
-        Some("broken model(OK".to_string())
-    );
-}
-
-#[test]
-fn caps_inputs_uses_hex_and_word_boundary() {
-    // 数值是不带 0x 的十六进制；有效区间 1..=19。
-    assert_eq!(caps_inputs("60(0A 13 14 00 01)"), vec![10, 19, 1]);
-    // \b 词边界：前面紧跟数字的不算 60(。
-    assert_eq!(caps_inputs("160(11 12)"), Vec::<u32>::new());
-    assert_eq!(caps_inputs("D60(11 12)"), Vec::<u32>::new());
-    // re.search 只取第一个匹配。
-    assert_eq!(caps_inputs("60(11) 60(12)"), vec![17]);
-    // 非十六进制 token 跳过。
-    assert_eq!(caps_inputs("60(ZZ 11)"), vec![17]);
-}
-
-#[test]
-fn caps_power_is_case_insensitive_hex_in_range_1_to_5() {
-    assert_eq!(caps_power("d6(01 02 05 06)"), vec![1, 2, 5]);
-    assert_eq!(caps_power("AD6(01)"), Vec::<u32>::new());
-    assert_eq!(caps_power("60(01 02)"), Vec::<u32>::new());
-    assert_eq!(caps_power("D6(00 01 1F)"), vec![1]);
 }
 
 #[test]
@@ -248,13 +197,3 @@ fn probe_state_classification_matches_python_decision_tree() {
     );
 }
 
-#[test]
-fn human_gap_matches_python() {
-    assert_eq!(human_gap(3.0), "3 秒前");
-    assert_eq!(human_gap(59.9), "59 秒前");
-    assert_eq!(human_gap(60.0), "1 分钟前");
-    assert_eq!(human_gap(125.0), "2 分钟前");
-    assert_eq!(human_gap(3599.0), "59 分钟前");
-    assert_eq!(human_gap(3600.0), "1 小时前");
-    assert_eq!(human_gap(7200.0), "2 小时前");
-}

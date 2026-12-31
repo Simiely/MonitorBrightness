@@ -6,7 +6,6 @@ members = [
     "crates/mb-config",
     "crates/mb-service",
     "crates/mb-update",
-    "crates/mb-cli",
     "crates/mb-ui",
 ]
 resolver = "2"
