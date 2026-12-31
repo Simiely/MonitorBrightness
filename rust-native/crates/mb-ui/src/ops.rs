@@ -76,19 +76,17 @@ fn format_errs(errs: &[(i32, String)]) -> Vec<String> {
 pub fn run_op(op: Op, cfg: &Config) -> OpOutcome {
     match op {
         Op::Refresh => {
-            let monitors = monitors::list_monitors();
-            let live = monitors::live_screens();
-            let verdict = monitors::screen_verdict(cfg);
-            let message = if monitors.is_empty() {
+            let snap = monitors::snapshot(cfg);
+            let message = if snap.monitors.is_empty() {
                 "未检测到支持 DDC/CI 的显示器".to_string()
             } else {
-                format!("已读取 {} 台显示器", monitors.len())
+                format!("已读取 {} 台显示器", snap.monitors.len())
             };
             OpOutcome {
                 message,
-                monitors: Some(monitors),
-                live: Some(live),
-                verdict: Some(verdict),
+                monitors: Some(snap.monitors),
+                live: Some(snap.live),
+                verdict: Some(snap.verdict),
                 ..Default::default()
             }
         }

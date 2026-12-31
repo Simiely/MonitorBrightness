@@ -441,17 +441,25 @@ pub fn set_brightness_many(indices: &[u32], value: u8) -> BatchResult<BatchSetRe
     Ok((ok, errs))
 }
 
-/// 批量读亮度。返回 ({序号: 亮度 or None}, [(序号, 错误), ...])。
-///
-/// 没有任何物理显示器时返回 Err(NO_MONITOR_MSG)。
+/// 批量读亮度：重新枚举显示器后读取（`indices` 为空表示全部）。
 pub fn get_brightness_many(indices: &[u32]) -> BatchResult<(BrightnessValues, ErrList)> {
     let targets = enumerate_targets();
+    get_brightness_many_for(&targets, indices)
+}
+
+/// 批量读亮度（对已枚举的 `targets`，不再重复枚举）：返回 ({序号: 亮度 or None}, [(序号, 错误), ...])。
+///
+/// 没有任何物理显示器时返回 Err(NO_MONITOR_MSG)。
+pub fn get_brightness_many_for(
+    targets: &[Target],
+    indices: &[u32],
+) -> BatchResult<(BrightnessValues, ErrList)> {
     if targets.is_empty() {
         return Err(NO_MONITOR_MSG.to_string());
     }
     let mut values: BTreeMap<u32, Option<u32>> = BTreeMap::new();
     let mut errs = Vec::new();
-    let (picked, bad) = select_targets(&targets, indices);
+    let (picked, bad) = select_targets(targets, indices);
     errs.extend(bad);
     for t in picked {
         match read_vcp(t, VCP_BRIGHTNESS) {

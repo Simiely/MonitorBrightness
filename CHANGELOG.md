@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### 2026-12-31 · 刷新路径合并为单快照（性能）
+
+- **问题**：一次界面刷新（启动 / 改亮度 / 熄亮屏 / 应用场景后）分别调用 `list_monitors`、`live_screens`、`screen_verdict`，重复触发 4 次 DDC 枚举、4 次 CCD 拓扑探查、2 轮亮度读取。
+- **做法**：`ddc` 新增 `get_brightness_many_for(&targets, indices)`（对已枚举 targets 读取，不再重复枚举）；`mb-service::monitors::snapshot(cfg)` 一次采集共享 1 次 DDC 枚举 + 1 次 CCD 探查 + 1 次亮度读取，同时产出显示器行、实时亮灭与亮灭结论；删除旧的 `list_monitors` / `live_screens` / `screen_verdict` 三个重复入口；`ops::Op::Refresh` 改调 `snapshot`。同步补 2 条纯逻辑单测（锚点 / 共享亮度、live 亮度映射）。
+- **行为不变**：输出结构（`MonitorRow` / `LiveScreen` / 亮灭结论）与判据不变，只是同一轮刷新只读一次硬件。
+- **验证**：`cargo test --workspace --locked --offline` 156 passed / 0 failed / 1 ignored；`cargo clippy --workspace --all-targets --locked --offline -- -D warnings` 0 警告；`py -3.12 tools/repo-kit/check_repo.py --root .` → `REPO CHECK: PASS`。
+
 ### 2026-12-31 · 单主线收口：main 只留 Rust 原生、CLI 单一事实源、死代码清理与架构守卫
 
 - **主线并轨**：`rust-native` 并入 `main`（结果树与 `rust-native` 一致），`main` 成为 Rust 原生唯一实现；Python 版（源码 / 测试 / 构建脚本 / 旧文档）从 `main` 移除，回退点保留 tag `v2.16.9`。

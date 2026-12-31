@@ -51,7 +51,7 @@ MonitorBrightness.exe = mb-ui（bin）
 
 ## 数据流
 
-1. **手动亮度**：舞台点选 / 拖选 → UI 派发 `ops::Op::SetLevel` → 工作线程经 `mb_service` / `Win32Hardware` 写 DDC VCP `0x10` → `PostMessage` 回 UI 刷新状态；滑块只在松手时下发。
+1. **手动亮度**：舞台点选 / 拖选 → UI 派发 `ops::Op::SetLevel` → 工作线程经 `mb_service` / `Win32Hardware` 写 DDC VCP `0x10` → `PostMessage` 回 UI 刷新状态；滑块只在松手时下发。界面刷新统一由 `mb_service::monitors::snapshot` 一次采集（1 次 DDC 枚举 + 1 次 CCD 探查 + 1 次亮度读取，共享给显示器行 / 实时亮灭 / 亮灭结论）。
 2. **整组熄 / 亮**：UI / 托盘 / 计划 → `mb_platform::topology` 规划断开或声明式接回 → 提交 CCD → 有界回读 ACTIVE → 写亮度；读不到就如实报错。
 3. **场景抓取 / 执行**：`mb_service::snapshot`（`capture` 读当前 CCD / DDC / 显示模式生成场景；`apply_template` 按场景设置拓扑、显示模式与亮度，任一失败记入错误列表）。
 4. **定时到点**：任务计划程序触发 `MonitorBrightness.exe --apply-snapshot-schedule <计划id>` → `cli::dispatch` → 读配置与场景 → `snapshot::apply_template`；无 id 时按当前时间与星期匹配。
