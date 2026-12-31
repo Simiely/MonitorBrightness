@@ -251,6 +251,8 @@ impl WindowHandler for QuickDialog {
                 Some(0)
             }
             ui::WM_DPICHANGED_MSG => {
+                let h = quick_dialog_h(self.labels.len());
+                ui::fit_client_logical(hwnd, QK_W, h);
                 self.sheet.relayout(hwnd);
                 None
             }

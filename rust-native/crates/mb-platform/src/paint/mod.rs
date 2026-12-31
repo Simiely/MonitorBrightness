@@ -1,5 +1,9 @@
-//! GDI 自绘原语：窗口内临时双缓冲画布，坐标/字号全部按「逻辑像素 @96DPI」传入，
+//! 自绘原语：窗口内临时双缓冲画布，坐标/字号全部按「逻辑像素 @96DPI」传入，
 //! 内部按窗口 DPI 缩放；画完即释放位图，不常驻大块显存/内存。
+//!
+//! 圆角矩形 / 椭圆 / 圆环 / 直线走 GDI+ 浮点抗锯齿（GDI 几何图元不做抗锯齿，
+//! 高 DPI 下取整还会造成粗细不均）；轴对齐矩形与文字仍走 GDI（ClearType 更清晰）。
+//! GDI+ 不可用时自动回退原 GDI 实现。
 //!
 //! 这是平台层的一部分（唯一允许 unsafe 的边界），业务层只调用安全方法。
 
@@ -42,6 +46,8 @@ fn colorref(rgb: Color) -> COLORREF {
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
+
+mod shapes;
 
 const FACE_TEXT: u8 = 0;
 const FACE_ICON: u8 = 1;
@@ -184,100 +190,6 @@ impl Canvas {
         unsafe {
             let b = brush(color);
             FillRect(self.mem, &rc, b);
-        }
-    }
-
-    /// 实心圆角矩形。
-    pub fn round_rect(&self, color: Color, x: i32, y: i32, w: i32, h: i32, r: i32) {
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        let rr = self.s(r).min(self.s(w) / 2).min(self.s(h) / 2).max(0) * 2;
-        unsafe {
-            let hb = brush(color);
-            let hp = pen(color, 1);
-            let old_b = SelectObject(self.mem, HGDIOBJ(hb.0));
-            let old_p = SelectObject(self.mem, HGDIOBJ(hp.0));
-            let _ = RoundRect(
-                self.mem,
-                self.s(x),
-                self.s(y),
-                self.s(x + w),
-                self.s(y + h),
-                rr,
-                rr,
-            );
-            SelectObject(self.mem, old_b);
-            SelectObject(self.mem, old_p);
-        }
-    }
-
-    /// 圆角描边（不填充）。
-    #[allow(clippy::too_many_arguments)]
-    pub fn round_stroke(&self, color: Color, x: i32, y: i32, w: i32, h: i32, r: i32, width: i32) {
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        let rr = self.s(r).min(self.s(w) / 2).min(self.s(h) / 2).max(0) * 2;
-        unsafe {
-            let hb = GetStockObject(NULL_BRUSH);
-            let hp = pen(color, self.s(width).max(1));
-            let old_b = SelectObject(self.mem, hb);
-            let old_p = SelectObject(self.mem, HGDIOBJ(hp.0));
-            let _ = RoundRect(
-                self.mem,
-                self.s(x),
-                self.s(y),
-                self.s(x + w),
-                self.s(y + h),
-                rr,
-                rr,
-            );
-            SelectObject(self.mem, old_b);
-            SelectObject(self.mem, old_p);
-        }
-    }
-
-    /// 实心椭圆（外接矩形）。
-    pub fn ellipse(&self, color: Color, x: i32, y: i32, w: i32, h: i32) {
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        unsafe {
-            let hb = brush(color);
-            let hp = pen(color, 1);
-            let old_b = SelectObject(self.mem, HGDIOBJ(hb.0));
-            let old_p = SelectObject(self.mem, HGDIOBJ(hp.0));
-            let _ = Ellipse(self.mem, self.s(x), self.s(y), self.s(x + w), self.s(y + h));
-            SelectObject(self.mem, old_b);
-            SelectObject(self.mem, old_p);
-        }
-    }
-
-    /// 空心圆环（外接矩形 + 线宽）。
-    pub fn ring(&self, color: Color, x: i32, y: i32, w: i32, h: i32, thickness: i32) {
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        unsafe {
-            let hb = GetStockObject(NULL_BRUSH);
-            let hp = pen(color, self.s(thickness).max(1));
-            let old_b = SelectObject(self.mem, hb);
-            let old_p = SelectObject(self.mem, HGDIOBJ(hp.0));
-            let _ = Ellipse(self.mem, self.s(x), self.s(y), self.s(x + w), self.s(y + h));
-            SelectObject(self.mem, old_b);
-            SelectObject(self.mem, old_p);
-        }
-    }
-
-    /// 直线。
-    pub fn line(&self, color: Color, x1: i32, y1: i32, x2: i32, y2: i32, width: i32) {
-        unsafe {
-            let hp = pen(color, self.s(width).max(1));
-            let old = SelectObject(self.mem, HGDIOBJ(hp.0));
-            let _ = MoveToEx(self.mem, self.s(x1), self.s(y1), None);
-            let _ = LineTo(self.mem, self.s(x2), self.s(y2));
-            SelectObject(self.mem, old);
         }
     }
 

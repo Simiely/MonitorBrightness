@@ -244,6 +244,7 @@ impl WindowHandler for ScheduleEditor {
                 Some(0)
             }
             ui::WM_DPICHANGED_MSG => {
+                ui::fit_client_logical(hwnd, SCHEDULE_W, SCHEDULE_H);
                 self.sheet.relayout(hwnd);
                 None
             }

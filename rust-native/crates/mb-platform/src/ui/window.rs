@@ -389,6 +389,37 @@ pub fn scale(dpi: u32, logical: i32) -> i32 {
     ((logical as f64) * (dpi as f64) / 96.0).round() as i32
 }
 
+/// 按窗口当前 DPI 把客户区固定为逻辑尺寸 `logical_w`×`logical_h`（窗口左上角不动）。
+///
+/// `WM_DPICHANGED` 的系统建议矩形按外框缩放，而标题栏高度随 DPI 变化，
+/// 跨显示器拖动后客户区逻辑尺寸可能差 1–2 像素，固定布局的界面会被裁边；
+/// 这里按逻辑尺寸重算一次外框并重设窗口大小。
+pub fn fit_client_logical(hwnd: Hwnd, logical_w: i32, logical_h: i32) {
+    let h = hwnd_hwnd(hwnd);
+    let dpi = dpi_of(hwnd).max(96);
+    unsafe {
+        let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: scale(dpi, logical_w),
+            bottom: scale(dpi, logical_h),
+        };
+        let _ = AdjustWindowRectEx(&mut rect, style, false, WINDOW_EX_STYLE(0));
+        let mut wr = RECT::default();
+        let _ = GetWindowRect(h, &mut wr);
+        let _ = SetWindowPos(
+            h,
+            None,
+            wr.left,
+            wr.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
 pub fn set_timer(hwnd: Hwnd, id: usize, ms: u32) {
     unsafe {
         let _ = SetTimer(Some(hwnd_hwnd(hwnd)), id, ms, None);

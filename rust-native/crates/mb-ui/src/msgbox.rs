@@ -157,6 +157,12 @@ impl WindowHandler for MessageDialog {
                 ui::destroy_window(hwnd);
                 Some(0)
             }
+            ui::WM_DPICHANGED_MSG => {
+                let h = self.dialog_height();
+                ui::fit_client_logical(hwnd, MD_W, h);
+                ui::invalidate(hwnd);
+                Some(0)
+            }
             _ => None,
         }
     }

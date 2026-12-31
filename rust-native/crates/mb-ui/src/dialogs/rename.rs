@@ -97,6 +97,7 @@ impl WindowHandler for RenameDialog {
                 Some(0)
             }
             ui::WM_DPICHANGED_MSG => {
+                ui::fit_client_logical(hwnd, RD_W, RD_H);
                 self.sheet.relayout(hwnd);
                 ui::invalidate(hwnd);
                 Some(0)

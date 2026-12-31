@@ -314,6 +314,7 @@ impl WindowHandler for App {
                 Some(0)
             }
             ui::WM_DPICHANGED_MSG => {
+                ui::fit_client_logical(self.hwnd, WINDOW_W, WINDOW_H);
                 ui::invalidate(self.hwnd);
                 None
             }
